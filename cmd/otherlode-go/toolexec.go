@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"go.otherlode.dev/go/internal/manifest"
+	"go.otherlode.dev/go/internal/weave"
+)
+
+var goTools = map[string]bool{
+	"addr2line": true, "asm": true, "buildid": true, "cgo": true, "compile": true, "covdata": true,
+	"cover": true, "doc": true, "fix": true, "link": true, "nm": true, "objdump": true, "pack": true,
+	"pprof": true, "preprofile": true, "test2json": true, "trace": true, "vet": true,
+}
+
+func toolexec(toolPath string, args []string) int {
+	tool := strings.TrimSuffix(filepath.Base(toolPath), ".exe")
+	if !goTools[tool] {
+		return fatalf("otherlode-go must be the only -toolexec tool, but it was asked to run %s; it cannot run beside another one, such as otelc or Orchestrion", toolPath)
+	}
+	if len(args) == 1 && args[0] == "-V=full" {
+		return versionFull(toolPath, tool)
+	}
+	var err error
+	switch tool {
+	case "compile":
+		args, err = compileArgs(toolPath, args)
+	case "link":
+		err = checkLink(args)
+	}
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	return run(toolPath, args)
+}
+
+func run(toolPath string, args []string) int {
+	cmd := exec.Command(toolPath, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode()
+		}
+		return fatalf("running %s: %v", toolPath, err)
+	}
+	return 0
+}
+
+// versionFull answers the go command's -V=full with the tool's own line plus
+// a digest of everything that changes what otherlode-go emits, since the
+// go command keys its build cache on that line.
+func versionFull(toolPath, tool string) int {
+	out, err := exec.Command(toolPath, "-V=full").Output()
+	if err != nil {
+		return fatalf("running %s -V=full: %v", toolPath, err)
+	}
+	line := strings.TrimSpace(string(out))
+	if tool == "compile" || tool == "link" {
+		d, err := settingsDigest()
+		if err != nil {
+			return fatalf("%v", err)
+		}
+		line += " otherlode-go=" + d
+	}
+	fmt.Println(line)
+	return 0
+}
+
+func settingsDigest() (string, error) {
+	h := sha256.New()
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(self)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	for _, k := range []string{includeEnv, excludeEnv, listFlagsEnv} {
+		fmt.Fprintf(h, "\x00%s=%s", k, os.Getenv(k))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16]), nil
+}
+
+func importPath() (string, bool) {
+	full := os.Getenv("TOOLEXEC_IMPORTPATH")
+	path, _, variant := strings.Cut(full, " [")
+	return path, variant
+}
+
+func compileArgs(toolPath string, raw []string) ([]string, error) {
+	args, resp, err := expandArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	c := parseCompile(args)
+	if c.std {
+		return raw, nil
+	}
+	r := loadRules()
+	if len(r.include) == 0 {
+		return nil, errors.New(noRulesMessage())
+	}
+	path, variant := importPath()
+	testMain := c.pkg == "main" && !variant && strings.HasSuffix(path, ".test")
+	isMain := c.pkg == "main" && !variant && !testMain
+	woven := !testMain && r.match(path)
+	if !woven && !isMain && !testMain {
+		return raw, nil
+	}
+	dir := filepath.Join(filepath.Dir(c.out), "otherlode")
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		return nil, err
+	}
+	if woven {
+		if args, err = weavePackage(toolPath, c, args, path, dir); err != nil {
+			return nil, err
+		}
+	}
+	if isMain || testMain {
+		gen, err := mainTable(toolPath, c, path, testMain, woven, r, dir)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, gen)
+	}
+	return writeArgs(dir, args, resp)
+}
+
+func weavePackage(toolPath string, c compileCfg, args []string, path, dir string) ([]string, error) {
+	var inputs []weave.Input
+	var slots []int
+	pkgName := ""
+	for _, i := range c.files {
+		name := args[i]
+		if filepath.Base(name) == "_cgo_gotypes.go" {
+			return writeGen(args, dir, pkgNameOf(args[c.files[0]]), &manifest.Package{Path: path, Skip: "cgo package, not woven"})
+		}
+		if pkgName == "" {
+			pkgName = pkgNameOf(name)
+		}
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.HasPrefix(src, []byte("//line ")) {
+			return nil, fmt.Errorf("%s starts with a //line directive, so another tool rewrote it before otherlode-go read it; otherlode-go cannot run beside otelc or Orchestrion", name)
+		}
+		inputs = append(inputs, weave.Input{Name: name, Src: src})
+		slots = append(slots, i)
+	}
+	if len(inputs) == 0 {
+		return writeGen(args, dir, pkgName, &manifest.Package{Path: path})
+	}
+	fset := token.NewFileSet()
+	files, importmap := readImportcfg(c.importcfg)
+	imp := importer.ForCompiler(fset, "gc", func(p string) (io.ReadCloser, error) {
+		if m, ok := importmap[p]; ok {
+			p = m
+		}
+		f, ok := files[p]
+		if !ok {
+			return nil, fmt.Errorf("no export data for %q", p)
+		}
+		return os.Open(f)
+	})
+	major, minor := compilerRelease(toolPath)
+	res, err := safeWeave(inputs, weave.Options{
+		Path: path, Race: c.race, ScopedRanges: major > 1 || minor >= 27,
+		GoVersion: c.lang, Fset: fset, Importer: imp,
+	}, major, minor)
+	if err != nil {
+		return nil, err
+	}
+	for k, i := range slots {
+		p := filepath.Join(dir, "src", filepath.Base(args[i]))
+		if err := os.WriteFile(p, res.Files[k], 0o644); err != nil {
+			return nil, err
+		}
+		args[i] = p
+	}
+	gen := filepath.Join(dir, "otherlode_gen.go")
+	if err := os.WriteFile(gen, res.Gen, 0o644); err != nil {
+		return nil, err
+	}
+	return append(args, gen), nil
+}
+
+func writeGen(args []string, dir, pkgName string, p *manifest.Package) ([]string, error) {
+	src := fmt.Sprintf("// Code generated by otherlode-go. DO NOT EDIT.\n\npackage %s\n\nvar %s [0]uint64\n\nvar %s = %s\n",
+		pkgName, weave.Counters, weave.Manifest, strconv.Quote(manifest.Encode(p)))
+	gen := filepath.Join(dir, "otherlode_gen.go")
+	if err := os.WriteFile(gen, []byte(src), 0o644); err != nil {
+		return nil, err
+	}
+	return append(args, gen), nil
+}
+
+func pkgNameOf(file string) string {
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.PackageClauseOnly)
+	if err != nil {
+		return "main"
+	}
+	return f.Name.Name
+}
+
+func safeWeave(in []weave.Input, o weave.Options, major, minor int) (res *weave.Result, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("reading %s failed: %v", o.Path, p)
+			if tm, tn := parseRelease(runtime.Version()); tm < major || (tm == major && tn < minor) {
+				err = fmt.Errorf("otherlode-go was built with %s, which cannot read packages compiled by go%d.%d; build otherlode-go with go%d.%d or newer (%v)", runtime.Version(), major, minor, major, minor, p)
+			}
+		}
+	}()
+	return weave.Weave(in, o)
+}
+
+// compilerRelease returns the major and minor release of the compiler, or
+// the newest release this tool knows when it cannot tell.
+func compilerRelease(toolPath string) (int, int) {
+	out, err := exec.Command(toolPath, "-V=full").Output()
+	if err == nil {
+		f := strings.Fields(string(out))
+		if len(f) >= 3 {
+			if m, n := parseRelease(f[2]); m > 0 {
+				return m, n
+			}
+		}
+	}
+	return 1, 1 << 20
+}
+
+func parseRelease(v string) (int, int) {
+	v = strings.TrimPrefix(v, "go")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minorStr := parts[1]
+	for i, ch := range minorStr {
+		if ch < '0' || ch > '9' {
+			minorStr = minorStr[:i]
+			break
+		}
+	}
+	minor, err2 := strconv.Atoi(minorStr)
+	if err1 != nil || err2 != nil {
+		return 0, 0
+	}
+	return major, minor
+}
+
+func readImportcfg(path string) (files, importmap map[string]string) {
+	files, importmap = map[string]string{}, map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		k, v, _ := strings.Cut(rest, "=")
+		switch verb {
+		case "packagefile":
+			files[k] = v
+		case "importmap":
+			importmap[k] = v
+		}
+	}
+	return
+}

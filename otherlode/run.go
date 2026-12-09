@@ -1,0 +1,327 @@
+package otherlode
+
+import (
+	"errors"
+	"math/rand/v2"
+	"time"
+	"unsafe"
+
+	"go.otherlode.dev/go/internal/manifest"
+)
+
+const (
+	maxProbesPerManifest = 5000
+	maxDeltasPerBatch    = 20000
+)
+
+type classState struct {
+	id        int32
+	name      string
+	source    string
+	probes    []manifest.Probe
+	counters  []uint64
+	baseline  []uint64
+	firstSeen []int64
+	confirmed bool
+}
+
+type run struct {
+	res      resource
+	send     func(path string, body []byte) error
+	now      func() int64
+	warn     func(string)
+	classes  []*classState
+	skipped  []skippedClass
+	skipDone bool
+
+	seq                  int64
+	hitsPendingSince     int64
+	manifestPendingSince int64
+	acceptedSeq          int64
+	acceptedPending      int64
+
+	maxProbes int
+	maxDeltas int
+}
+
+func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string)) *run {
+	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch}
+	started := now()
+	for _, e := range t.entries {
+		if e.manifest == nil || *e.manifest == "" {
+			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package was not woven", skippedAt: started})
+			continue
+		}
+		p, err := manifest.Decode(*e.manifest)
+		if err != nil {
+			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package manifest unreadable: " + err.Error(), skippedAt: started})
+			continue
+		}
+		if p.Skip != "" {
+			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: p.Skip, skippedAt: started})
+			continue
+		}
+		for _, s := range p.Skipped {
+			r.skipped = append(r.skipped, skippedClass{className: s.Class, reason: s.Reason, skippedAt: started})
+		}
+		var counters []uint64
+		if p.Counters > 0 {
+			counters = unsafe.Slice((*uint64)(e.counters), p.Counters)
+		}
+		r.addPackage(p, counters)
+	}
+	return r
+}
+
+func (r *run) addPackage(p *manifest.Package, counters []uint64) {
+	for _, c := range p.Classes {
+		r.classes = append(r.classes, &classState{
+			id:        int32(len(r.classes) + 1),
+			name:      c.Name,
+			source:    c.SourceFile,
+			probes:    c.Probes,
+			counters:  counters,
+			baseline:  make([]uint64, len(c.Probes)),
+			firstSeen: make([]int64, len(c.Probes)),
+		})
+	}
+}
+
+//go:norace
+func readCounter(c []uint64, i int) uint64 { return c[i] }
+
+func (r *run) pendingSince() int64 {
+	switch {
+	case r.hitsPendingSince == 0:
+		return r.manifestPendingSince
+	case r.manifestPendingSince == 0:
+		return r.hitsPendingSince
+	}
+	return min(r.hitsPendingSince, r.manifestPendingSince)
+}
+
+func refused(err error) bool {
+	var se *sendError
+	return errors.As(err, &se) && se.refused
+}
+
+func (r *run) loop(interval time.Duration) {
+	time.Sleep(rand.N(interval))
+	t := time.NewTicker(interval)
+	for {
+		r.safeFlush()
+		<-t.C
+	}
+}
+
+func (r *run) safeFlush() {
+	defer func() {
+		if p := recover(); p != nil {
+			r.warn("flush failed outside its own send guards, will retry next flush: " + printable(toString(p)))
+		}
+	}()
+	r.flush()
+}
+
+func toString(v any) string {
+	if e, ok := v.(error); ok {
+		return e.Error()
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return "panic"
+}
+
+func (r *run) flush() {
+	start := r.now()
+	pendingAtStart := r.pendingSince() != 0
+	hitsWerePending := r.hitsPendingSince != 0
+	allConfirmed, outage := true, false
+
+	manifestOK := true
+	for _, ch := range r.manifestChunks() {
+		err := r.sendManifest(ch, start)
+		if err == nil {
+			continue
+		}
+		manifestOK, allConfirmed = false, false
+		r.warn("manifest export failed, will retry next flush: " + err.Error())
+		if !refused(err) {
+			if r.manifestPendingSince == 0 {
+				r.manifestPendingSince = start
+			}
+			outage = true
+			break
+		}
+	}
+	if manifestOK {
+		r.manifestPendingSince = 0
+	}
+
+	if !outage {
+		outage = r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed)
+	}
+	if !outage && r.acceptedSeq != 0 && (r.pendingSince() == 0) != (r.acceptedPending == 0) {
+		if err := r.heartbeat(false); err != nil {
+			r.warn("heartbeat export failed, will retry next flush: " + err.Error())
+		}
+	}
+}
+
+type chunk struct {
+	classes []*classState
+	skipped bool
+}
+
+func (r *run) manifestChunks() []chunk {
+	var out []chunk
+	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0}
+	probes := 0
+	for _, c := range r.classes {
+		if c.confirmed {
+			continue
+		}
+		if len(cur.classes) > 0 && probes+len(c.probes) > r.maxProbes {
+			out = append(out, cur)
+			cur, probes = chunk{}, 0
+		}
+		cur.classes = append(cur.classes, c)
+		probes += len(c.probes)
+	}
+	if len(cur.classes) > 0 || cur.skipped {
+		out = append(out, cur)
+	}
+	return out
+}
+
+func (r *run) sendManifest(ch chunk, start int64) error {
+	m := probeManifest{resource: r.res}
+	for _, c := range ch.classes {
+		m.classes = append(m.classes, classLocation{classID: c.id, sourceFile: c.source})
+		for i, p := range c.probes {
+			m.probes = append(m.probes, probeLocation{
+				classID: c.id, probeIndex: int32(i), className: c.name, method: p.Method,
+				descriptor: p.Descriptor, line: int32(p.Line), lambda: p.Lambda, static: p.Static, paramNames: p.ParamNames,
+			})
+		}
+	}
+	if ch.skipped {
+		m.skipped = r.skipped
+	}
+	r.seq++
+	m.payloadSequence, m.countsPendingSince = r.seq, r.pendingSince()
+	if err := r.send(manifestPath, m.marshal()); err != nil {
+		return err
+	}
+	r.accepted(m.payloadSequence, m.countsPendingSince)
+	for _, c := range ch.classes {
+		c.confirmed = true
+	}
+	if ch.skipped {
+		r.skipDone = true
+	}
+	if len(ch.classes) > 0 {
+		r.res.manifestConfirmed = true
+	}
+	return nil
+}
+
+func (r *run) accepted(seq, pending int64) {
+	if seq > r.acceptedSeq {
+		r.acceptedSeq, r.acceptedPending = seq, pending
+	}
+}
+
+type hit struct {
+	class *classState
+	probe int
+	value uint64
+}
+
+type hitBatch struct {
+	deltas []probeDelta
+	hits   []hit
+}
+
+func (r *run) hitBatches(start int64) []hitBatch {
+	var out []hitBatch
+	var cur hitBatch
+	for _, c := range r.classes {
+		if !c.confirmed {
+			continue
+		}
+		for i, p := range c.probes {
+			v := readCounter(c.counters, p.Counter)
+			if v == c.baseline[i] {
+				continue
+			}
+			if c.firstSeen[i] == 0 && v > 0 {
+				c.firstSeen[i] = start
+			}
+			if len(cur.deltas) == r.maxDeltas {
+				out = append(out, cur)
+				cur = hitBatch{}
+			}
+			cur.deltas = append(cur.deltas, probeDelta{classID: c.id, probeIndex: int32(i), firstSeenAt: c.firstSeen[i], hitsTotal: int64(v)})
+			cur.hits = append(cur.hits, hit{class: c, probe: i, value: v})
+		}
+	}
+	return append(out, cur)
+}
+
+func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allConfirmed *bool) (outage bool) {
+	fail := func(what string, err error, hits bool) bool {
+		*allConfirmed = false
+		if hits && r.hitsPendingSince == 0 {
+			r.hitsPendingSince = start
+		}
+		r.warn(what + " export failed, will retry next flush: " + err.Error())
+		return !refused(err)
+	}
+	if pendingAtStart {
+		if err := r.heartbeat(false); err != nil && fail("heartbeat", err, false) {
+			return true
+		}
+	}
+	batches := r.hitBatches(start)
+	hitsOK := true
+	for i, b := range batches {
+		hits := len(b.deltas) > 0
+		complete := !hitsWerePending && i == len(batches)-1 && *allConfirmed
+		if err := r.sendDelta(b.deltas, complete); err != nil {
+			if hits {
+				hitsOK = false
+			}
+			if fail("delta", err, hits) {
+				return true
+			}
+			continue
+		}
+		for _, h := range b.hits {
+			h.class.baseline[h.probe] = h.value
+		}
+	}
+	if !hitsOK {
+		return false
+	}
+	r.hitsPendingSince = 0
+	if hitsWerePending {
+		if err := r.heartbeat(*allConfirmed); err != nil && fail("heartbeat", err, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *run) heartbeat(complete bool) error { return r.sendDelta(nil, complete) }
+
+func (r *run) sendDelta(deltas []probeDelta, complete bool) error {
+	r.seq++
+	b := deltaBatch{resource: r.res, deltas: deltas, payloadSequence: r.seq, countsPendingSince: r.pendingSince(), flushComplete: complete}
+	if err := r.send(deltaPath, b.marshal()); err != nil {
+		return err
+	}
+	r.accepted(b.payloadSequence, b.countsPendingSince)
+	return nil
+}

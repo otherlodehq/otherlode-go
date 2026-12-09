@@ -1,0 +1,283 @@
+package weave
+
+import (
+	"go/importer"
+	"go/token"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.otherlode.dev/go/internal/manifest"
+)
+
+func weaveOne(t *testing.T, opts Options, files ...Input) *Result {
+	t.Helper()
+	fset := token.NewFileSet()
+	opts.Fset = fset
+	opts.Importer = importer.ForCompiler(fset, "gc", nil)
+	res, err := Weave(files, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+type probeName struct{ class, method string }
+
+func names(p *manifest.Package) []probeName {
+	var out []probeName
+	for _, c := range p.Classes {
+		for _, pr := range c.Probes {
+			out = append(out, probeName{c.Name, pr.Method})
+		}
+	}
+	return out
+}
+
+func probe(t *testing.T, p *manifest.Package, class, method string) manifest.Probe {
+	t.Helper()
+	for _, c := range p.Classes {
+		if c.Name != class {
+			continue
+		}
+		for _, pr := range c.Probes {
+			if pr.Method == method {
+				return pr
+			}
+		}
+	}
+	t.Fatalf("no probe %s %s in %+v", class, method, names(p))
+	return manifest.Probe{}
+}
+
+const shopSrc = `package orders
+
+import "context"
+
+type Service struct{ n int }
+
+func (s *Service) Place(ctx context.Context, id string) error {
+	f := func() { s.n++ }
+	f()
+	return nil
+}
+
+func (Service) Count(_ int, xs ...string) (int, error) { return len(xs), nil }
+
+func helper(a, b int) int {
+	return a + b
+}
+`
+
+func TestEntryProbesKeepLines(t *testing.T) {
+	res := weaveOne(t, Options{Path: "example.com/shop/orders"}, Input{Name: "/src/orders/service.go", Src: []byte(shopSrc)})
+	got := string(res.Files[0])
+	want := "//line /src/orders/service.go:1\n" + strings.NewReplacer(
+		"error {\n", "error {otherlode_c[0]++;\n",
+		"f := func() {", "f := func() {otherlode_c[1]++;",
+		"(int, error) {", "(int, error) {otherlode_c[2]++;",
+		"b int) int {", "b int) int {otherlode_c[3]++;",
+	).Replace(shopSrc)
+	if got != want {
+		t.Fatalf("woven source:\n%s\nwant:\n%s", got, want)
+	}
+	if res.Manifest.Counters != 4 || res.Manifest.Path != "example.com/shop/orders" {
+		t.Fatalf("manifest %+v", res.Manifest)
+	}
+}
+
+func TestManifestShape(t *testing.T) {
+	res := weaveOne(t, Options{Path: "example.com/shop/orders"}, Input{Name: "/src/orders/service.go", Src: []byte(shopSrc)})
+	m := res.Manifest
+	want := []manifest.Class{
+		{Name: "example.com/shop/orders.Service", SourceFile: "service.go", Probes: []manifest.Probe{
+			{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 7, ParamNames: []string{"ctx", "id"}},
+			{Counter: 1, Method: "Place.func1", Descriptor: "func()", Line: 8, Lambda: true},
+			{Counter: 2, Method: "Count", Descriptor: "func(int, ...string) (int, error)", Line: 13, ParamNames: []string{"_", "xs"}},
+		}},
+		{Name: "example.com/shop/orders/service.go", SourceFile: "service.go", Probes: []manifest.Probe{
+			{Counter: 3, Method: "helper", Descriptor: "func(int, int) int", Line: 15, Static: true, ParamNames: []string{"a", "b"}},
+		}},
+	}
+	if !slices.EqualFunc(m.Classes, want, classEqual) {
+		t.Fatalf("classes:\n got %+v\nwant %+v", m.Classes, want)
+	}
+}
+
+func classEqual(a, b manifest.Class) bool {
+	return a.Name == b.Name && a.SourceFile == b.SourceFile && slices.EqualFunc(a.Probes, b.Probes, func(x, y manifest.Probe) bool {
+		return x.Counter == y.Counter && x.Method == y.Method && x.Descriptor == y.Descriptor && x.Line == y.Line &&
+			x.Lambda == y.Lambda && x.Static == y.Static && slices.Equal(x.ParamNames, y.ParamNames)
+	})
+}
+
+func TestQualifiedDescriptorTypes(t *testing.T) {
+	src := `package p
+
+type Order struct{}
+
+func Take(o *Order, m map[string][]Order, c chan<- error) func() {
+	return nil
+}
+
+func Gen[T any, K comparable](x T, k K) T {
+	return x
+}
+`
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte(src)}).Manifest
+	if d := probe(t, m, "example.com/p/p.go", "Take").Descriptor; d != "func(*example.com/p.Order, map[string][]example.com/p.Order, chan<- error) func()" {
+		t.Fatalf("Take descriptor %q", d)
+	}
+	if d := probe(t, m, "example.com/p/p.go", "Gen[...]").Descriptor; d != "func[T any, K comparable](T, K) T" {
+		t.Fatalf("Gen descriptor %q", d)
+	}
+}
+
+func TestInitAndPackageClosureNames(t *testing.T) {
+	a := `package p
+
+var f = func() int { return 1 }
+
+func init() { func() {}() }
+`
+	b := `package p
+
+var g, h = func() {}, func() { func() {}() }
+
+func init() {}
+`
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/a.go", Src: []byte(a)}, Input{Name: "/p/b.go", Src: []byte(b)}).Manifest
+	want := []probeName{
+		{"example.com/p/a.go", "init.func1"},
+		{"example.com/p/a.go", "init.0"},
+		{"example.com/p/a.go", "init.0.func1"},
+		{"example.com/p/b.go", "init.func2"},
+		{"example.com/p/b.go", "init.func3"},
+		{"example.com/p/b.go", "init.func3.1"},
+		{"example.com/p/b.go", "init.1"},
+	}
+	if got := names(m); !slices.Equal(got, want) {
+		t.Fatalf("names:\n got %v\nwant %v", got, want)
+	}
+}
+
+const rangeSrc = `package p
+
+func seq(yield func(int) bool) { yield(1) }
+
+func a() {
+	f := func() {
+		for range seq {
+			func() {}()
+			for range seq {
+				func() { func() {}() }()
+			}
+		}
+		func() {}()
+	}
+	f()
+	for range seq {
+		func() {
+			for range seq {
+				func() {}()
+			}
+		}()
+	}
+	for range []int{1} {
+		func() {}()
+	}
+	func() {}()
+}
+
+type T struct{}
+
+func (T) M() {
+	for range seq {
+		func() {}()
+	}
+	func() {}()
+}
+
+type B[V any] struct{ v V }
+
+func (b *B[V]) Get() V { f := func() V { return b.v }; return f() }
+
+func Gen[V any](x V) V { func() {}(); return x }
+`
+
+func TestClosureNamesGo126(t *testing.T) {
+	m := weaveOne(t, Options{Path: "example.com/p", ScopedRanges: false}, Input{Name: "/p/p.go", Src: []byte(rangeSrc)}).Manifest
+	want := []string{"seq", "a", "a.func1", "a.func1.1", "a.func1.2", "a.func1.2.1", "a.func1.3", "a.func2", "a.func2.1", "a.func3", "a.func4", "M", "M.func1", "M.func2", "Get", "Get.func1", "Gen[...]", "Gen[...].func1"}
+	if got := methods(m); !slices.Equal(got, want) {
+		t.Fatalf("names:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestClosureNamesGo127(t *testing.T) {
+	m := weaveOne(t, Options{Path: "example.com/p", ScopedRanges: true}, Input{Name: "/p/p.go", Src: []byte(rangeSrc)}).Manifest
+	want := []string{"seq", "a", "a.func1", "a.func1-range1.1", "a.func1-range1-range1.1", "a.func1-range1-range1.1.1", "a.func1.1", "a-range1.1", "a-range1.1-range1.1", "a.func2", "a.func3", "M", "M-range1.1", "M.func1", "Get", "Get.func1", "Gen[...]", "Gen[...].func1"}
+	if got := methods(m); !slices.Equal(got, want) {
+		t.Fatalf("names:\n got %v\nwant %v", got, want)
+	}
+}
+
+func methods(m *manifest.Package) []string {
+	out := make([]string, m.Counters)
+	for _, c := range m.Classes {
+		for _, p := range c.Probes {
+			out[p.Counter] = p.Method
+		}
+	}
+	return out
+}
+
+func TestRaceBuildCallsNoraceHelper(t *testing.T) {
+	res := weaveOne(t, Options{Path: "example.com/p", Race: true}, Input{Name: "/p/p.go", Src: []byte("package p\n\nfunc F() {}\n")})
+	if got := string(res.Files[0]); !strings.Contains(got, "func F() {otherlode_h(0);}") {
+		t.Fatalf("woven: %s", got)
+	}
+	gen := string(res.Gen)
+	if !strings.Contains(gen, "//go:norace\n//go:nosplit\nfunc otherlode_h(i int) { otherlode_c[i]++ }") {
+		t.Fatalf("gen: %s", gen)
+	}
+}
+
+func TestGeneratedFileHoldsCountersAndManifest(t *testing.T) {
+	res := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte("package p\n\nfunc F() {}\n")})
+	gen := string(res.Gen)
+	for _, s := range []string{"package p\n", "var otherlode_c [1]uint64\n", "var otherlode_m = \""} {
+		if !strings.Contains(gen, s) {
+			t.Fatalf("gen lacks %q:\n%s", s, gen)
+		}
+	}
+	if strings.Contains(gen, "otherlode_h") {
+		t.Fatalf("non-race gen has the helper:\n%s", gen)
+	}
+}
+
+func TestRefusesOurPrefixInSource(t *testing.T) {
+	fset := token.NewFileSet()
+	_, err := Weave([]Input{{Name: "/p/p.go", Src: []byte("package p\n\nfunc F(otherlode_c []int) {}\n")}}, Options{Path: "example.com/p", Fset: fset, Importer: importer.ForCompiler(fset, "gc", nil)})
+	if err == nil || !strings.Contains(err.Error(), "otherlode_c") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBodylessFunctionIsSkipped(t *testing.T) {
+	src := "package p\n\nimport _ \"unsafe\"\n\n//go:linkname now runtime.nanotime\nfunc now() int64\n\nfunc F() {}\n"
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte(src)}).Manifest
+	want := []manifest.Skipped{{Class: "example.com/p/p.go", Reason: "function now has no Go body"}}
+	if !slices.Equal(m.Skipped, want) {
+		t.Fatalf("skipped %+v", m.Skipped)
+	}
+	if got := methods(m); !slices.Equal(got, []string{"F"}) {
+		t.Fatalf("probes %v", got)
+	}
+}
+
+func TestBlankFunctionsHaveNoProbe(t *testing.T) {
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte("package p\n\nfunc _() {}\n\nfunc F() {}\n")}).Manifest
+	if got := methods(m); !slices.Equal(got, []string{"F"}) {
+		t.Fatalf("probes %v", got)
+	}
+}

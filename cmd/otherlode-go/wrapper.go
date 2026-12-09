@@ -1,0 +1,72 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+)
+
+func wrap(sub string, args []string) int {
+	for _, a := range append(strings.Fields(os.Getenv("GOFLAGS")), args...) {
+		if a == "-toolexec" || a == "--toolexec" || strings.HasPrefix(a, "-toolexec=") || strings.HasPrefix(a, "--toolexec=") {
+			return fatalf("otherlode-go runs the build as its -toolexec tool and cannot run beside another one, such as otelc or Orchestrion; remove %s from the build flags or GOFLAGS", a)
+		}
+	}
+	if len(loadRules().include) == 0 {
+		return fatalf("%s", noRulesMessage())
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fatalf("finding its own executable: %v", err)
+	}
+	if strings.ContainsAny(self, " \t'\"") {
+		self = strconv.Quote(self)
+	}
+	cmd := exec.Command("go", append([]string{sub, "-toolexec=" + self}, args...)...)
+	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode()
+		}
+		return fatalf("running go %s: %v", sub, err)
+	}
+	return 0
+}
+
+// listFlags returns the build flags that change which packages a build links.
+func listFlags(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "--") {
+			a = a[1:]
+		}
+		if a == "-args" || a == "-" {
+			break
+		}
+		for _, f := range []string{"-tags", "-mod", "-modfile"} {
+			switch {
+			case a == f && i+1 < len(args):
+				out = append(out, f+"="+args[i+1])
+				i++
+			case strings.HasPrefix(a, f+"="):
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+func noRulesMessage() string {
+	msg := includeEnv + " is not set; set it to the comma-separated import paths whose code should be counted"
+	if out, err := exec.Command("go", "list", "-m").Output(); err == nil {
+		if mod, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); mod != "" {
+			msg += ", such as " + includeEnv + "=" + mod
+		}
+	}
+	return msg
+}

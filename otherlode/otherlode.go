@@ -1,0 +1,117 @@
+// Package otherlode is the Otherlode runtime for Go. An application built
+// with otherlode-go imports it for its side effects from package main:
+//
+//	import _ "go.otherlode.dev/go/otherlode"
+//
+// At start it reads its settings from the environment and, if it is
+// enabled, reports the counts of the woven packages to the export URL.
+package otherlode
+
+import (
+	"fmt"
+	"os"
+	"runtime/debug"
+	"time"
+	"unsafe"
+)
+
+const (
+	modulePath  = "go.otherlode.dev/go"
+	tableFormat = 1
+)
+
+// tableEntry and linkedTable must match the layout of the table that
+// otherlode-go generates in package main.
+type tableEntry struct {
+	path     string
+	counters unsafe.Pointer
+	manifest *string
+}
+
+type linkedTable struct {
+	format  int
+	include string
+	exclude string
+	scope   string
+	entries []tableEntry
+}
+
+var table linkedTable
+
+func init() {
+	start(os.Getenv, os.Stderr)
+}
+
+func start(getenv func(string) string, out *os.File) *run {
+	warn := func(s string) { fmt.Fprintln(out, "otherlode: warning: "+s) }
+	fail := func(s string) { fmt.Fprintln(out, "otherlode: error: "+s) }
+	var mainPath, agentVersion string
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		mainPath = bi.Path
+		agentVersion = moduleVersion(bi)
+	}
+	cfg := loadConfig(getenv, mainPath, warn)
+	if !cfg.enabled {
+		return nil
+	}
+	switch {
+	case table.format == 0:
+		fail("this binary was not built with otherlode-go, so nothing is counted and the agent is off")
+		return nil
+	case table.format != tableFormat:
+		fail(fmt.Sprintf("this binary was built by an otherlode-go whose table format is %d, not %d, so the agent is off", table.format, tableFormat))
+		return nil
+	case len(table.entries) == 0:
+		fail("no package in this binary is inside the include rules it was built with (" + table.include + "), so the agent is off")
+		return nil
+	case cfg.refusal != "":
+		fail(cfg.refusal + ", so the agent is off")
+		return nil
+	}
+	for _, s := range []struct{ key, built string }{
+		{"OTHERLODE_INCLUDE_PACKAGES", table.include},
+		{"OTHERLODE_EXCLUDE_PACKAGES", table.exclude},
+	} {
+		if v, ok := os.LookupEnv(s.key); ok && v != s.built {
+			warn(fmt.Sprintf("%s is '%s' here but '%s' when this binary was built; only the build's rules apply", s.key, v, s.built))
+		}
+	}
+	res := resource{
+		serviceName:       cfg.serviceName,
+		serviceVersion:    cfg.serviceVersion,
+		instanceID:        cfg.instanceID,
+		environment:       cfg.environment,
+		runID:             newUUID(),
+		serviceNamespace:  cfg.serviceNamespace,
+		testRun:           cfg.testRun,
+		agentVersion:      agentVersion,
+		flushIntervalSecs: int32(cfg.flushInterval / time.Second),
+	}
+	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
+	r := newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn)
+	go r.loop(cfg.flushInterval)
+	return r
+}
+
+func moduleVersion(bi *debug.BuildInfo) string {
+	m := &bi.Main
+	if m.Path != modulePath {
+		m = nil
+		for _, d := range bi.Deps {
+			if d.Path == modulePath {
+				m = d
+				break
+			}
+		}
+	}
+	if m == nil {
+		return ""
+	}
+	if m.Replace != nil {
+		m = m.Replace
+	}
+	if m.Version == "(devel)" {
+		return ""
+	}
+	return m.Version
+}
