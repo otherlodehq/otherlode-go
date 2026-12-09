@@ -1,5 +1,5 @@
 ---
-status: accepted, amends the invariant "no atomic on a probe hit" for race builds
+status: superseded by ADR 0009
 ---
 
 # A `-race` build uses atomic increments

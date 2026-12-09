@@ -40,7 +40,7 @@ A change that breaks one of these needs an ADR first.
   rewrote, so other tools never change a result.
 - **The hot path is one array increment.** No lock, map, allocation,
   function call or atomic on a probe hit. A `-race` build is the one
-  exception (ADR 0006).
+  exception (ADR 0009).
 - **Nothing is published before it is confirmed.** The wire has no
   retraction.
 - **The agent reports observations.** Thresholds and "dead" belong to the
