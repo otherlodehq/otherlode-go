@@ -1,5 +1,5 @@
 ---
-status: superseded by ADR 0009
+status: accepted; ADR 0009 proposes to supersede it
 ---
 
 # A `-race` build uses atomic increments

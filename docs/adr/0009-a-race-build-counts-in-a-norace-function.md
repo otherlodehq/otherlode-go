@@ -1,10 +1,10 @@
 ---
-status: accepted, supersedes ADR 0006
+status: proposed, supersedes ADR 0006 once confirmed
 ---
 
 # A `-race` build counts in a `//go:norace` function
 
-Decided on 2026-12-09, after a test showed that ADR 0006's atomic increments hide real data races.
+Proposed on 2026-12-09, after a test showed that ADR 0006's atomic increments hide real data races.
 
 The race detector reports the plain increment as a data race, so a race build cannot inline it. ADR 0006 chose `atomic.AddUint64` instead. The race detector treats an atomic operation as synchronisation, though. Two goroutines that both hit a probe gain an ordering between them, and a real race between them goes unreported. On Go 1.26.11 and 1.27.5, a write and a read of a shared variable gave one race report with no probe and one with a `//go:norace` probe. With an atomic probe they gave none. Under ADR 0006, the app's race-checked tests would find fewer races with the agent than without it, which breaks the rule that an app with the agent runs as it does without it.
 
