@@ -5,10 +5,10 @@ never exercises and reports observations to the server, straight or
 through a collector. The server decides what is dead. It follows the same
 principles as the Java agent in `otherlode-agent`.
 
-**Its design is not settled.** `GO-STATUS.md` in `otherlode-server` holds
-a first proposal, and every part of it is open: the route, the plan and
-each recommendation. Think each element through in full before an ADR
-here records it. Until an ADR does, nothing in the proposal is a decision.
+**Only what an ADR records is decided.** `GO-STATUS.md` in
+`otherlode-server` holds the plan, the proposal and the open questions,
+and every part of them stays open until an ADR here records it. Think
+each one through in full before it does.
 
 Read the code for how something works. This file holds rules, not a
 description of the design.
@@ -39,7 +39,8 @@ A change that breaks one of these needs an ADR first.
 - **Shape comes from the original source**, not from what another tool
   rewrote, so other tools never change a result.
 - **The hot path is one array increment.** No lock, map, allocation,
-  function call or atomic on a probe hit.
+  function call or atomic on a probe hit. A `-race` build is the one
+  exception (ADR 0006).
 - **Nothing is published before it is confirmed.** The wire has no
   retraction.
 - **The agent reports observations.** Thresholds and "dead" belong to the
