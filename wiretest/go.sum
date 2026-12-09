@@ -1,0 +1,8 @@
+buf.build/gen/go/otherlode/otherlode/protocolbuffers/go v1.36.12-20261123181314-483924c02927.2 h1:GCu5Hp//8+qiNE4zMAwnQ29Q78jkAeJZ70QRmV+HnJo=
+buf.build/gen/go/otherlode/otherlode/protocolbuffers/go v1.36.12-20261123181314-483924c02927.2/go.mod h1:yi9G4+iayXI4ynW7qqgZj+OUiXPsrkhDMuUau/Lu1M0=
+github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
+github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
+go.otherlode.dev/collector v0.1.1 h1:z6QnV2Iu8rHUPj7TrZumVkDsqEYI3Wey1oZB4AYq5Vk=
+go.otherlode.dev/collector v0.1.1/go.mod h1:5uEP2FFpb1Gz8D4fVl9f5hBz+EORkRY9gX9MnipDMe0=
+google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
+google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
