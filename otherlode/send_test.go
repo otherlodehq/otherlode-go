@@ -173,3 +173,12 @@ func TestRetryAfterReadsOnlyHTTPDates(t *testing.T) {
 		t.Fatalf("RFC 850 date read as %v", d)
 	}
 }
+
+func TestRetryAfterReadsRFC1123Forms(t *testing.T) {
+	future := time.Now().Add(time.Hour).UTC()
+	for _, layout := range []string{"Mon, 02 Jan 2006 15:04:05 GMT", "Mon, 2 Jan 2006 15:04:05 GMT", "02 Jan 2006 15:04:05 GMT", "Mon, 02 Jan 2006 15:04:05 -0700", "Mon, 02 Jan 2006 15:04 GMT"} {
+		if d := parseRetryAfter(future.Format(layout)); d < 50*time.Minute {
+			t.Errorf("%s read as %v", layout, d)
+		}
+	}
+}

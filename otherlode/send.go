@@ -116,6 +116,11 @@ func (s *httpSender) attempt(uri string, body []byte) (int, time.Duration, error
 	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), nil
 }
 
+var retryAfterDates = []string{
+	"Mon, 2 Jan 2006 15:04:05 MST", "Mon, 2 Jan 2006 15:04 MST", "2 Jan 2006 15:04:05 MST", "2 Jan 2006 15:04 MST",
+	"Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04 -0700", "2 Jan 2006 15:04:05 -0700", "2 Jan 2006 15:04 -0700",
+}
+
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -128,9 +133,12 @@ func parseRetryAfter(v string) time.Duration {
 		}
 		return time.Duration(n) * time.Second
 	}
-	if t, err := time.Parse(http.TimeFormat, v); err == nil {
-		if d := time.Until(t); d > 0 {
-			return d
+	for _, layout := range retryAfterDates {
+		if t, err := time.Parse(layout, v); err == nil {
+			if d := time.Until(t); d > 0 {
+				return d
+			}
+			return 0
 		}
 	}
 	return 0

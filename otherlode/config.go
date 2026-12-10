@@ -281,8 +281,6 @@ func illFormed(s string) int {
 		n = 2
 	case c == 0xE0:
 		n, lo = 3, 0xA0
-	case c == 0xED:
-		n, hi = 3, 0x9F
 	case c >= 0xE1 && c <= 0xEF:
 		n = 3
 	case c == 0xF0:
