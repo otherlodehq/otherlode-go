@@ -26,7 +26,7 @@ Closures and `init` functions carry the compiler's own names: `outer.func1`, `ou
 
 ## Amendment: names follow the release that builds the binary
 
-Added on 2026-12-09, while building chunk 1, and still to be confirmed with Luke.
+Added on 2026-12-09, while building chunk 1, and confirmed with Luke on 2026-12-10.
 
 The first test of compiler names had no closure inside a range-over-func loop. With one, go1.26.11 and go1.27.5 disagree. Go 1.26 numbers such a closure in its function's own sequence (`outer.func2`). Go 1.27 makes the loop body a scope of its own (`outer-range1.1`), and numbers the function's later closures without it. So the tool names closures as the compiler that builds the binary does, and asks that compiler its release. Upgrading Go from 1.26 to 1.27 resets the history of closures inside range-over-func loops, and of the closures after them in the same function.
 

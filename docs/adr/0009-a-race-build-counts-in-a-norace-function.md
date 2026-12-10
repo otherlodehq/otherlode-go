@@ -1,5 +1,5 @@
 ---
-status: proposed, supersedes ADR 0006 once confirmed
+status: accepted, supersedes ADR 0006
 ---
 
 # A `-race` build counts in a `//go:norace` function
