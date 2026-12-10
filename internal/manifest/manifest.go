@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // Version is the format version that Encode writes and Decode accepts.
@@ -157,7 +158,7 @@ func (r *reader) uint() uint64 {
 
 func (r *reader) int() int {
 	v := r.uint()
-	if v > 1<<31 {
+	if v > math.MaxInt32 {
 		r.err = errors.New("number out of range")
 		return 0
 	}

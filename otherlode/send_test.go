@@ -140,3 +140,30 @@ func TestSendNetworkErrorRetries(t *testing.T) {
 		t.Fatalf("err %v slept %v", err, *slept)
 	}
 }
+
+func TestSendNeverFollowsRedirects(t *testing.T) {
+	target := &recorder{}
+	tsrv := httptest.NewServer(target)
+	defer tsrv.Close()
+	rec := &recorder{statuses: []int{307}, headers: []http.Header{{"Location": {tsrv.URL + "/v1/otherlode/deltas"}}}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s, _, _ := testSender(srv.URL)
+	var se *sendError
+	if err := s.send("/v1/otherlode/deltas", []byte{1}); !errors.As(err, &se) || se.refused {
+		t.Fatalf("err %v", err)
+	}
+	if len(target.requests) != 0 || len(rec.requests) != 1 {
+		t.Fatalf("redirect followed: %d %d", len(target.requests), len(rec.requests))
+	}
+}
+
+func TestHugeRetryAfterStopsRetrying(t *testing.T) {
+	rec := &recorder{statuses: []int{503, 503}, headers: []http.Header{{"Retry-After": {"99999999999999999999999"}}}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s, _, _ := testSender(srv.URL)
+	if err := s.send("/p", nil); err == nil || len(rec.requests) != 1 {
+		t.Fatalf("err %v requests %d", err, len(rec.requests))
+	}
+}

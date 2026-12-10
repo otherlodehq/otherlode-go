@@ -45,9 +45,11 @@ func newHTTPSender(base, token string, warn func(string)) *httpSender {
 		ResponseHeaderTimeout: 10 * time.Second,
 	}
 	return &httpSender{
-		base:           base,
-		token:          token,
-		client:         &http.Client{Transport: transport, Timeout: 10 * time.Second},
+		base:  base,
+		token: token,
+		client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 		maxAttempts:    5,
 		initialBackoff: 200 * time.Millisecond,
 		maxBackoff:     30 * time.Second,
@@ -119,8 +121,9 @@ func parseRetryAfter(v string) time.Duration {
 	if v == "" {
 		return 0
 	}
-	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if n > int64(24*time.Hour/time.Second) {
+	if strings.Trim(v, "0123456789") == "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n > int64(24*time.Hour/time.Second) {
 			n = int64(24 * time.Hour / time.Second)
 		}
 		return time.Duration(n) * time.Second

@@ -125,6 +125,7 @@ func usable(warn func(string), source, v string) *string {
 }
 
 func withinLimit(warn func(string), source, v string) *string {
+	v = strings.ToValidUTF8(v, "\uFFFD")
 	switch {
 	case v == "":
 		return nil
@@ -179,10 +180,7 @@ func parseAttributes(warn func(string), raw string) map[string]string {
 			warn("ignoring all of OTEL_RESOURCE_ATTRIBUTES, since its entry '" + pair + "' is not key=value; no service name, namespace, version or environment is read from it")
 			return map[string]string{}
 		}
-		if d, err := url.PathUnescape(strings.TrimSpace(v)); err == nil {
-			v = d
-		}
-		if v = strings.TrimSpace(v); v != "" {
+		if v = strings.TrimSpace(percentDecode(strings.TrimSpace(v))); v != "" {
 			out[k] = v
 		}
 	}
@@ -205,7 +203,31 @@ func parseExportURL(raw string) (string, string) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return "", "OTHERLODE_EXPORT_URL must be an absolute http or https URL"
 	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return "", "OTHERLODE_EXPORT_URL must not have a query string"
+	}
+	if u.Fragment != "" || strings.Contains(trimmed, "#") {
+		return "", "OTHERLODE_EXPORT_URL must not have a fragment"
+	}
 	return trimmed, ""
+}
+
+func percentDecode(v string) string {
+	if !strings.Contains(v, "%") {
+		return v
+	}
+	out := make([]byte, 0, len(v))
+	for i := 0; i < len(v); i++ {
+		if v[i] == '%' && i+2 < len(v) {
+			if b, err := strconv.ParseUint(v[i+1:i+3], 16, 8); err == nil {
+				out = append(out, byte(b))
+				i += 2
+				continue
+			}
+		}
+		out = append(out, v[i])
+	}
+	return strings.ToValidUTF8(string(out), "\uFFFD")
 }
 
 func tokenRefusal(token string) string {

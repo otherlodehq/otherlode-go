@@ -130,3 +130,21 @@ func TestIdentityValueLimits(t *testing.T) {
 		t.Fatalf("config %+v logs %q", c, logs)
 	}
 }
+
+func TestValuesStayUTF8(t *testing.T) {
+	c, _ := load(map[string]string{"OTEL_RESOURCE_ATTRIBUTES": "service.name=caf%E9,deployment.environment=a%20b%zz", "OTHERLODE_SERVICE_NAMESPACE": "x\xffy"}, "x")
+	if c.serviceName != "caf�" || *c.environment != "a b%zz" || *c.serviceNamespace != "x�y" {
+		t.Fatalf("name %q environment %q namespace %q", c.serviceName, *c.environment, *c.serviceNamespace)
+	}
+	if c, _ := load(map[string]string{"OTEL_RESOURCE_ATTRIBUTES": "service.name=caf%C3%A9"}, "x"); c.serviceName != "café" {
+		t.Fatalf("name %q", c.serviceName)
+	}
+}
+
+func TestExportURLQueryAndFragmentRefused(t *testing.T) {
+	for _, u := range []string{"https://h/base?x=1", "https://h/base?", "https://h/base#frag"} {
+		if c, _ := load(map[string]string{"OTHERLODE_EXPORT_URL": u}, "x"); c.refusal == "" {
+			t.Errorf("%s accepted", u)
+		}
+	}
+}

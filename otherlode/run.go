@@ -12,6 +12,9 @@ import (
 const (
 	maxProbesPerManifest = 5000
 	maxDeltasPerBatch    = 20000
+	maxManifestElements  = 100_000
+	maxManifestBytes     = 16 << 20
+	oversizeReason       = "too large to report: its manifest entries exceed the ingest limits"
 )
 
 type classState struct {
@@ -40,12 +43,16 @@ type run struct {
 	acceptedSeq          int64
 	acceptedPending      int64
 
-	maxProbes int
-	maxDeltas int
+	maxProbes   int
+	maxDeltas   int
+	maxElements int
+	maxBytes    int
+	flushStart  int64
 }
 
 func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string)) *run {
-	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch}
+	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
+		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
 	for _, e := range t.entries {
 		if e.manifest == nil || *e.manifest == "" {
@@ -64,17 +71,26 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		for _, s := range p.Skipped {
 			r.skipped = append(r.skipped, skippedClass{className: s.Class, reason: s.Reason, skippedAt: started})
 		}
+		if p.Counters > 0 && e.counters == nil {
+			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package counters missing", skippedAt: started})
+			continue
+		}
 		var counters []uint64
 		if p.Counters > 0 {
 			counters = unsafe.Slice((*uint64)(e.counters), p.Counters)
 		}
-		r.addPackage(p, counters)
+		r.addPackage(p, counters, started)
 	}
 	return r
 }
 
-func (r *run) addPackage(p *manifest.Package, counters []uint64) {
+func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
 	for _, c := range p.Classes {
+		if r.oversize(c) {
+			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
+			r.warn(c.Name + " is reported as skipped: its manifest entries alone exceed the ingest limits on encoded bytes or elements, so its functions are not reported")
+			continue
+		}
 		r.classes = append(r.classes, &classState{
 			id:        int32(len(r.classes) + 1),
 			name:      c.Name,
@@ -85,6 +101,23 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64) {
 			firstSeen: make([]int64, len(c.Probes)),
 		})
 	}
+}
+
+// oversize reports whether a manifest holding only c would break the
+// collector's limit on bytes or elements.
+func (r *run) oversize(c manifest.Class) bool {
+	elements := 2
+	for _, p := range c.Probes {
+		elements += 1 + len(p.ParamNames)
+	}
+	if elements > r.maxElements {
+		return true
+	}
+	m := probeManifest{resource: r.res, classes: []classLocation{{sourceFile: c.SourceFile}}}
+	for _, p := range c.Probes {
+		m.probes = append(m.probes, probeLocation{className: c.Name, method: p.Method, descriptor: p.Descriptor, paramNames: p.ParamNames, line: int32(p.Line)})
+	}
+	return len(m.marshal()) > r.maxBytes
 }
 
 //go:norace
@@ -117,6 +150,12 @@ func (r *run) loop(interval time.Duration) {
 func (r *run) safeFlush() {
 	defer func() {
 		if p := recover(); p != nil {
+			if r.hitsPendingSince == 0 {
+				r.hitsPendingSince = r.flushStart
+			}
+			if r.manifestPendingSince == 0 {
+				r.manifestPendingSince = r.flushStart
+			}
 			r.warn("flush failed outside its own send guards, will retry next flush: " + printable(toString(p)))
 		}
 	}()
@@ -135,9 +174,10 @@ func toString(v any) string {
 
 func (r *run) flush() {
 	start := r.now()
+	r.flushStart = start
 	pendingAtStart := r.pendingSince() != 0
 	hitsWerePending := r.hitsPendingSince != 0
-	allConfirmed, outage := true, false
+	allConfirmed, manifestOutage := true, false
 
 	manifestOK := true
 	for _, ch := range r.manifestChunks() {
@@ -146,23 +186,19 @@ func (r *run) flush() {
 			continue
 		}
 		manifestOK, allConfirmed = false, false
+		manifestOutage = !refused(err)
 		r.warn("manifest export failed, will retry next flush: " + err.Error())
-		if !refused(err) {
-			if r.manifestPendingSince == 0 {
-				r.manifestPendingSince = start
-			}
-			outage = true
-			break
+		if r.manifestPendingSince == 0 {
+			r.manifestPendingSince = start
 		}
+		break
 	}
 	if manifestOK {
 		r.manifestPendingSince = 0
 	}
 
-	if !outage {
-		outage = r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed)
-	}
-	if !outage && r.acceptedSeq != 0 && (r.pendingSince() == 0) != (r.acceptedPending == 0) {
+	deltaOutage := r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed)
+	if !manifestOutage && !deltaOutage && r.acceptedSeq != 0 && (r.pendingSince() == 0) != (r.acceptedPending == 0) {
 		if err := r.heartbeat(false); err != nil {
 			r.warn("heartbeat export failed, will retry next flush: " + err.Error())
 		}

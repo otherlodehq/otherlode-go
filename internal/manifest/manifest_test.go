@@ -67,3 +67,9 @@ func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
 		t.Fatal("counter 1 of 1: no error")
 	}
 }
+
+func TestDecodeRejectsHugeNumbers(t *testing.T) {
+	if _, err := Decode("\x01\x80\x80\x80\x80\x08"); err == nil {
+		t.Fatal("2^31 length accepted")
+	}
+}

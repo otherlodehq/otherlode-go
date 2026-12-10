@@ -42,12 +42,12 @@ var refusal = &sendError{msg: "400", refused: true}
 func testRun(t *testing.T, sink *fakeSink, clock *int64, pkgs ...*manifest.Package) (*run, [][]uint64) {
 	t.Helper()
 	r := &run{res: resource{serviceName: "svc", runID: "run-1", flushIntervalSecs: 60}, send: sink.send, now: func() int64 { return *clock },
-		warn: func(string) {}, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch}
+		warn: func(string) {}, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch, maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	var all [][]uint64
 	for _, p := range pkgs {
 		c := make([]uint64, p.Counters)
 		all = append(all, c)
-		r.addPackage(p, c)
+		r.addPackage(p, c, *clock)
 	}
 	return r, all
 }
@@ -185,11 +185,72 @@ func TestRefusedManifestHoldsCountsBack(t *testing.T) {
 	if len(got) != 1 || got[0].path != deltaPath || len(got[0].msg.Msgs(2)) != 0 || got[0].msg.Has(8) {
 		t.Fatalf("sent %v", got)
 	}
-	runState(t, got[0], 2, 0, false)
+	runState(t, got[0], 2, 1000, false)
+	clock = 2000
 	r.flush()
 	got = sink.take()
-	if len(got) != 2 || got[0].path != manifestPath || len(got[1].msg.Msgs(2)) != 1 {
+	if len(got) != 3 || got[0].path != manifestPath || len(got[1].msg.Msgs(2)) != 0 || len(got[2].msg.Msgs(2)) != 1 || got[2].msg.Uint(8) != 1 {
 		t.Fatalf("sent %v", got)
+	}
+	runState(t, got[0], 3, 1000, false)
+	runState(t, got[1], 4, 0, true)
+	runState(t, got[2], 5, 0, true)
+}
+
+func TestRefusedChunkStopsLaterChunks(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock, pkg("example.com/a", class("a.A", "1", "2"), class("a.B", "1", "2")))
+	r.maxProbes = 2
+	sink.fail = []error{refusal}
+	r.flush()
+	for _, s := range sink.take() {
+		if s.path == manifestPath {
+			t.Fatalf("a later chunk was sent after a refusal: %v", s.msg)
+		}
+		runState(t, s, 2, 1000, false)
+	}
+}
+
+func TestManifestOutageStillSendsDeltas(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, counters := testRun(t, sink, &clock, pkg("example.com/a", class("a.A", "1")))
+	counters[0][0] = 1
+	r.flush()
+	sink.take()
+	r.classes = append(r.classes, &classState{id: 9, name: "a.Z", baseline: []uint64{}, firstSeen: []int64{}})
+	counters[0][0] = 2
+	sink.fail = []error{outage}
+	clock = 2000
+	r.flush()
+	got := sink.take()
+	if len(got) != 1 || got[0].path != deltaPath || got[0].msg.Msgs(2)[0].Int(5) != 2 {
+		t.Fatalf("sent %v", got)
+	}
+	runState(t, got[0], 4, 2000, true)
+}
+
+func TestOversizeClassIsSkipped(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	r.maxElements = 3
+	var warned []string
+	r.warn = func(s string) { warned = append(warned, s) }
+	r.addPackage(pkg("example.com/a", class("a.Big", "1", "2"), class("a.Small")), nil, 5)
+	if len(r.classes) != 1 || r.classes[0].name != "a.Small" || len(r.skipped) != 1 || r.skipped[0].reason != oversizeReason || len(warned) != 1 {
+		t.Fatalf("classes %v skipped %v warned %q", r.classes, r.skipped, warned)
+	}
+	r.maxElements, r.maxBytes = maxManifestElements, 10
+	r.addPackage(pkg("example.com/b", class("b.Wide", "1")), nil, 5)
+	if len(r.skipped) != 2 || r.skipped[1].className != "b.Wide" {
+		t.Fatalf("skipped %v", r.skipped)
+	}
+}
+
+func TestPanicMarksCountsPending(t *testing.T) {
+	r := &run{send: func(string, []byte) error { panic("boom") }, now: func() int64 { return 42 }, warn: func(string) {}, maxDeltas: 1}
+	r.safeFlush()
+	if r.hitsPendingSince != 42 || r.manifestPendingSince != 42 {
+		t.Fatalf("pending %d %d", r.hitsPendingSince, r.manifestPendingSince)
 	}
 }
 
@@ -198,18 +259,20 @@ func TestManifestOutageMarksPending(t *testing.T) {
 	r, _ := testRun(t, sink, &clock, pkg("example.com/a", class("example.com/a.T", "M")))
 	sink.fail = []error{outage}
 	r.flush()
-	if got := sink.take(); len(got) != 0 || r.manifestPendingSince != 1000 {
+	got := sink.take()
+	if len(got) != 1 || got[0].path != deltaPath || r.manifestPendingSince != 1000 {
 		t.Fatalf("sent %v pending %d", got, r.manifestPendingSince)
 	}
+	runState(t, got[0], 2, 1000, false)
 	clock = 2000
 	r.flush()
-	got := sink.take()
-	runState(t, got[0], 2, 1000, false)
+	got = sink.take()
+	runState(t, got[0], 3, 1000, false)
 	if r.manifestPendingSince != 0 {
 		t.Fatal("manifest pending not cleared")
 	}
 	last := got[len(got)-1]
-	runState(t, last, int64(len(got)+1), 0, true)
+	runState(t, last, int64(len(got)+2), 0, true)
 }
 
 func TestManifestChunksNeverSplitAClass(t *testing.T) {

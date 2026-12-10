@@ -42,9 +42,15 @@ func init() {
 	start(os.Getenv, os.Stderr)
 }
 
-func start(getenv func(string) string, out *os.File) *run {
+func start(getenv func(string) string, out *os.File) (r *run) {
 	warn := func(s string) { fmt.Fprintln(out, "otherlode: warning: "+s) }
 	fail := func(s string) { fmt.Fprintln(out, "otherlode: error: "+s) }
+	defer func() {
+		if p := recover(); p != nil {
+			fail("starting failed, so the agent is off: " + printable(toString(p)))
+			r = nil
+		}
+	}()
 	var mainPath, agentVersion string
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		mainPath = bi.Path
@@ -88,7 +94,7 @@ func start(getenv func(string) string, out *os.File) *run {
 		flushIntervalSecs: int32(cfg.flushInterval / time.Second),
 	}
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
-	r := newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn)
+	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn)
 	go r.loop(cfg.flushInterval)
 	return r
 }
