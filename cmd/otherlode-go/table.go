@@ -184,7 +184,9 @@ func checkLink(raw []string) error {
 	}
 	scope := map[string]bool{}
 	for _, p := range strings.Split(string(rest[:j]), ",") {
-		scope[p] = true
+		if p != "" {
+			scope[p] = true
+		}
 	}
 	r := loadRules()
 	linked, _ := importPath()
@@ -197,6 +199,9 @@ func checkLink(raw []string) error {
 	if len(missing) > 0 {
 		slices.Sort(missing)
 		return fmt.Errorf("the link holds %s, inside the include rules, but otherlode-go did not list it when it compiled main, so it would not report; build with otherlode-go build or test, which pass -tags, -mod and -modfile to that listing", strings.Join(missing, ", "))
+	}
+	if _, ok := files[runtimePath]; !ok && strings.HasSuffix(linked, ".test") && len(scope) > 0 {
+		fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s links packages inside the include rules but does not import %s, so it reports nothing\n", linked, runtimePath)
 	}
 	return nil
 }

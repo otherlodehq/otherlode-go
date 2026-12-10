@@ -173,3 +173,33 @@ func TestRuntimeTurnsOff(t *testing.T) {
 		}
 	}
 }
+
+const noRuntimeWarning = "go.otherlode.dev/go/otherlode, so it reports nothing"
+
+func TestTestBinaryWithoutRuntimeWarns(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}
+	out := buildWith(t, dir, rules, "test", "-count=1", "./shop")
+	want := "otherlode-go: warning: example.com/basic/shop.test links packages inside the include rules but does not import " + noRuntimeWarning
+	if !strings.Contains(out, "ok  \texample.com/basic/shop") || strings.Count(out, want) != 1 {
+		t.Fatalf("test output:\n%s", out)
+	}
+}
+
+func TestTestBinaryWithRuntimeDoesNotWarn(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}
+	out := buildWith(t, dir, rules, "test", "-count=1", ".")
+	if !strings.Contains(out, "ok  \texample.com/basic") || strings.Contains(out, noRuntimeWarning) {
+		t.Fatalf("test output:\n%s", out)
+	}
+}
+
+func TestTestBinaryLinkingNoWovenPackageDoesNotWarn(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/other"}
+	out := buildWith(t, dir, rules, "test", "-count=1", "./shop")
+	if !strings.Contains(out, "ok  \texample.com/basic/shop") || strings.Contains(out, noRuntimeWarning) {
+		t.Fatalf("test output:\n%s", out)
+	}
+}
