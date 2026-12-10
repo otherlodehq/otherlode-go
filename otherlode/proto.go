@@ -4,6 +4,10 @@ import "encoding/binary"
 
 const (
 	kindMethod = 1
+
+	platformGo = 2
+	goKindType = 1
+	goKindFile = 2
 )
 
 type resource struct {
@@ -49,6 +53,7 @@ type probeLocation struct {
 type classLocation struct {
 	classID    int32
 	sourceFile string
+	goKind     uint64
 }
 
 type skippedClass struct {
@@ -127,6 +132,7 @@ func (r *resource) encode(e *enc) {
 	e.str(8, r.agentVersion)
 	e.int64(10, int64(r.flushIntervalSecs))
 	e.bool(11, r.manifestConfirmed)
+	e.varint(12, platformGo)
 }
 
 func (b *deltaBatch) marshal() []byte {
@@ -180,6 +186,7 @@ func (m *probeManifest) marshal() []byte {
 		e.msg(8, func(e *enc) {
 			e.int64(1, int64(c.classID))
 			e.str(4, c.sourceFile)
+			e.varint(8, c.goKind)
 		})
 	}
 	e.msg(14, m.resource.encode)

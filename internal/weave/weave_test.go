@@ -90,12 +90,12 @@ func TestManifestShape(t *testing.T) {
 	res := weaveOne(t, Options{Path: "example.com/shop/orders"}, Input{Name: "/src/orders/service.go", Src: []byte(shopSrc)})
 	m := res.Manifest
 	want := []manifest.Class{
-		{Name: "example.com/shop/orders.Service", SourceFile: "service.go", Probes: []manifest.Probe{
+		{Name: "example.com/shop/orders.Service", SourceFile: "service.go", Kind: manifest.KindType, Probes: []manifest.Probe{
 			{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 7, ParamNames: []string{"ctx", "id"}},
 			{Counter: 1, Method: "Place.func1", Descriptor: "func()", Line: 8, Lambda: true},
 			{Counter: 2, Method: "Count", Descriptor: "func(int, ...string) (int, error)", Line: 13, ParamNames: []string{"_", "xs"}},
 		}},
-		{Name: "example.com/shop/orders/service.go", SourceFile: "service.go", Probes: []manifest.Probe{
+		{Name: "example.com/shop/orders/service.go", SourceFile: "service.go", Kind: manifest.KindFile, Probes: []manifest.Probe{
 			{Counter: 3, Method: "helper", Descriptor: "func(int, int) int", Line: 15, Static: true, ParamNames: []string{"a", "b"}},
 		}},
 	}
@@ -105,7 +105,7 @@ func TestManifestShape(t *testing.T) {
 }
 
 func classEqual(a, b manifest.Class) bool {
-	return a.Name == b.Name && a.SourceFile == b.SourceFile && slices.EqualFunc(a.Probes, b.Probes, func(x, y manifest.Probe) bool {
+	return a.Name == b.Name && a.SourceFile == b.SourceFile && a.Kind == b.Kind && slices.EqualFunc(a.Probes, b.Probes, func(x, y manifest.Probe) bool {
 		return x.Counter == y.Counter && x.Method == y.Method && x.Descriptor == y.Descriptor && x.Line == y.Line &&
 			x.Lambda == y.Lambda && x.Static == y.Static && slices.Equal(x.ParamNames, y.ParamNames)
 	})
@@ -473,5 +473,52 @@ func TestBlankFunctionsHaveNoProbe(t *testing.T) {
 	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte("package p\n\nfunc _() {}\n\nfunc F() {}\n")}).Manifest
 	if got := methods(m); !slices.Equal(got, []string{"F"}) {
 		t.Fatalf("probes %v", got)
+	}
+}
+
+const kindSrc = `package util
+
+type T struct{}
+
+func (T) M() { func() {}() }
+
+type G[V any] struct{ v V }
+
+func (g *G[V]) Get() V { f := func() V { return g.v }; return f() }
+
+type PA = *T
+
+func (PA) N() {}
+
+func F() { func() {}() }
+
+var V = func() int { return 1 }
+`
+
+func TestClassKindComesFromTheWeaversChoice(t *testing.T) {
+	m := weaveOne(t, Options{Path: "example.com/x/util.go"}, Input{Name: "/x/util.go/util.go", Src: []byte(kindSrc)},
+		Input{Name: "/x/util.go/vars.go", Src: []byte("package util\n\nvar W = func() {}\n")}).Manifest
+	want := map[string]manifest.Kind{
+		"example.com/x/util.go.T":       manifest.KindType,
+		"example.com/x/util.go.G":       manifest.KindType,
+		"example.com/x/util.go/util.go": manifest.KindFile,
+		"example.com/x/util.go/vars.go": manifest.KindFile,
+	}
+	if len(m.Classes) != len(want) {
+		t.Fatalf("classes %+v", m.Classes)
+	}
+	for _, c := range m.Classes {
+		if k, ok := want[c.Name]; !ok || c.Kind != k {
+			t.Errorf("class %s kind %d, want %d", c.Name, c.Kind, k)
+		}
+	}
+	for class, methods := range map[string][]string{
+		"example.com/x/util.go.T":       {"M", "M.func1", "N"},
+		"example.com/x/util.go.G":       {"Get", "Get.func1"},
+		"example.com/x/util.go/util.go": {"F", "F.func1", "init.func1"},
+	} {
+		for _, me := range methods {
+			probe(t, m, class, me)
+		}
 	}
 }

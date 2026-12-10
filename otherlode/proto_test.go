@@ -57,7 +57,7 @@ func TestManifestFields(t *testing.T) {
 			descriptor: "func(int, string)", line: 12, lambda: true, static: true, paramNames: []string{"", "id"},
 		}},
 		skipped:            []skippedClass{{className: "example.com/c", reason: "cgo package", skippedAt: 5}},
-		classes:            []classLocation{{classID: 1, sourceFile: "service.go"}},
+		classes:            []classLocation{{classID: 1, sourceFile: "service.go", goKind: goKindType}, {classID: 2, sourceFile: "total.go", goKind: goKindFile}},
 		payloadSequence:    1,
 		countsPendingSince: 0,
 	}
@@ -75,10 +75,19 @@ func TestManifestFields(t *testing.T) {
 		t.Fatalf("skipped %v", s)
 	}
 	c := m.Msgs(8)
-	if len(c) != 1 || c[0].Uint(1) != 1 || c[0].Str(4) != "service.go" {
+	if len(c) != 2 || c[0].Uint(1) != 1 || c[0].Str(4) != "service.go" || c[0].Uint(8) != 1 || c[1].Uint(1) != 2 || c[1].Uint(8) != 2 {
 		t.Fatalf("classes %v", c)
 	}
 	if m.Msg(14).Str(1) != "orders" || m.Int(17) != 1 || m.Has(18) || m.Uint(21) != 1 || m.Has(20) || m.Has(24) || m.Has(13) || m.Has(15) || m.Has(23) {
 		t.Fatalf("manifest %v", m)
+	}
+}
+
+func TestEveryResourceCarriesPlatformGo(t *testing.T) {
+	if got := pbtest.MustParse((&probeManifest{resource: resource{serviceName: "s"}}).marshal()).Msg(14).Uint(12); got != 2 {
+		t.Fatalf("manifest platform %d", got)
+	}
+	if got := pbtest.MustParse((&deltaBatch{resource: resource{serviceName: "s"}}).marshal()).Msg(1).Uint(12); got != 2 {
+		t.Fatalf("batch platform %d", got)
 	}
 }

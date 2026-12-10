@@ -232,6 +232,47 @@ func TestBasicEndToEnd(t *testing.T) {
 		t.Errorf("hits %v, want %v\napp output:\n%s", hits, wantHits, out)
 	}
 	res := got[0].msg.Msg(14)
+	if res.Uint(12) != 2 {
+		t.Errorf("manifest platform %d, want 2", res.Uint(12))
+	}
+	for _, p := range got {
+		r := p.msg.Msg(14)
+		if p.path != "/v1/otherlode/manifest" {
+			r = p.msg.Msg(1)
+		}
+		if r.Uint(12) != 2 {
+			t.Errorf("%s platform %d, want 2", p.path, r.Uint(12))
+		}
+	}
+	names := map[uint64]string{}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			names[l.Uint(1)] = l.Str(4)
+		}
+	}
+	nClasses := 0
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, c := range p.msg.Msgs(8) {
+			nClasses++
+			name := names[c.Uint(1)]
+			want := uint64(2)
+			if !strings.HasSuffix(name, ".go") {
+				want = 1
+			}
+			if name == "" || c.Uint(8) != want {
+				t.Errorf("class %q go kind %d, want %d", name, c.Uint(8), want)
+			}
+		}
+	}
+	if nClasses != 3 {
+		t.Errorf("%d class locations, want 3", nClasses)
+	}
 	if got[0].path != "/v1/otherlode/manifest" || res.Str(1) != "basic" || res.Str(3) != "i-1" || res.Int(10) != 1 || res.Str(5) == "" {
 		t.Errorf("first payload %s resource %v", got[0].path, res)
 	}

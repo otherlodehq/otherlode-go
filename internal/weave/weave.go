@@ -111,7 +111,7 @@ func Weave(in []Input, o Options) (*Result, error) {
 	}
 	for _, init := range info.InitOrder {
 		at(fileOf[o.Fset.File(init.Rhs.Pos())])
-		w.pkgInit.class = w.fileClass
+		w.pkgInit.class, w.pkgInit.kind = w.fileClass, manifest.KindFile
 		w.walk(init.Rhs, w.pkgInit)
 	}
 	res := &Result{Manifest: w.m}
@@ -134,6 +134,7 @@ type scope struct {
 	top    bool
 	static bool
 	class  string
+	kind   manifest.Kind
 	parent *scope
 	hidden bool
 	funcs  int
@@ -166,11 +167,11 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 	if d.Name.Name == "_" {
 		return
 	}
-	class, source, static := w.fileClass, w.fileName, true
+	class, source, static, kind := w.fileClass, w.fileName, true, manifest.KindFile
 	if d.Recv != nil {
 		static = false
 		if named := receiverNamed(w.info.Defs[d.Name]); named != nil {
-			class = w.o.Path + "." + named.Obj().Name()
+			class, kind = w.o.Path+"."+named.Obj().Name(), manifest.KindType
 			source = filepath.Base(w.o.Fset.Position(named.Obj().Pos()).Filename)
 		}
 	}
@@ -187,8 +188,8 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 		return
 	}
 	sig, _ := w.info.Defs[d.Name].Type().(*types.Signature)
-	w.probe(class, source, name, d.Pos(), d.Body.Lbrace, sig, false, static)
-	w.walk(d.Body, &scope{name: name, top: true, static: static, class: class})
+	w.probe(class, kind, source, name, d.Pos(), d.Body.Lbrace, sig, false, static)
+	w.walk(d.Body, &scope{name: name, top: true, static: static, class: class, kind: kind})
 }
 
 func receiverNamed(obj types.Object) *types.Named {
@@ -200,7 +201,7 @@ func receiverNamed(obj types.Object) *types.Named {
 	if recv == nil {
 		return nil
 	}
-	t := recv.Type()
+	t := types.Unalias(recv.Type())
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
 	}
@@ -284,8 +285,8 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 			if c, ok := w.classes[s.class]; ok {
 				source = w.m.Classes[c].SourceFile
 			}
-			w.probe(s.class, source, name, n.Pos(), n.Body.Lbrace, sig, true, s.static)
-			w.walk(n.Body, &scope{name: name, static: s.static, class: s.class})
+			w.probe(s.class, s.kind, source, name, n.Pos(), n.Body.Lbrace, sig, true, s.static)
+			w.walk(n.Body, &scope{name: name, static: s.static, class: s.class, kind: s.kind})
 			return false
 		case *ast.RangeStmt:
 			if !w.funcRange(n) {
@@ -296,7 +297,7 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 					w.walk(e, s)
 				}
 			}
-			body := &scope{static: s.static, class: s.class}
+			body := &scope{static: s.static, class: s.class, kind: s.kind}
 			if w.o.ScopedRanges {
 				s.ranges++
 				body.name = s.name + "-range" + strconv.Itoa(s.ranges)
@@ -475,12 +476,12 @@ func hasFuncTerm(t types.Type) bool {
 	return false
 }
 
-func (w *weaver) probe(class, source, method string, pos, lbrace token.Pos, sig *types.Signature, lambda, static bool) {
+func (w *weaver) probe(class string, kind manifest.Kind, source, method string, pos, lbrace token.Pos, sig *types.Signature, lambda, static bool) {
 	ci, ok := w.classes[class]
 	if !ok {
 		ci = len(w.m.Classes)
 		w.classes[class] = ci
-		w.m.Classes = append(w.m.Classes, manifest.Class{Name: class, SourceFile: source})
+		w.m.Classes = append(w.m.Classes, manifest.Class{Name: class, SourceFile: source, Kind: kind})
 	}
 	p := manifest.Probe{
 		Counter: w.next,

@@ -22,6 +22,7 @@ type classState struct {
 	id        int32
 	name      string
 	source    string
+	kind      manifest.Kind
 	probes    []manifest.Probe
 	counters  []uint64
 	baseline  []uint64
@@ -93,6 +94,7 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			id:        int32(len(r.classes) + 1),
 			name:      c.Name,
 			source:    c.SourceFile,
+			kind:      c.Kind,
 			probes:    c.Probes,
 			counters:  counters,
 			baseline:  make([]uint64, len(c.Probes)),
@@ -106,6 +108,17 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 		}
 		r.classes = append(r.classes, cs)
 	}
+}
+
+func (c *classState) location() classLocation {
+	l := classLocation{classID: c.id, sourceFile: c.source}
+	switch c.kind {
+	case manifest.KindType:
+		l.goKind = goKindType
+	case manifest.KindFile:
+		l.goKind = goKindFile
+	}
+	return l
 }
 
 func locations(c *classState) []probeLocation {
@@ -122,7 +135,7 @@ func locations(c *classState) []probeLocation {
 func weight(c *classState) (bytes, elements int) {
 	// Repeated fields encode one after another, so a class adds exactly
 	// its own entries' bytes to any manifest.
-	m := probeManifest{classes: []classLocation{{classID: c.id, sourceFile: c.source}}, probes: locations(c)}
+	m := probeManifest{classes: []classLocation{c.location()}, probes: locations(c)}
 	elements = 1
 	for _, p := range c.probes {
 		elements += 1 + len(p.ParamNames)
@@ -257,7 +270,7 @@ func (r *run) manifestChunks() []chunk {
 func (r *run) sendManifest(ch chunk, start int64) error {
 	m := probeManifest{resource: r.res}
 	for _, c := range ch.classes {
-		m.classes = append(m.classes, classLocation{classID: c.id, sourceFile: c.source})
+		m.classes = append(m.classes, c.location())
 		m.probes = append(m.probes, locations(c)...)
 	}
 	if ch.skipped {

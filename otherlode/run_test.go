@@ -66,7 +66,7 @@ func pkg(path string, classes ...manifest.Class) *manifest.Package {
 }
 
 func class(name string, methods ...string) manifest.Class {
-	c := manifest.Class{Name: name, SourceFile: "f.go"}
+	c := manifest.Class{Name: name, SourceFile: "f.go", Kind: manifest.KindType}
 	for _, m := range methods {
 		c.Probes = append(c.Probes, manifest.Probe{Method: m, Descriptor: "func()"})
 	}
@@ -391,5 +391,15 @@ func TestChunksCutByBytes(t *testing.T) {
 	}
 	if n := len(r.manifestChunks()); n != 2 {
 		t.Fatalf("chunks %d", n)
+	}
+}
+
+func TestWeightCountsTheClassKind(t *testing.T) {
+	for _, k := range []manifest.Kind{manifest.KindType, manifest.KindFile} {
+		c := &classState{id: 1, name: "a.T", source: "f.go", kind: k, probes: []manifest.Probe{{Method: "M", Descriptor: "func()"}}}
+		m := probeManifest{classes: []classLocation{{classID: 1, sourceFile: "f.go", goKind: uint64(k)}}, probes: locations(c)}
+		if got, _ := weight(c); got != len(m.marshal())-len((&probeManifest{}).marshal()) {
+			t.Errorf("kind %d: weight %d, manifest adds %d", k, got, len(m.marshal())-len((&probeManifest{}).marshal()))
+		}
 	}
 }

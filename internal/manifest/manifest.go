@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 1
+const Version = 2
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -23,10 +23,19 @@ type Package struct {
 	Skipped  []Skipped
 }
 
+// Kind says whether a Go class is a receiver type or a source file.
+type Kind uint8
+
+const (
+	KindType Kind = 1
+	KindFile Kind = 2
+)
+
 // Class is one Go class: a receiver type or a source file.
 type Class struct {
 	Name       string
 	SourceFile string
+	Kind       Kind
 	Probes     []Probe
 }
 
@@ -58,6 +67,7 @@ func Encode(p *Package) string {
 	for _, c := range p.Classes {
 		w.str(c.Name)
 		w.str(c.SourceFile)
+		w.uint(uint64(c.Kind))
 		w.uint(uint64(len(c.Probes)))
 		for _, pr := range c.Probes {
 			w.uint(uint64(pr.Counter))
@@ -80,8 +90,8 @@ func Encode(p *Package) string {
 	return string(w.b)
 }
 
-// Decode reads a package that Encode wrote. It returns an error for any
-// other version, a damaged string or a probe whose counter is out of range.
+// Decode reads a package that Encode wrote from a valid Package. It returns
+// an error when the string is damaged or holds a value out of range.
 func Decode(s string) (*Package, error) {
 	r := reader{s: s}
 	if v := r.uint(); r.err == nil && v != Version {
@@ -89,7 +99,7 @@ func Decode(s string) (*Package, error) {
 	}
 	p := &Package{Path: r.str(), Skip: r.str(), Counters: r.int()}
 	for n := r.count(); n > 0; n-- {
-		c := Class{Name: r.str(), SourceFile: r.str()}
+		c := Class{Name: r.str(), SourceFile: r.str(), Kind: r.kind()}
 		for m := r.count(); m > 0; m-- {
 			pr := Probe{Counter: r.int(), Method: r.str(), Descriptor: r.str(), Line: r.int(), Lambda: r.bool(), Static: r.bool()}
 			for k := r.count(); k > 0; k-- {
@@ -163,6 +173,15 @@ func (r *reader) int() int {
 		return 0
 	}
 	return int(v)
+}
+
+func (r *reader) kind() Kind {
+	v := r.uint()
+	if r.err == nil && (v < uint64(KindType) || v > uint64(KindFile)) {
+		r.err = errors.New("bad class kind")
+		return 0
+	}
+	return Kind(v)
 }
 
 func (r *reader) count() int {

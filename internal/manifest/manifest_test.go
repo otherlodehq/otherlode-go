@@ -13,6 +13,7 @@ func TestRoundTrip(t *testing.T) {
 			{
 				Name:       "example.com/shop/orders.Service",
 				SourceFile: "service.go",
+				Kind:       KindType,
 				Probes: []Probe{
 					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}},
 					{Counter: 2, Method: "Place.func1", Descriptor: "func()", Line: 14, Lambda: true},
@@ -21,6 +22,7 @@ func TestRoundTrip(t *testing.T) {
 			{
 				Name:       "example.com/shop/orders/place.go",
 				SourceFile: "place.go",
+				Kind:       KindFile,
 				Probes:     []Probe{{Counter: 1, Method: "helper", Descriptor: "func(...int) (int, error)", Line: 3, Static: true, ParamNames: []string{"", "_"}}},
 			},
 		},
@@ -47,7 +49,7 @@ func TestSkippedPackageRoundTrip(t *testing.T) {
 }
 
 func TestDecodeRejectsDamage(t *testing.T) {
-	s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Probes: []Probe{{Method: "M"}}}}})
+	s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Method: "M"}}}}})
 	for i := 0; i < len(s); i++ {
 		if _, err := Decode(s[:i]); err == nil {
 			t.Fatalf("truncated at %d of %d: no error", i, len(s))
@@ -62,14 +64,37 @@ func TestDecodeRejectsDamage(t *testing.T) {
 }
 
 func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
-	s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Probes: []Probe{{Counter: 1, Method: "M"}}}}})
+	s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Counter: 1, Method: "M"}}}}})
 	if _, err := Decode(s); err == nil {
 		t.Fatal("counter 1 of 1: no error")
 	}
 }
 
 func TestDecodeRejectsHugeNumbers(t *testing.T) {
-	if _, err := Decode("\x01\x80\x80\x80\x80\x08"); err == nil {
+	if _, err := Decode("\x02\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
+	}
+	if _, err := Decode("\x02\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+		t.Fatal("2^31 counters accepted")
+	}
+}
+
+func TestDecodeRejectsOtherVersions(t *testing.T) {
+	b := []byte(Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Method: "M"}}}}}))
+	if _, err := Decode(string(b)); err != nil {
+		t.Fatal(err)
+	}
+	b[0] = 1
+	if _, err := Decode(string(b)); err == nil {
+		t.Fatal("version 1: no error")
+	}
+}
+
+func TestDecodeRejectsAClassWithoutAKnownKind(t *testing.T) {
+	for _, k := range []Kind{0, 3} {
+		s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: k, Probes: []Probe{{Method: "M"}}}}})
+		if _, err := Decode(s); err == nil {
+			t.Errorf("kind %d: no error", k)
+		}
 	}
 }

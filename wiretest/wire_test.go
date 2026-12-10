@@ -23,6 +23,7 @@ import (
 	pb "buf.build/gen/go/otherlode/otherlode/protocolbuffers/go/otherlode/v1"
 	"go.otherlode.dev/collector/ingest"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type sink struct {
@@ -54,6 +55,25 @@ func (s *sink) AcceptStaticBaseline(context.Context, *pb.StaticBaseline) ([]inge
 
 func (s *sink) AcceptClassListing(context.Context, *pb.ClassListing) ([]ingest.Notice, error) {
 	return nil, fmt.Errorf("unexpected class listing")
+}
+
+func unknownIn(m protoreflect.Message) bool {
+	if len(m.GetUnknown()) > 0 {
+		return true
+	}
+	found := false
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsList() && fd.Message() != nil:
+			for i := 0; i < v.List().Len() && !found; i++ {
+				found = unknownIn(v.List().Get(i).Message())
+			}
+		case !fd.IsList() && !fd.IsMap() && fd.Message() != nil:
+			found = unknownIn(v.Message())
+		}
+		return !found
+	})
+	return found
 }
 
 func goEnv(work string, extra ...string) []string {
@@ -146,7 +166,7 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.manifests[0]
-	if len(m.ProtoReflect().GetUnknown()) != 0 {
+	if unknownIn(m.ProtoReflect()) {
 		t.Errorf("manifest carries fields the schema does not know")
 	}
 	r := m.GetResource()
@@ -154,18 +174,31 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 		r.GetTestRun() || r.GetFlushIntervalSeconds() != 1 || r.GetManifestConfirmed() || r.GetFieldsStripped() || r.ServiceVersion != nil || r.ServiceNamespace != nil {
 		t.Errorf("manifest resource %v", r)
 	}
+	if r.GetPlatform() != pb.Platform_GO {
+		t.Errorf("manifest platform %v", r.GetPlatform())
+	}
 	if m.GetPayloadSequence() != 1 || m.GetCountsPendingSince() != 0 || m.GetStarting() || !m.GetVerifierRejectionsWatched() ||
 		m.GetUnplacedVerificationFailures() != 0 || m.GetReferencesRecorded() || m.GetDependenciesListed() || m.GetClassListingBlind() {
 		t.Errorf("manifest run state %v", m)
 	}
 	classes := map[int32]string{}
+	kinds := map[int32]pb.GoKind{}
 	for _, c := range m.GetClassLocations() {
 		classes[c.GetClassId()] = c.GetSourceFile()
+		kinds[c.GetClassId()] = c.GetGoKind()
+	}
+	wantKinds := map[string]pb.GoKind{
+		"example.com/basic/main.go":       pb.GoKind_GO_FILE,
+		"example.com/basic/shop.Service":  pb.GoKind_GO_TYPE,
+		"example.com/basic/shop/total.go": pb.GoKind_GO_FILE,
 	}
 	var names []string
 	for _, p := range m.GetProbes() {
 		if p.GetKind() != pb.ProbeKind_METHOD || classes[p.GetClassId()] == "" || p.GetLine() == 0 || p.GetMethodDescriptor() == "" {
 			t.Errorf("probe %v", p)
+		}
+		if k := kinds[p.GetClassId()]; k != wantKinds[p.GetClassName()] {
+			t.Errorf("class %s go kind %v", p.GetClassName(), k)
 		}
 		names = append(names, p.GetClassName()+" "+p.GetMethodName())
 	}
@@ -185,7 +218,7 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 
 	seq := m.GetPayloadSequence()
 	for i, b := range s.batches {
-		if len(b.ProtoReflect().GetUnknown()) != 0 {
+		if unknownIn(b.ProtoReflect()) {
 			t.Errorf("batch %d carries fields the schema does not know", i)
 		}
 		if b.GetPayloadSequence() <= seq {
@@ -193,6 +226,9 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 		}
 		seq = b.GetPayloadSequence()
 		br := b.GetResource()
+		if br.GetPlatform() != pb.Platform_GO {
+			t.Errorf("batch %d platform %v", i, br.GetPlatform())
+		}
 		if !br.GetManifestConfirmed() || br.GetRunId() != r.GetRunId() || b.GetStarting() || b.GetFinalFlush() ||
 			b.GetCountsPendingSince() != 0 || !b.GetFlushComplete() {
 			t.Errorf("batch %d run state %v", i, b)
@@ -207,5 +243,17 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	}
 	if hits != 4 || len(s.batches[1].GetDeltas()) != 0 {
 		t.Errorf("first batch hits %d, second batch %v", hits, s.batches[1])
+	}
+}
+
+func TestUnknownInSeesEveryLevel(t *testing.T) {
+	field := protoreflect.RawFields{0xb8, 0x3e, 0x01}
+	top := &pb.DeltaBatch{Resource: &pb.ResourceAttributes{ServiceName: "s"}}
+	top.ProtoReflect().SetUnknown(field)
+	nested := &pb.ProbeManifest{Resource: &pb.ResourceAttributes{ServiceName: "s"}, ClassLocations: []*pb.ClassLocation{{ClassId: 1}, {ClassId: 2}}}
+	nested.GetClassLocations()[1].ProtoReflect().SetUnknown(field)
+	clean := &pb.ProbeManifest{Resource: &pb.ResourceAttributes{ServiceName: "s"}, ClassLocations: []*pb.ClassLocation{{ClassId: 1}}}
+	if !unknownIn(top.ProtoReflect()) || !unknownIn(nested.ProtoReflect()) || unknownIn(clean.ProtoReflect()) {
+		t.Fatal("unknownIn missed a level or saw a field that is not there")
 	}
 }
