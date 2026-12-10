@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,14 @@ var receiver = regexp.MustCompile(`^(\(\*[A-Za-z0-9_]+(\[\.\.\.\])?\)|[A-Z][A-Za
 // compared with inlining off.
 func TestCanaryClosureNamesMatchTheCompiler(t *testing.T) {
 	dir := fixture(t, "canary")
+	bom := filepath.Join(dir, "names", "bom.go")
+	src, err := os.ReadFile(bom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bom, append([]byte("\xef\xbb\xbf"), src...), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/canary/names"}, "build", "-gcflags=example.com/canary/names=-l", "-o", "app", ".")
 	col, url := newCollector(t)
 	out := startApp(t, filepath.Join(dir, "app"), appEnv(url, "CANARY_WAIT=1"))

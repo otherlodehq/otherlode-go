@@ -2,9 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 )
 
@@ -21,10 +21,11 @@ func wrap(sub string, args []string) int {
 	if err != nil {
 		return fatalf("finding its own executable: %v", err)
 	}
-	if strings.ContainsAny(self, " \t'\"") {
-		self = strconv.Quote(self)
+	goArgs, err := goArgs(sub, self, args)
+	if err != nil {
+		return fatalf("%v", err)
 	}
-	cmd := exec.Command("go", append([]string{sub, "-toolexec=" + self}, args...)...)
+	cmd := exec.Command("go", goArgs...)
 	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -69,4 +70,24 @@ func noRulesMessage() string {
 		}
 	}
 	return msg
+}
+
+func goArgs(sub, self string, args []string) ([]string, error) {
+	switch {
+	case !strings.ContainsAny(self, " \t\n'\""):
+	case !strings.Contains(self, "\""):
+		self = "\"" + self + "\""
+	case !strings.Contains(self, "'"):
+		self = "'" + self + "'"
+	default:
+		return nil, fmt.Errorf("its own path %s holds both quote characters, which -toolexec cannot pass", self)
+	}
+	out := []string{sub}
+	// The go command accepts -C only as the first flag.
+	if len(args) > 0 && (strings.HasPrefix(args[0], "-C=") || strings.HasPrefix(args[0], "--C=")) {
+		out, args = append(out, args[0]), args[1:]
+	} else if len(args) > 1 && (args[0] == "-C" || args[0] == "--C") {
+		out, args = append(out, args[0], args[1]), args[2:]
+	}
+	return append(append(out, "-toolexec="+self), args...), nil
 }

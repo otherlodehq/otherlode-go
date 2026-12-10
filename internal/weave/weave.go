@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,15 +88,36 @@ func Weave(in []Input, o Options) (*Result, error) {
 		return nil, fmt.Errorf("type-checking %s: %w", o.Path, err)
 	}
 
-	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path}, classes: map[string]int{}}
+	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path}, classes: map[string]int{}, dropped: map[ast.Node]bool{}}
 	w.pkgInit = &scope{name: "init", top: true, static: true}
-	res := &Result{Manifest: w.m}
+	w.edits = make([][]edit, len(files))
+	fileOf := map[*token.File]int{}
+	names := make([]string, len(files))
 	for i, f := range files {
-		w.edits = nil
-		w.fileClass = o.Path + "/" + filepath.Base(in[i].Name)
-		w.fileName = filepath.Base(in[i].Name)
-		w.file(f)
-		res.Files = append(res.Files, splice(in[i], w.edits))
+		fileOf[o.Fset.File(f.Pos())] = i
+		names[i] = filepath.Base(o.Fset.Position(f.Package).Filename)
+	}
+	at := func(i int) {
+		w.cur, w.fileName = i, names[i]
+		w.fileClass = o.Path + "/" + names[i]
+	}
+	for i, f := range files {
+		at(i)
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				w.funcDecl(fd)
+			}
+		}
+	}
+	for _, init := range info.InitOrder {
+		at(fileOf[o.Fset.File(init.Rhs.Pos())])
+		w.pkgInit.class = w.fileClass
+		w.walk(init.Rhs, w.pkgInit)
+	}
+	res := &Result{Manifest: w.m}
+	for i := range files {
+		slices.SortStableFunc(w.edits[i], func(a, b edit) int { return a.off - b.off })
+		res.Files = append(res.Files, splice(in[i], w.edits[i]))
 	}
 	w.m.Counters = w.next
 	res.Gen = w.gen(files[0].Name.Name)
@@ -132,28 +155,11 @@ type weaver struct {
 	next      int
 	inits     int
 	pkgInit   *scope
-	edits     []edit
+	edits     [][]edit
+	cur       int
 	fileClass string
 	fileName  string
-}
-
-func (w *weaver) file(f *ast.File) {
-	for _, d := range f.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			w.funcDecl(d)
-		case *ast.GenDecl:
-			if d.Tok != token.VAR {
-				continue
-			}
-			w.pkgInit.class = w.fileClass
-			for _, spec := range d.Specs {
-				for _, v := range spec.(*ast.ValueSpec).Values {
-					w.walk(v, w.pkgInit)
-				}
-			}
-		}
-	}
+	dropped   map[ast.Node]bool
 }
 
 func (w *weaver) funcDecl(d *ast.FuncDecl) {
@@ -204,7 +210,50 @@ func receiverNamed(obj types.Object) *types.Named {
 
 func (w *weaver) walk(n ast.Node, s *scope) {
 	ast.Inspect(n, func(n ast.Node) bool {
+		if w.dropped[n] {
+			return false
+		}
 		switch n := n.(type) {
+		case *ast.BlockStmt:
+			w.stmts(n.List, s)
+			return false
+		case *ast.CaseClause:
+			for _, e := range n.List {
+				w.walk(e, s)
+			}
+			w.stmts(n.Body, s)
+			return false
+		case *ast.CommClause:
+			if n.Comm != nil {
+				w.walk(n.Comm, s)
+			}
+			w.stmts(n.Body, s)
+			return false
+		case *ast.IfStmt:
+			cond, _ := w.staticBool(n.Cond)
+			if n.Init != nil {
+				w.walk(n.Init, s)
+			}
+			w.walk(n.Cond, s)
+			if cond >= 0 {
+				w.walk(n.Body, s)
+			}
+			if cond <= 0 && n.Else != nil {
+				w.walk(n.Else, s)
+			}
+			return false
+		case *ast.ForStmt:
+			if n.Cond == nil {
+				return true
+			}
+			if cond, _ := w.staticBool(n.Cond); cond >= 0 {
+				return true
+			}
+			if n.Init != nil {
+				w.walk(n.Init, s)
+			}
+			w.walk(n.Cond, s)
+			return false
 		case *ast.FuncLit:
 			h := s.host()
 			h.funcs++
@@ -243,13 +292,123 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 	})
 }
 
+// The statement, condition and termination rules follow the compiler's
+// unified IR writer, which never emits the code they drop.
+func (w *weaver) stmts(list []ast.Stmt, s *scope) {
+	lastLabel := -1
+	for i, st := range list {
+		if _, ok := st.(*ast.LabeledStmt); ok {
+			lastLabel = i
+		}
+	}
+	dead := false
+	for i, st := range list {
+		if dead && i > lastLabel {
+			continue
+		}
+		w.walk(st, s)
+		dead = w.terminates(st)
+	}
+}
+
+func (w *weaver) terminates(st ast.Stmt) bool {
+	switch st := st.(type) {
+	case *ast.BranchStmt:
+		return st.Tok == token.GOTO
+	case *ast.ReturnStmt:
+		return true
+	case *ast.ExprStmt:
+		if call, ok := ast.Unparen(st.X).(*ast.CallExpr); ok {
+			id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+			return ok && id.Name == "panic" && w.info.Types[id].IsBuiltin()
+		}
+	case *ast.IfStmt:
+		cond, _ := w.staticBool(st.Cond)
+		return (cond < 0 || w.terminates(st.Body)) && (cond > 0 || w.terminates(st.Else))
+	case *ast.BlockStmt:
+		for i := len(st.List) - 1; i >= 0; i-- {
+			if _, ok := st.List[i].(*ast.EmptyStmt); !ok {
+				return w.terminates(st.List[i])
+			}
+		}
+	}
+	return false
+}
+
+// staticBool returns +1 or -1 for a condition the compiler reads as always
+// true or always false, and 0 otherwise. It marks the operands the compiler
+// drops, and returns the expression the compiler keeps in place of e.
+func (w *weaver) staticBool(e ast.Expr) (int, ast.Expr) {
+	if v := w.info.Types[e].Value; v != nil && v.Kind() == constant.Bool {
+		if constant.BoolVal(v) {
+			return 1, e
+		}
+		return -1, e
+	}
+	switch x := e.(type) {
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			r, _ := w.staticBool(x.X)
+			return r, e
+		}
+	case *ast.BinaryExpr:
+		if x.Op != token.LAND && x.Op != token.LOR {
+			break
+		}
+		short := 1
+		if x.Op == token.LAND {
+			short = -1
+		}
+		xr, xe := w.staticBool(x.X)
+		if xr == short {
+			w.dropped[x.Y] = true
+			return xr, xe
+		}
+		yr, ye := w.staticBool(x.Y)
+		if xr == -short || yr == short {
+			if w.info.Types[xe].Value != nil {
+				w.dropped[xe] = true
+				return yr, ye
+			}
+			return yr, e
+		}
+	}
+	return 0, e
+}
+
 func (w *weaver) funcRange(n *ast.RangeStmt) bool {
 	t := w.info.TypeOf(n.X)
 	if t == nil {
 		return false
 	}
+	if tp, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return hasFuncTerm(tp.Constraint())
+	}
 	_, ok := t.Underlying().(*types.Signature)
 	return ok
+}
+
+func hasFuncTerm(t types.Type) bool {
+	iface, ok := t.Underlying().(*types.Interface)
+	if !ok {
+		_, ok := t.Underlying().(*types.Signature)
+		return ok
+	}
+	for i := 0; i < iface.NumEmbeddeds(); i++ {
+		e := iface.EmbeddedType(i)
+		if u, ok := e.(*types.Union); ok {
+			for j := 0; j < u.Len(); j++ {
+				if _, ok := u.Term(j).Type().Underlying().(*types.Signature); ok {
+					return true
+				}
+			}
+			continue
+		}
+		if hasFuncTerm(e) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *weaver) probe(class, source, method string, pos, lbrace token.Pos, sig *types.Signature, lambda, static bool) {
@@ -277,7 +436,7 @@ func (w *weaver) probe(class, source, method string, pos, lbrace token.Pos, sig 
 	if w.o.Race {
 		text = Hit + "(" + strconv.Itoa(w.next) + ");"
 	}
-	w.edits = append(w.edits, edit{off: w.o.Fset.Position(lbrace).Offset + 1, text: text})
+	w.edits[w.cur] = append(w.edits[w.cur], edit{off: w.o.Fset.Position(lbrace).Offset + 1, text: text})
 	w.next++
 }
 
@@ -330,6 +489,9 @@ func splice(in Input, edits []edit) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "//line %s:1\n", in.Name)
 	last := 0
+	if bytes.HasPrefix(in.Src, []byte("\xef\xbb\xbf")) {
+		last = 3
+	}
 	for _, e := range edits {
 		out.Write(in.Src[last:e.off])
 		out.WriteString(e.text)

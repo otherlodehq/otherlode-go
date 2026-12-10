@@ -71,6 +71,9 @@ func versionFull(toolPath, tool string) int {
 	}
 	line := strings.TrimSpace(string(out))
 	if tool == "compile" || tool == "link" {
+		if f := strings.Fields(line); len(f) > 2 && strings.Contains(f[2], "devel") {
+			return fatalf("%s is a development Go toolchain, which otherlode-go does not support; use a Go release", f[2])
+		}
 		d, err := settingsDigest()
 		if err != nil {
 			return fatalf("%v", err)
@@ -165,8 +168,9 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		if err != nil {
 			return nil, err
 		}
-		if bytes.HasPrefix(src, []byte("//line ")) {
-			return nil, fmt.Errorf("%s starts with a //line directive, so another tool rewrote it before otherlode-go read it; otherlode-go cannot run beside otelc or Orchestrion", name)
+		coverOutput := c.cover && filepath.Dir(name) == filepath.Dir(c.out)
+		if bytes.HasPrefix(src, []byte("//line ")) && !coverOutput {
+			return nil, fmt.Errorf("%s starts with a //line directive, so another tool may have rewritten it; otherlode-go weaves only source that no other tool rewrote, so it cannot run beside otelc or Orchestrion", name)
 		}
 		inputs = append(inputs, weave.Input{Name: name, Src: src})
 		slots = append(slots, i)

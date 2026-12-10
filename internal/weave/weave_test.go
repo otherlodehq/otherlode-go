@@ -156,8 +156,132 @@ func init() {}
 		{"example.com/p/b.go", "init.func3.1"},
 		{"example.com/p/b.go", "init.1"},
 	}
-	if got := names(m); !slices.Equal(got, want) {
+	sameNames(t, m, want)
+}
+
+func sameNames(t *testing.T, m *manifest.Package, want []probeName) {
+	t.Helper()
+	got := names(m)
+	cmp := func(a, b probeName) int { return strings.Compare(a.class+" "+a.method, b.class+" "+b.method) }
+	slices.SortFunc(got, cmp)
+	slices.SortFunc(want, cmp)
+	if !slices.Equal(got, want) {
 		t.Fatalf("names:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestPackageClosuresFollowInitOrder(t *testing.T) {
+	a := `package p
+
+var A = func() int { return B() }()
+
+var C = func() int { return D }()
+
+var D = 1 + func() int { return 1 }()
+`
+	b := `package p
+
+var B = func() func() int { return func() int { return 1 } }()
+`
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/a.go", Src: []byte(a)}, Input{Name: "/p/b.go", Src: []byte(b)}).Manifest
+	sameNames(t, m, []probeName{
+		{"example.com/p/a.go", "init.func1"},
+		{"example.com/p/a.go", "init.func2"},
+		{"example.com/p/b.go", "init.func3"},
+		{"example.com/p/b.go", "init.func3.1"},
+		{"example.com/p/a.go", "init.func4"},
+	})
+	if p := probe(t, m, "example.com/p/a.go", "init.func1"); p.Line != 7 {
+		t.Fatalf("D's closure is %+v", p)
+	}
+}
+
+func TestCodeTheCompilerDropsHasNoProbe(t *testing.T) {
+	src := `package p
+
+const debug = false
+
+func F(x bool) int {
+	if debug {
+		func() {}()
+	}
+	if !debug {
+	} else {
+		func() {}()
+	}
+	for false {
+		func() {}()
+	}
+	for func() {}(); false; func() {}() {
+	}
+	if debug && func() bool { return true }() {
+	}
+	if true || func() bool { return true }() {
+	}
+	if x && debug {
+		func() {}()
+	}
+	func() {}()
+	if true {
+		return 1
+	}
+	func() {}()
+	return 2
+}
+
+func G() {
+	goto L
+	func() {}()
+L:
+	func() {}()
+	panic(1)
+	func() {}()
+}
+`
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte(src)}).Manifest
+	sameNames(t, m, []probeName{
+		{"example.com/p/p.go", "F"},
+		{"example.com/p/p.go", "F.func1"},
+		{"example.com/p/p.go", "F.func2"},
+		{"example.com/p/p.go", "G"},
+		{"example.com/p/p.go", "G.func1"},
+		{"example.com/p/p.go", "G.func2"},
+	})
+	if p := probe(t, m, "example.com/p/p.go", "F.func2"); p.Line != 25 {
+		t.Fatalf("F.func2 is %+v", p)
+	}
+}
+
+func TestRangeOverFuncTypeParameter(t *testing.T) {
+	src := `package p
+
+func G[S ~func(func(int) bool)](s S) {
+	for range s {
+		func() {}()
+	}
+	func() {}()
+}
+
+func H[S interface{ ~func(func(int) bool) | ~func(func(int) bool, int) }](s S) {}
+
+func I[S func(func(int) bool)](s S) {
+	for range s {
+		func() {}()
+	}
+}
+`
+	got := methods(weaveOne(t, Options{Path: "example.com/p", ScopedRanges: true}, Input{Name: "/p/p.go", Src: []byte(src)}).Manifest)
+	want := []string{"G[...]", "G[...]-range1.1", "G[...].func1", "H[...]", "I[...]", "I[...]-range1.1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestLeadingByteOrderMarkIsDropped(t *testing.T) {
+	src := "\xef\xbb\xbfpackage p\n\nfunc F() {}\n"
+	res := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte(src)})
+	if want := "//line /p/p.go:1\npackage p\n\nfunc F() {otherlode_c[0]++;}\n"; string(res.Files[0]) != want {
+		t.Fatalf("woven %q", res.Files[0])
 	}
 }
 

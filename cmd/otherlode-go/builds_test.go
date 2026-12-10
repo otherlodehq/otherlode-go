@@ -85,6 +85,29 @@ func TestGoTestBuildsWeave(t *testing.T) {
 	}
 }
 
+func TestGoTestCoverWeavesTheCoverOutput(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}
+	if out := buildWith(t, dir, rules, "test", "-cover", "./..."); !strings.Contains(out, "coverage:") {
+		t.Fatalf("test output:\n%s", out)
+	}
+	col, url := newCollector(t)
+	out := buildWith(t, dir, append(rules, appEnv(url, "BASIC_WAIT=1")...), "test", "-count=1", "-coverpkg=./...", "-run", "TestWaitForFlush", ".")
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	hits, locs, _ := hitsAfterFirstComplete(got)
+	if hits[probeKey{"example.com/basic/shop/total.go", "Total"}] != 1 {
+		t.Fatalf("hits %v\n%s", hits, out)
+	}
+	for k := range locs {
+		if strings.Contains(k.class, "cover") {
+			t.Errorf("class %v", k)
+		}
+	}
+	if l := locs[probeKey{"example.com/basic/shop.Service", "Place"}]; l.Int(7) != 7 {
+		t.Fatalf("Place at line %d", l.Int(7))
+	}
+}
+
 func TestRefusesAnotherToolexec(t *testing.T) {
 	dir := fixture(t, "basic")
 	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"), toolBin, "build", "-o", "app", ".")

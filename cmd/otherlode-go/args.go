@@ -68,6 +68,7 @@ type compileCfg struct {
 	out       string
 	std       bool
 	race      bool
+	cover     bool
 	files     []int
 }
 
@@ -97,6 +98,8 @@ func parseCompile(args []string) compileCfg {
 			c.std = true
 		case a == "-race":
 			c.race = true
+		case a == "-coveragecfg" || strings.HasPrefix(a, "-coveragecfg="):
+			c.cover = true
 		case !strings.HasPrefix(a, "-") && strings.HasSuffix(a, ".go"):
 			c.files = append(c.files, i)
 		}

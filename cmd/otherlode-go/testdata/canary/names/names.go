@@ -72,8 +72,56 @@ func gen[V any](x V) V {
 	return x
 }
 
+var early = func() int { rec(); return late() }()
+
+var late = func() func() int { rec(); return func() int { rec(); return 1 } }()
+
+var crossA = func() int { rec(); return crossB }()
+
+const debug = false
+
+func dropped(x bool) {
+	rec()
+	if debug {
+		func() { rec() }()
+	}
+	if !debug {
+	} else {
+		func() { rec() }()
+	}
+	for false {
+		func() { rec() }()
+	}
+	for func() { rec() }(); false; func() { rec() }() {
+	}
+	if debug && func() bool { rec(); return true }() {
+	}
+	if true || func() bool { rec(); return true }() {
+	}
+	if x && debug {
+		func() { rec() }()
+	}
+	func() { rec() }()
+	if true {
+		func() { rec() }()
+		return
+	}
+	func() { rec() }()
+}
+
+func ranger[S ~func(func(int) bool)](s S) {
+	rec()
+	for range s {
+		func() { rec() }()
+	}
+	func() { rec() }()
+}
+
 func Run() {
 	rec()
+	dropped(true)
+	ranger(seq)
+	bom()
 	pkgA()
 	pkgB()
 	outer()
