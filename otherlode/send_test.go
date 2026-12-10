@@ -182,3 +182,31 @@ func TestRetryAfterReadsRFC1123Forms(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPDateReadsWhatJavaReads(t *testing.T) {
+	want := time.Date(2027, 12, 10, 10, 0, 0, 0, time.UTC)
+	for v, at := range map[string]time.Time{
+		"Fri, 10 Dec 2027 10:00:00 GMT":   want,
+		"fri, 10 dec 2027 10:00:00 gmt":   want,
+		"10 Dec 2027 10:00:00 GMT":        want,
+		"Fri, 10 Dec 2027 10:00 GMT":      want,
+		"Fri, 10 Dec 2027 9:00:00 -0100":  want,
+		"Fri, 10 Dec 2027 15:00:00 +0500": want,
+		"Thu, 9 Dec 2027 24:00:00 GMT":    want.Add(-10 * time.Hour),
+	} {
+		if got, ok := parseHTTPDate(v); !ok || !got.Equal(at) {
+			t.Errorf("%q: got %v %v", v, got, ok)
+		}
+	}
+	for _, v := range []string{
+		"Fri, 10 Dec 2027 10:00:00 EST", "Fri, 10 Dec 2027 10:00:00 UTC", "Fri, 10 Dec 2027 10:00:00 GMT+5",
+		"Fri, 10 Dec 2027 10:00:00 +05", "Fri, 10 Dec 2027 10:00:00 +2000", "Mon, 10 Dec 2027 10:00:00 GMT",
+		"Fri, 10 Dec 2027 10:00:00.5 GMT", "Fri,  10 Dec 2027 10:00:00 GMT", "Fri, 10  Dec 2027 10:00:00 GMT",
+		"Fri, 10 Dec 27 10:00:00 GMT", "Fri, 10 Dec 2027 10:00:00 Z", "31 Feb 2027 10:00:00 GMT",
+		"Fri, 10 Dec 2027 10:00:60 GMT", "Fri, 10 Dec 2027 24:00:01 GMT",
+	} {
+		if got, ok := parseHTTPDate(v); ok {
+			t.Errorf("%q read as %v", v, got)
+		}
+	}
+}
