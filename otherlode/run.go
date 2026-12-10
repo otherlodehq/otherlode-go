@@ -2,6 +2,7 @@ package otherlode
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
 	"time"
 	"unsafe"
@@ -26,6 +27,8 @@ type classState struct {
 	baseline  []uint64
 	firstSeen []int64
 	confirmed bool
+	bytes     int
+	elements  int
 }
 
 type run struct {
@@ -86,12 +89,7 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 
 func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
 	for _, c := range p.Classes {
-		if r.oversize(c) {
-			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
-			r.warn(c.Name + " is reported as skipped: its manifest entries alone exceed the ingest limits on encoded bytes or elements, so its functions are not reported")
-			continue
-		}
-		r.classes = append(r.classes, &classState{
+		cs := &classState{
 			id:        int32(len(r.classes) + 1),
 			name:      c.Name,
 			source:    c.SourceFile,
@@ -99,25 +97,46 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			counters:  counters,
 			baseline:  make([]uint64, len(c.Probes)),
 			firstSeen: make([]int64, len(c.Probes)),
-		})
+		}
+		cs.bytes, cs.elements = weight(cs)
+		if r.baseBytes(false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements {
+			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
+			r.warn(c.Name + " is reported as skipped: its manifest entries alone exceed the ingest limits on encoded bytes or elements, so its functions are not reported")
+			continue
+		}
+		r.classes = append(r.classes, cs)
 	}
 }
 
-// oversize reports whether a manifest holding only c would break the
-// collector's limit on bytes or elements.
-func (r *run) oversize(c manifest.Class) bool {
-	elements := 2
-	for _, p := range c.Probes {
+func locations(c *classState) []probeLocation {
+	out := make([]probeLocation, len(c.probes))
+	for i, p := range c.probes {
+		out[i] = probeLocation{
+			classID: c.id, probeIndex: int32(i), className: c.name, method: p.Method,
+			descriptor: p.Descriptor, line: int32(p.Line), lambda: p.Lambda, static: p.Static, paramNames: p.ParamNames,
+		}
+	}
+	return out
+}
+
+func weight(c *classState) (bytes, elements int) {
+	// Repeated fields encode one after another, so a class adds exactly
+	// its own entries' bytes to any manifest.
+	m := probeManifest{classes: []classLocation{{classID: c.id, sourceFile: c.source}}, probes: locations(c)}
+	elements = 1
+	for _, p := range c.probes {
 		elements += 1 + len(p.ParamNames)
 	}
-	if elements > r.maxElements {
-		return true
+	return len(m.marshal()) - len((&probeManifest{}).marshal()), elements
+}
+
+func (r *run) baseBytes(skipped bool) int {
+	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64}
+	m.resource.manifestConfirmed = true
+	if skipped {
+		m.skipped = r.skipped
 	}
-	m := probeManifest{resource: r.res, classes: []classLocation{{sourceFile: c.SourceFile}}}
-	for _, p := range c.Probes {
-		m.probes = append(m.probes, probeLocation{className: c.Name, method: p.Method, descriptor: p.Descriptor, paramNames: p.ParamNames, line: int32(p.Line)})
-	}
-	return len(m.marshal()) > r.maxBytes
+	return len(m.marshal())
 }
 
 //go:norace
@@ -213,17 +232,21 @@ type chunk struct {
 func (r *run) manifestChunks() []chunk {
 	var out []chunk
 	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0}
-	probes := 0
+	probes, size, elements := 0, r.baseBytes(cur.skipped), 1
+	if cur.skipped {
+		elements += len(r.skipped)
+	}
 	for _, c := range r.classes {
 		if c.confirmed {
 			continue
 		}
-		if len(cur.classes) > 0 && probes+len(c.probes) > r.maxProbes {
+		over := size+c.bytes > r.maxBytes || elements+c.elements > r.maxElements
+		if (len(cur.classes) > 0 && (over || probes+len(c.probes) > r.maxProbes)) || (cur.skipped && len(cur.classes) == 0 && over) {
 			out = append(out, cur)
-			cur, probes = chunk{}, 0
+			cur, probes, size, elements = chunk{}, 0, r.baseBytes(false), 1
 		}
 		cur.classes = append(cur.classes, c)
-		probes += len(c.probes)
+		probes, size, elements = probes+len(c.probes), size+c.bytes, elements+c.elements
 	}
 	if len(cur.classes) > 0 || cur.skipped {
 		out = append(out, cur)
@@ -235,12 +258,7 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	m := probeManifest{resource: r.res}
 	for _, c := range ch.classes {
 		m.classes = append(m.classes, classLocation{classID: c.id, sourceFile: c.source})
-		for i, p := range c.probes {
-			m.probes = append(m.probes, probeLocation{
-				classID: c.id, probeIndex: int32(i), className: c.name, method: p.Method,
-				descriptor: p.Descriptor, line: int32(p.Line), lambda: p.Lambda, static: p.Static, paramNames: p.ParamNames,
-			})
-		}
+		m.probes = append(m.probes, locations(c)...)
 	}
 	if ch.skipped {
 		m.skipped = r.skipped

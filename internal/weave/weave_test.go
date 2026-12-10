@@ -252,6 +252,76 @@ L:
 	}
 }
 
+func TestConstantSwitchKeepsOneClause(t *testing.T) {
+	src := `package p
+
+import "unsafe"
+
+const debug = false
+
+func A() {
+	switch "linux" {
+	case "windows":
+		func() {}()
+	case "linux":
+		func() {}()
+	}
+	func() {}()
+}
+
+func B(x int) {
+	switch {
+	case x > 1:
+		func() {}()
+	case debug:
+		func() {}()
+	}
+	switch {
+	default:
+		func() {}()
+	case false:
+		func() {}()
+	}
+	switch {
+	case true:
+		func() {}()
+		fallthrough
+	case func() bool { return true }():
+		func() {}()
+	}
+	switch 2 {
+	case 1:
+		func() {}()
+	}
+	_ = unsafe.Sizeof(func() {})
+	func() {}()
+}
+`
+	m := weaveOne(t, Options{Path: "example.com/p"}, Input{Name: "/p/p.go", Src: []byte(src)}).Manifest
+	sameNames(t, m, []probeName{
+		{"example.com/p/p.go", "A"},
+		{"example.com/p/p.go", "A.func1"},
+		{"example.com/p/p.go", "A.func2"},
+		{"example.com/p/p.go", "B"},
+		{"example.com/p/p.go", "B.func1"},
+		{"example.com/p/p.go", "B.func2"},
+		{"example.com/p/p.go", "B.func3"},
+		{"example.com/p/p.go", "B.func4"},
+		{"example.com/p/p.go", "B.func5"},
+		{"example.com/p/p.go", "B.func6"},
+		{"example.com/p/p.go", "B.func7"},
+	})
+	if p := probe(t, m, "example.com/p/p.go", "A.func1"); p.Line != 12 {
+		t.Fatalf("A.func1 is %+v", p)
+	}
+	if p := probe(t, m, "example.com/p/p.go", "B.func3"); p.Line != 26 {
+		t.Fatalf("B.func3 is %+v", p)
+	}
+	if p := probe(t, m, "example.com/p/p.go", "B.func7"); p.Line != 42 {
+		t.Fatalf("B.func7 is %+v", p)
+	}
+}
+
 func TestRangeOverFuncTypeParameter(t *testing.T) {
 	src := `package p
 

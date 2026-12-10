@@ -12,6 +12,7 @@ import (
 type sent struct {
 	path string
 	msg  pbtest.Msg
+	size int
 }
 
 type fakeSink struct {
@@ -25,7 +26,7 @@ func (f *fakeSink) send(path string, body []byte) error {
 		err, f.fail = f.fail[0], f.fail[1:]
 	}
 	if err == nil {
-		f.sent = append(f.sent, sent{path, pbtest.MustParse(body)})
+		f.sent = append(f.sent, sent{path, pbtest.MustParse(body), len(body)})
 	}
 	return err
 }
@@ -360,3 +361,35 @@ func TestPanicInFlushIsContained(t *testing.T) {
 }
 
 func ptrOf(a *[2]uint64) unsafe.Pointer { return unsafe.Pointer(a) }
+
+func TestSizeCheckMatchesWhatIsSent(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock, pkg("example.com/a", class("a.T", "M", "N")))
+	r.flush()
+	size := sink.take()[0].size
+	for _, c := range []struct {
+		max  int
+		kept bool
+	}{{size - 1, false}, {size + 32, true}} {
+		r, _ := testRun(t, &fakeSink{}, &clock)
+		r.maxBytes = c.max
+		r.addPackage(pkg("example.com/a", class("a.T", "M", "N")), nil, 5)
+		if (len(r.classes) == 1) != c.kept {
+			t.Errorf("max %d (sent %d): classes %d", c.max, size, len(r.classes))
+		}
+	}
+}
+
+func TestChunksCutByBytes(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	one, _ := testRun(t, &fakeSink{}, &clock, pkg("example.com/a", class("a.A", "M")))
+	r.maxBytes = one.baseBytes(false) + one.classes[0].bytes + 10
+	r.addPackage(pkg("example.com/a", class("a.A", "M"), class("a.B", "M")), make([]uint64, 2), 5)
+	if len(r.classes) != 2 {
+		t.Fatalf("classes %d", len(r.classes))
+	}
+	if n := len(r.manifestChunks()); n != 2 {
+		t.Fatalf("chunks %d", n)
+	}
+}

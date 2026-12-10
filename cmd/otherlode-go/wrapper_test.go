@@ -23,14 +23,37 @@ func TestGoArgs(t *testing.T) {
 		{"/bin/ol", []string{"-C=sub", "."}, []string{"build", "-C=sub", "-toolexec=/bin/ol", "."}},
 		{"/my tools/ol", nil, []string{"build", `-toolexec="/my tools/ol"`}},
 		{`C:\my tools\ol.exe`, nil, []string{"build", `-toolexec="C:\my tools\ol.exe"`}},
-		{`/a"b/ol`, nil, []string{"build", `-toolexec='/a"b/ol'`}},
+		{`/a"b/ol`, nil, []string{"build", `-toolexec=/a"b/ol`}},
+		{`/a"b c/ol`, nil, []string{"build", `-toolexec='/a"b c/ol'`}},
+		{"/a\rb/ol", nil, []string{"build", "-toolexec=\"/a\rb/ol\""}},
 	} {
 		got, err := goArgs("build", c.self, c.args)
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%q %q: got %q, %v", c.self, c.args, got, err)
 		}
 	}
-	if _, err := goArgs("build", `/a"b'c`, nil); err == nil {
+	if _, err := goArgs("build", `/a"b 'c`, nil); err == nil {
 		t.Error("both quotes accepted")
+	}
+}
+
+func TestDevelToolchain(t *testing.T) {
+	if v, ok := develToolchain("compile version devel go1.27-abc123 Mon Jan 1 buildID=x"); !ok || v != "devel" {
+		t.Fatalf("devel: %q %v", v, ok)
+	}
+	if _, ok := develToolchain("compile version go1.26.11"); ok {
+		t.Fatal("release read as devel")
+	}
+}
+
+func TestLineFile(t *testing.T) {
+	for src, want := range map[string]string{
+		"//line /src/a.go:1:1\npackage p\n":   "/src/a.go",
+		"//line C:\\src\\a.go:1\npackage p\n": "C:\\src\\a.go",
+		"package p\n":                         "",
+	} {
+		if got := lineFile([]byte(src)); got != want {
+			t.Errorf("%q: got %q want %q", src, got, want)
+		}
 	}
 }

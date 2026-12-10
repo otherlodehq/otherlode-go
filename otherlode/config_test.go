@@ -148,3 +148,17 @@ func TestExportURLQueryAndFragmentRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestIllFormedBytesBecomeOneReplacementEach(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\xff\xffb":    "a\uFFFD\uFFFDb",
+		"a\xe2\x82b":    "a\uFFFDb",
+		"a\xe0\x80b":    "a\uFFFD\uFFFDb",
+		"a\xf0\x9f\x98": "a\uFFFD",
+		"ok é":          "ok é",
+	} {
+		if got := validUTF8(in); got != want {
+			t.Errorf("%q: got %q want %q", in, got, want)
+		}
+	}
+}

@@ -167,3 +167,9 @@ func TestHugeRetryAfterStopsRetrying(t *testing.T) {
 		t.Fatalf("err %v requests %d", err, len(rec.requests))
 	}
 }
+
+func TestRetryAfterReadsOnlyHTTPDates(t *testing.T) {
+	if d := parseRetryAfter("Sunday, 06-Nov-94 08:49:37 GMT"); d != 0 {
+		t.Fatalf("RFC 850 date read as %v", d)
+	}
+}

@@ -101,6 +101,28 @@ func dropped(x bool) {
 	if x && debug {
 		func() { rec() }()
 	}
+	switch runtime.GOOS {
+	case "plan9":
+		func() { rec() }()
+	case runtime.GOOS:
+		func() { rec() }()
+	default:
+		func() { rec() }()
+	}
+	switch {
+	case debug:
+		func() { rec() }()
+	default:
+		func() { rec() }()
+	}
+	switch {
+	case false, true:
+		func() { rec() }()
+		fallthrough
+	default:
+		func() { rec() }()
+	}
+	_ = len([1]func(){func() { rec() }})
 	func() { rec() }()
 	if true {
 		func() { rec() }()

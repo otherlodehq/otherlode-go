@@ -128,7 +128,7 @@ func parseRetryAfter(v string) time.Duration {
 		}
 		return time.Duration(n) * time.Second
 	}
-	if t, err := http.ParseTime(v); err == nil {
+	if t, err := time.Parse(http.TimeFormat, v); err == nil {
 		if d := time.Until(t); d > 0 {
 			return d
 		}

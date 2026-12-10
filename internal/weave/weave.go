@@ -95,7 +95,7 @@ func Weave(in []Input, o Options) (*Result, error) {
 	names := make([]string, len(files))
 	for i, f := range files {
 		fileOf[o.Fset.File(f.Pos())] = i
-		names[i] = filepath.Base(o.Fset.Position(f.Package).Filename)
+		names[i] = filepath.Base(in[i].Name)
 	}
 	at := func(i int) {
 		w.cur, w.fileName = i, names[i]
@@ -213,7 +213,25 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 		if w.dropped[n] {
 			return false
 		}
+		if e, ok := n.(ast.Expr); ok && w.info.Types[e].Value != nil {
+			return false
+		}
 		switch n := n.(type) {
+		case *ast.SwitchStmt:
+			if n.Init != nil {
+				w.walk(n.Init, s)
+			}
+			if target, ok := w.switchTarget(n); ok {
+				if target != nil {
+					w.stmts(target.Body, s)
+				}
+				return false
+			}
+			if n.Tag != nil {
+				w.walk(n.Tag, s)
+			}
+			w.walk(n.Body, s)
+			return false
 		case *ast.BlockStmt:
 			w.stmts(n.List, s)
 			return false
@@ -292,9 +310,8 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 	})
 }
 
-// The statement, condition and termination rules follow the compiler's
-// unified IR writer, which never emits the code they drop.
 func (w *weaver) stmts(list []ast.Stmt, s *scope) {
+	// The compiler's unified IR writer never emits the code these rules drop.
 	lastLabel := -1
 	for i, st := range list {
 		if _, ok := st.(*ast.LabeledStmt); ok {
@@ -335,9 +352,56 @@ func (w *weaver) terminates(st ast.Stmt) bool {
 	return false
 }
 
-// staticBool returns +1 or -1 for a condition the compiler reads as always
-// true or always false, and 0 otherwise. It marks the operands the compiler
-// drops, and returns the expression the compiler keeps in place of e.
+func (w *weaver) switchTarget(n *ast.SwitchStmt) (*ast.CaseClause, bool) {
+	tag := constant.MakeBool(true)
+	if n.Tag != nil {
+		if tag = w.info.Types[n.Tag].Value; tag == nil {
+			return nil, false
+		}
+	}
+	var target *ast.CaseClause
+outer:
+	for _, st := range n.Body.List {
+		clause := st.(*ast.CaseClause)
+		if clause.List == nil {
+			target = clause
+		}
+		for _, e := range clause.List {
+			v := w.info.Types[e].Value
+			if v == nil {
+				return nil, false
+			}
+			if constant.Compare(tag, token.EQL, v) {
+				target = clause
+				break outer
+			}
+		}
+	}
+	if target != nil && fallsThrough(target.Body) {
+		return nil, false
+	}
+	return target, true
+}
+
+func fallsThrough(list []ast.Stmt) bool {
+	for i := len(list) - 1; i >= 0; i-- {
+		st := list[i]
+		if _, ok := st.(*ast.EmptyStmt); ok {
+			continue
+		}
+		for {
+			l, ok := st.(*ast.LabeledStmt)
+			if !ok {
+				break
+			}
+			st = l.Stmt
+		}
+		b, ok := st.(*ast.BranchStmt)
+		return ok && b.Tok == token.FALLTHROUGH
+	}
+	return false
+}
+
 func (w *weaver) staticBool(e ast.Expr) (int, ast.Expr) {
 	if v := w.info.Types[e].Value; v != nil && v.Kind() == constant.Bool {
 		if constant.BoolVal(v) {

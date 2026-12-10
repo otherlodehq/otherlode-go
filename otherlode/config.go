@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -125,7 +126,7 @@ func usable(warn func(string), source, v string) *string {
 }
 
 func withinLimit(warn func(string), source, v string) *string {
-	v = strings.ToValidUTF8(v, "\uFFFD")
+	v = validUTF8(v)
 	switch {
 	case v == "":
 		return nil
@@ -227,7 +228,7 @@ func percentDecode(v string) string {
 		}
 		out = append(out, v[i])
 	}
-	return strings.ToValidUTF8(string(out), "\uFFFD")
+	return validUTF8(string(out))
 }
 
 func tokenRefusal(token string) string {
@@ -253,4 +254,52 @@ func newUUID() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func validUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r != utf8.RuneError || n > 1 {
+			b.WriteString(s[i : i+n])
+			i += n
+			continue
+		}
+		b.WriteRune(utf8.RuneError)
+		i += illFormed(s[i:])
+	}
+	return b.String()
+}
+
+func illFormed(s string) int {
+	n, lo, hi := 0, byte(0x80), byte(0xBF)
+	switch c := s[0]; {
+	case c >= 0xC2 && c <= 0xDF:
+		n = 2
+	case c == 0xE0:
+		n, lo = 3, 0xA0
+	case c == 0xED:
+		n, hi = 3, 0x9F
+	case c >= 0xE1 && c <= 0xEF:
+		n = 3
+	case c == 0xF0:
+		n, lo = 4, 0x90
+	case c == 0xF4:
+		n, hi = 4, 0x8F
+	case c >= 0xF1 && c <= 0xF3:
+		n = 4
+	default:
+		return 1
+	}
+	k := 1
+	for ; k < n && k < len(s); k++ {
+		if s[k] < lo || s[k] > hi {
+			break
+		}
+		lo, hi = 0x80, 0xBF
+	}
+	return k
 }

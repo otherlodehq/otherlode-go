@@ -74,7 +74,7 @@ func noRulesMessage() string {
 
 func goArgs(sub, self string, args []string) ([]string, error) {
 	switch {
-	case !strings.ContainsAny(self, " \t\n'\""):
+	case !strings.ContainsAny(self, " \t\n\r") && !strings.HasPrefix(self, "'") && !strings.HasPrefix(self, "\""):
 	case !strings.Contains(self, "\""):
 		self = "\"" + self + "\""
 	case !strings.Contains(self, "'"):
