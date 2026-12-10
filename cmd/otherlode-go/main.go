@@ -13,9 +13,7 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime/debug"
-	"strings"
 )
 
 func main() {
@@ -29,10 +27,7 @@ func main() {
 		fmt.Println("otherlode-go", toolVersion())
 		return
 	}
-	if filepath.IsAbs(os.Args[1]) || strings.ContainsRune(os.Args[1], filepath.Separator) {
-		os.Exit(toolexec(os.Args[1], os.Args[2:]))
-	}
-	usage()
+	os.Exit(toolexec(os.Args[1], os.Args[2:]))
 }
 
 func usage() {

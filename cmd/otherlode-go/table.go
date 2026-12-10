@@ -74,6 +74,18 @@ func goList(toolPath, path string, test bool) ([]listed, error) {
 	return res, nil
 }
 
+// runtimeVersion returns the version of the runtime's module that the build
+// uses, or "" when it is the main module or replaced by a directory.
+func runtimeVersion(p listed) string {
+	switch {
+	case p.mainMod:
+		return ""
+	case p.replaced:
+		return p.replVer
+	}
+	return p.modVer
+}
+
 func dropToolexec(flags []string) []string {
 	var out []string
 	for _, f := range flags {
@@ -108,14 +120,7 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 			if p.path != runtimePath {
 				continue
 			}
-			rv := p.modVer
-			if p.replaced {
-				rv = p.replVer
-			}
-			if p.mainMod {
-				rv = ""
-			}
-			if tv := toolVersion(); rv != tv {
+			if tv, rv := toolVersion(), runtimeVersion(p); rv != tv {
 				return "", fmt.Errorf("otherlode-go is %s but %s requires %s %s; run the tool as a tool dependency of the application (go tool otherlode-go), or align the two versions", shownVersion(tv), path, modulePath, shownVersion(rv))
 			}
 		}
@@ -182,9 +187,10 @@ func checkLink(raw []string) error {
 		scope[p] = true
 	}
 	r := loadRules()
+	linked, _ := importPath()
 	var missing []string
 	for p := range files {
-		if r.match(p) && !scope[p] {
+		if r.match(p) && !scope[p] && p != linked {
 			missing = append(missing, p)
 		}
 	}

@@ -1,0 +1,152 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func skippedClasses(got []payload) map[string]string {
+	out := map[string]string{}
+	for _, p := range got {
+		if p.path == "/v1/otherlode/manifest" {
+			for _, s := range p.msg.Msgs(4) {
+				out[s.Str(1)] = s.Str(2)
+			}
+		}
+	}
+	return out
+}
+
+func TestLinkCheckCatchesTagsTheListingMissed(t *testing.T) {
+	dir := fixture(t, "tagged")
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/tagged")
+	out, err := runIn(dir, env, "go", "build", "-toolexec="+toolBin, "-tags", "extra", "-o", "app", ".")
+	if err == nil || !strings.Contains(out, "example.com/tagged/extra") || !strings.Contains(out, "otherlode-go build") {
+		t.Fatalf("err %v\n%s", err, out)
+	}
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/tagged"}, "build", "-tags", "extra", "-o", "app", ".")
+	col, url := newCollector(t)
+	startApp(t, filepath.Join(dir, "app"), appEnv(url))
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	hits, _, _ := hitsAfterFirstComplete(got)
+	if hits[probeKey{"example.com/tagged/extra/extra.go", "Hello"}] != 1 {
+		t.Fatalf("hits %v", hits)
+	}
+}
+
+func TestRaceBuildCountsAndKeepsTheAppsRaces(t *testing.T) {
+	dir := fixture(t, "racy")
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/racy"}, "build", "-race", "-o", "app", ".")
+	col, url := newCollector(t)
+	out := startApp(t, filepath.Join(dir, "app"), appEnv(url))
+	col.waitFor(t, func(p []payload) bool {
+		hits, _, ok := hitsAfterFirstComplete(p)
+		return ok && hits[probeKey{"example.com/racy/main.go", "quick"}] > 10
+	})
+	time.Sleep(1500 * time.Millisecond)
+	if n := strings.Count(out.String(), "WARNING: DATA RACE"); n != 1 {
+		t.Fatalf("%d race reports, want 1 (the app's own):\n%s", n, out)
+	}
+	if strings.Contains(out.String(), "otherlode") && strings.Contains(out.String(), "DATA RACE\nRead at") && strings.Contains(out.String(), "go.otherlode.dev") {
+		t.Fatalf("a race report names the runtime:\n%s", out)
+	}
+}
+
+func TestCgoPackageIsReportedSkipped(t *testing.T) {
+	dir := fixture(t, "cgoapp")
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/cgoapp", "CGO_ENABLED=1"}, "build", "-o", "app", ".")
+	col, url := newCollector(t)
+	startApp(t, filepath.Join(dir, "app"), appEnv(url))
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	if r := skippedClasses(got)["example.com/cgoapp/native"]; r != "cgo package, not woven" {
+		t.Fatalf("skipped %v", skippedClasses(got))
+	}
+	if hits, _, _ := hitsAfterFirstComplete(got); hits[probeKey{"example.com/cgoapp/main.go", "main"}] != 1 {
+		t.Fatalf("hits %v", hits)
+	}
+}
+
+func TestGoTestBuildsWeave(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}
+	out := buildWith(t, dir, rules, "test", "./...")
+	if !strings.Contains(out, "ok  \texample.com/basic/shop") {
+		t.Fatalf("test output:\n%s", out)
+	}
+	col, url := newCollector(t)
+	out = buildWith(t, dir, append(rules, appEnv(url, "BASIC_WAIT=1")...), "test", "-count=1", "-run", "TestWaitForFlush", ".")
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	hits, _, _ := hitsAfterFirstComplete(got)
+	if hits[probeKey{"example.com/basic/shop/total.go", "Total"}] != 1 || len(skippedClasses(got)) != 0 {
+		t.Fatalf("hits %v skipped %v\n%s", hits, skippedClasses(got), out)
+	}
+}
+
+func TestRefusesAnotherToolexec(t *testing.T) {
+	dir := fixture(t, "basic")
+	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"), toolBin, "build", "-o", "app", ".")
+	if err == nil || !strings.Contains(out, "Orchestrion") {
+		t.Fatalf("GOFLAGS: err %v\n%s", err, out)
+	}
+	for _, chain := range []string{toolBin + " /usr/bin/env", toolBin + " otelc"} {
+		out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), "go", "build", "-toolexec="+chain, "-o", "app", ".")
+		if err == nil || !strings.Contains(out, "only -toolexec tool") {
+			t.Fatalf("%s: err %v\n%s", chain, err, out)
+		}
+	}
+}
+
+func TestRefusesSourceAnotherToolRewrote(t *testing.T) {
+	dir := fixture(t, "basic")
+	p := filepath.Join(dir, "shop", "total.go")
+	src, _ := os.ReadFile(p)
+	os.WriteFile(p, append([]byte("//line /orig/total.go:1\n"), src...), 0o644)
+	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), toolBin, "build", "-o", "app", ".")
+	if err == nil || !strings.Contains(out, "//line directive") {
+		t.Fatalf("err %v\n%s", err, out)
+	}
+}
+
+func waitOutput(t *testing.T, bin string, env []string, want string) string {
+	t.Helper()
+	out := startApp(t, bin, env)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(out.String(), want) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return out.String()
+}
+
+func TestRuntimeTurnsOff(t *testing.T) {
+	dir := fixture(t, "basic")
+	if out, err := runIn(dir, goEnv(), "go", "build", "-o", "plain", "."); err != nil {
+		t.Fatal(err, out)
+	}
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}, "build", "-o", "woven", ".")
+	col, url := newCollector(t)
+
+	out := waitOutput(t, filepath.Join(dir, "plain"), appEnv(url), "otherlode: error:")
+	if strings.Count(out, "otherlode: error: this binary was not built with otherlode-go") != 1 {
+		t.Fatalf("plain build output:\n%s", out)
+	}
+	out = waitOutput(t, filepath.Join(dir, "woven"), appEnv("ftp://collector"), "otherlode: error:")
+	if strings.Count(out, "otherlode: error: OTHERLODE_EXPORT_URL must be an absolute http or https URL, so the agent is off") != 1 {
+		t.Fatalf("bad URL output:\n%s", out)
+	}
+	out = waitOutput(t, filepath.Join(dir, "woven"), appEnv(url, "OTHERLODE_INCLUDE_PACKAGES=example.com/other"), "otherlode: warning:")
+	if !strings.Contains(out, "otherlode: warning: OTHERLODE_INCLUDE_PACKAGES is 'example.com/other' here but 'example.com/basic' when this binary was built") {
+		t.Fatalf("rules warning output:\n%s", out)
+	}
+	col.waitFor(t, func(p []payload) bool { return len(p) > 0 })
+	time.Sleep(500 * time.Millisecond)
+	col.mu.Lock()
+	defer col.mu.Unlock()
+	for _, p := range col.got {
+		if p.msg.Msg(1).Str(3) == "" && p.msg.Msg(14).Str(3) == "" {
+			t.Fatalf("payload without an instance %v", p)
+		}
+	}
+}
