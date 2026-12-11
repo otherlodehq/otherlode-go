@@ -23,8 +23,10 @@ A clause that a `fallthrough` enters counts at its top, so its count includes th
 
 - **Condition and labels** come from the source between the node's start and end. Comments are removed, each run of whitespace becomes one space, each string literal is its own part with its unquoted value, and a function literal is a placeholder. A rune literal stays code. A condition that would be only placeholders is left empty.
 - **Keys** follow agent ADR 0031 over the syntax tree. A site key is a digest of the class, the method, the descriptor and a fingerprint of the site. The fingerprint holds the condition's syntax tree with its identifiers and literals, and no positions. It also holds the site's init statement and the statement before the site in its block, when there is one. A branch key adds the outcome: its role, and its label for a case. Sites in one method with the same fingerprint get no key.
-- **Guard** is the innermost counted outcome of the same function that encloses the site. A closure's sites look no further than the closure.
-- **Guarded lines** are the lines that lie wholly inside the outcome's block. A line the block shares with other code is partly guarded. The skip side of an `if` with no `else` guards nothing.
+- **An outcome's region** is its block. When every other outcome of the site ends by leaving (a `return`, a `panic`, a `goto`, a `continue`, or a `break` out of the enclosing statement), the region also takes the statements after the site in its block, up to the next label. So the side of `if err != nil { return err }` that stays guards the rest of the block.
+- **Guard** is the innermost counted outcome of the same function whose region holds the site. A closure's sites look no further than the closure.
+- **Guarded lines** are the lines that lie wholly inside the outcome's region. A line the region shares with other code is partly guarded. The skip side of an `if` whose then block does not leave guards nothing.
+- **Outcome order** follows the wire: an `if` lists `TAKEN` then `FALL_THROUGH`, and a `switch` or `select` lists its clauses in source order and then `DEFAULT`, wherever the default sits.
 - **Order.** `site_index` and `branch_index` count every site and outcome of a class, in the order the manifest lists its methods and then in source order within each.
 
 ## Considered options
@@ -33,6 +35,7 @@ A clause that a `fallthrough` enters counts at its top, so its count includes th
 - **One outcome per value in `case 1, 2:`.** Rejected: the weave would have to evaluate the tag again or keep it in a variable and compare it.
 - **Splitting a fallthrough target into "matched" and "fell through" by subtraction.** Rejected because of the false zero above.
 - **Counting a loop's exit.** Rejected: it costs a wrapped condition on every test, and a loop that never ended by its condition is rarely something to act on.
+- **Regions as blocks only, with no early exit.** Rejected: the UI says an outcome that guards nothing leaves "the code after it" running the other way, which is false for the side of an early return that stays.
 - **A fingerprint of the condition alone, as in Java.** Rejected: `if err != nil` repeats many times in one Go function, so most error checks would get no key. With the statement before them, each check that follows a different call gets one.
 
 ## Consequences
