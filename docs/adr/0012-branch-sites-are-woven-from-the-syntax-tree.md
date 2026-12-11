@@ -28,6 +28,7 @@ A clause that a `fallthrough` enters counts at its top, so its count includes th
 - **Guarded lines** are the lines that lie wholly inside the outcome's region. A line the region shares with other code is partly guarded. The skip side of an `if` whose then block does not leave guards nothing.
 - **Outcome order** follows the wire: an `if` lists `TAKEN` then `FALL_THROUGH`, and a `switch` or `select` lists its clauses in source order and then `DEFAULT`, wherever the default sits.
 - **Order.** `site_index` and `branch_index` count every site and outcome of a class, in the order the manifest lists its methods and then in source order within each.
+- **Under `go test -cover`** the compiler receives cover's rewrite, which adds a counter statement to every block and turns `else if` into `else { counter; if }`. The weave splices into cover's output, and reads every site's metadata from the original file that cover's `//line` names. The two must agree on each function, site, line, condition, case label, role and counter, or the build fails.
 
 ## Considered options
 
@@ -36,6 +37,7 @@ A clause that a `fallthrough` enters counts at its top, so its count includes th
 - **Splitting a fallthrough target into "matched" and "fell through" by subtraction.** Rejected because of the false zero above.
 - **Counting a loop's exit.** Rejected: it costs a wrapped condition on every test, and a loop that never ended by its condition is rarely something to act on.
 - **Regions as blocks only, with no early exit.** Rejected: the UI says an outcome that guards nothing leaves "the code after it" running the other way, which is false for the side of an early return that stays.
+- **Under `-cover`, metadata read from cover's output, skipping its counter statements.** Rejected: it means recognising cover's statements by their form and variable names, which can change with any Go release. Read from cover's output as it is, an error check holds two statements and is not routine, and each key takes in a counter, so a test run with coverage would name its sites apart from a production build.
 - **A fingerprint of the condition alone, as in Java.** Rejected: `if err != nil` repeats many times in one Go function, so most error checks would get no key. With the statement before them, each check that follows a different call gets one.
 
 ## Consequences
