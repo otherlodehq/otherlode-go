@@ -76,13 +76,21 @@ func catalogHandler(w http.ResponseWriter, r *http.Request) {
 
 func orderHandler(w http.ResponseWriter, r *http.Request) {
 	item := r.URL.Query().Get("item")
-	qty, _ := strconv.Atoi(r.URL.Query().Get("qty"))
+	qty, err := shop.ParseQty(r.URL.Query().Get("qty"))
+	if err != nil {
+		http.Error(w, "bad quantity", http.StatusBadRequest)
+		return
+	}
 	unit, ok := catalog.Price(item)
 	if !ok {
 		http.Error(w, "unknown item "+item, http.StatusNotFound)
 		return
 	}
-	fmt.Fprintf(w, "%d cents\n", shop.Total(unit, qty))
+	orders := make(chan int, 1)
+	orders <- qty
+	ready, _ := shop.Wait(orders, make(chan struct{}))
+	total := shop.Coupons(shop.Total(unit, ready), nil) + shop.Shipping("us")
+	fmt.Fprintf(w, "%d cents, %d units, %s\n", total, shop.Lines([]int{ready}), shop.Describe(ready))
 }
 
 func refundHandler(w http.ResponseWriter, r *http.Request) {

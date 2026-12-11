@@ -7,5 +7,13 @@ From the repository root, build the tool and the demo, then run it against a col
     cd demo && OTHERLODE_INCLUDE_PACKAGES=example.com/demo /tmp/otherlode-go build -o /tmp/demo-app .
     OTHERLODE_EXPORT_URL=http://localhost:4319 OTHERLODE_AUTH_TOKEN=<the collector's token> OTHERLODE_FLUSH_INTERVAL_SECONDS=1 /tmp/demo-app
 
+The order route runs one of each kind of branch site. Each has an outcome the demo never takes, apart from one loop that shows a body that ran:
+
+- an `if` whose bulk-discount side never runs, in `shop.Total`;
+- a `switch` on the region with an `eu` case that never runs, and a type switch with a `string` case that never matches;
+- a `select` with a ready order and a `closed` clause that never runs;
+- a loop over an empty coupon list whose body never runs, and a loop over the order lines whose body does;
+- an error check that only returns the error, whose error side never runs.
+
 The demo waits two flush intervals and three seconds before it exits, so it takes about five seconds with the interval at 1.
 It can exit before a failed send prints a warning, so check the service in Otherlode once it ends.
