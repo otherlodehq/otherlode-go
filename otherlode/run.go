@@ -24,6 +24,7 @@ type classState struct {
 	source    string
 	kind      manifest.Kind
 	probes    []manifest.Probe
+	slots     []slot
 	counters  []uint64
 	baseline  []uint64
 	firstSeen []int64
@@ -91,15 +92,16 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
 	for _, c := range p.Classes {
 		cs := &classState{
-			id:        int32(len(r.classes) + 1),
-			name:      c.Name,
-			source:    c.SourceFile,
-			kind:      c.Kind,
-			probes:    c.Probes,
-			counters:  counters,
-			baseline:  make([]uint64, len(c.Probes)),
-			firstSeen: make([]int64, len(c.Probes)),
+			id:       int32(len(r.classes) + 1),
+			name:     c.Name,
+			source:   c.SourceFile,
+			kind:     c.Kind,
+			probes:   c.Probes,
+			slots:    layout(c.Probes),
+			counters: counters,
 		}
+		cs.baseline = make([]uint64, len(cs.slots))
+		cs.firstSeen = make([]int64, len(cs.slots))
 		cs.bytes, cs.elements = weight(cs)
 		if r.baseBytes(false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements {
 			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
@@ -121,13 +123,45 @@ func (c *classState) location() classLocation {
 	return l
 }
 
-func locations(c *classState) []probeLocation {
-	out := make([]probeLocation, len(c.probes))
-	for i, p := range c.probes {
-		out[i] = probeLocation{
-			classID: c.id, probeIndex: int32(i), className: c.name, method: p.Method,
-			descriptor: p.Descriptor, line: int32(p.Line), lambda: p.Lambda, static: p.Static, paramNames: p.ParamNames,
+type slot struct {
+	counter int
+	probe   int
+	site    int
+	outcome int
+}
+
+func (s slot) branch() bool { return s.site >= 0 }
+
+func layout(probes []manifest.Probe) []slot {
+	out := make([]slot, len(probes))
+	for i, p := range probes {
+		out[i] = slot{counter: p.Counter, probe: i, site: -1}
+	}
+	for i, p := range probes {
+		for j, st := range p.Sites {
+			for k, o := range st.Outcomes {
+				out = append(out, slot{counter: o.Counter, probe: i, site: j, outcome: k})
+			}
 		}
+	}
+	return out
+}
+
+func locations(c *classState) []probeLocation {
+	slots := layout(c.probes)
+	out := make([]probeLocation, len(slots))
+	for i, s := range slots {
+		p := c.probes[s.probe]
+		l := probeLocation{classID: c.id, probeIndex: int32(i), kind: kindMethod, className: c.name, method: p.Method,
+			descriptor: p.Descriptor, line: int32(p.Line)}
+		if s.branch() {
+			st := p.Sites[s.site]
+			o := st.Outcomes[s.outcome]
+			l.kind, l.line, l.branchIndex, l.branchKey, l.siteIndex = kindBranch, int32(st.Line), int32(o.Branch), o.Key, int32(st.Index)
+		} else {
+			l.lambda, l.static, l.paramNames, l.sites = p.Lambda, p.Static, p.ParamNames, p.Sites
+		}
+		out[i] = l
 	}
 	return out
 }
@@ -139,6 +173,12 @@ func weight(c *classState) (bytes, elements int) {
 	elements = 1
 	for _, p := range c.probes {
 		elements += 1 + len(p.ParamNames)
+		for _, st := range p.Sites {
+			elements += 1 + len(st.Condition)
+			for _, o := range st.Outcomes {
+				elements += 2 + len(o.Label) + len(o.Guarded) + len(o.Partly)
+			}
+		}
 	}
 	return len(m.marshal()) - len((&probeManifest{}).marshal()), elements
 }
@@ -254,12 +294,12 @@ func (r *run) manifestChunks() []chunk {
 			continue
 		}
 		over := size+c.bytes > r.maxBytes || elements+c.elements > r.maxElements
-		if (len(cur.classes) > 0 && (over || probes+len(c.probes) > r.maxProbes)) || (cur.skipped && len(cur.classes) == 0 && over) {
+		if (len(cur.classes) > 0 && (over || probes+len(c.slots) > r.maxProbes)) || (cur.skipped && len(cur.classes) == 0 && over) {
 			out = append(out, cur)
 			cur, probes, size, elements = chunk{}, 0, r.baseBytes(false), 1
 		}
 		cur.classes = append(cur.classes, c)
-		probes, size, elements = probes+len(c.probes), size+c.bytes, elements+c.elements
+		probes, size, elements = probes+len(c.slots), size+c.bytes, elements+c.elements
 	}
 	if len(cur.classes) > 0 || cur.skipped {
 		out = append(out, cur)
@@ -300,6 +340,13 @@ func (r *run) accepted(seq, pending int64) {
 	}
 }
 
+func slotKind(s slot) uint64 {
+	if s.branch() {
+		return kindBranch
+	}
+	return kindMethod
+}
+
 type hit struct {
 	class *classState
 	probe int
@@ -318,8 +365,8 @@ func (r *run) hitBatches(start int64) []hitBatch {
 		if !c.confirmed {
 			continue
 		}
-		for i, p := range c.probes {
-			v := readCounter(c.counters, p.Counter)
+		for i, p := range c.slots {
+			v := readCounter(c.counters, p.counter)
 			if v == c.baseline[i] {
 				continue
 			}
@@ -330,7 +377,7 @@ func (r *run) hitBatches(start int64) []hitBatch {
 				out = append(out, cur)
 				cur = hitBatch{}
 			}
-			cur.deltas = append(cur.deltas, probeDelta{classID: c.id, probeIndex: int32(i), firstSeenAt: c.firstSeen[i], hitsTotal: int64(v)})
+			cur.deltas = append(cur.deltas, probeDelta{classID: c.id, probeIndex: int32(i), kind: slotKind(p), firstSeenAt: c.firstSeen[i], hitsTotal: int64(v)})
 			cur.hits = append(cur.hits, hit{class: c, probe: i, value: v})
 		}
 	}

@@ -1,9 +1,16 @@
 package otherlode
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"strings"
+	"unicode/utf8"
+
+	"go.otherlode.dev/go/internal/manifest"
+)
 
 const (
 	kindMethod = 1
+	kindBranch = 2
 
 	platformGo = 2
 	goKindType = 1
@@ -26,6 +33,7 @@ type resource struct {
 type probeDelta struct {
 	classID     int32
 	probeIndex  int32
+	kind        uint64
 	firstSeenAt int64
 	hitsTotal   int64
 }
@@ -39,15 +47,20 @@ type deltaBatch struct {
 }
 
 type probeLocation struct {
-	classID    int32
-	probeIndex int32
-	className  string
-	method     string
-	descriptor string
-	line       int32
-	lambda     bool
-	static     bool
-	paramNames []string
+	classID     int32
+	probeIndex  int32
+	kind        uint64
+	className   string
+	method      string
+	descriptor  string
+	line        int32
+	lambda      bool
+	static      bool
+	paramNames  []string
+	sites       []manifest.Site
+	branchIndex int32
+	branchKey   string
+	siteIndex   int32
 }
 
 type classLocation struct {
@@ -83,6 +96,11 @@ func (e *enc) varint(field int, v uint64) {
 	e.b = binary.AppendUvarint(e.b, v)
 }
 
+func (e *enc) present(field int, v uint64) {
+	e.tag(field, 0)
+	e.b = binary.AppendUvarint(e.b, v)
+}
+
 func (e *enc) int64(field int, v int64) { e.varint(field, uint64(v)) }
 
 func (e *enc) bool(field int, v bool) {
@@ -104,6 +122,9 @@ func (e *enc) str(field int, v string) {
 }
 
 func (e *enc) always(field int, v string) {
+	if !utf8.ValidString(v) {
+		v = strings.ToValidUTF8(v, "\uFFFD")
+	}
 	e.tag(field, 2)
 	e.b = binary.AppendUvarint(e.b, uint64(len(v)))
 	e.b = append(e.b, v...)
@@ -143,7 +164,7 @@ func (b *deltaBatch) marshal() []byte {
 		e.msg(2, func(e *enc) {
 			e.int64(1, int64(d.classID))
 			e.int64(2, int64(d.probeIndex))
-			e.varint(3, kindMethod)
+			e.varint(3, d.kind)
 			e.int64(4, d.firstSeenAt)
 			e.int64(5, d.hitsTotal)
 		})
@@ -161,12 +182,23 @@ func (m *probeManifest) marshal() []byte {
 		e.msg(3, func(e *enc) {
 			e.int64(1, int64(p.classID))
 			e.int64(2, int64(p.probeIndex))
-			e.varint(3, kindMethod)
+			e.varint(3, p.kind)
 			e.str(4, p.className)
 			e.str(5, p.method)
 			e.str(6, p.descriptor)
 			e.int64(7, int64(p.line))
+			if p.kind == kindBranch {
+				e.present(8, uint64(p.branchIndex))
+				if p.branchKey != "" {
+					e.always(18, p.branchKey)
+				}
+				e.present(21, uint64(p.siteIndex))
+				return
+			}
 			e.bool(19, p.lambda)
+			for _, st := range p.sites {
+				e.msg(20, func(e *enc) { encodeSite(e, st) })
+			}
 			e.bool(22, p.static)
 			for _, n := range p.paramNames {
 				e.always(23, n)
@@ -194,4 +226,85 @@ func (m *probeManifest) marshal() []byte {
 	e.int64(18, m.countsPendingSince)
 	e.bool(21, true)
 	return e.b
+}
+
+func encodeSite(e *enc, st manifest.Site) {
+	e.int64(1, int64(st.Index))
+	if st.Key != "" {
+		e.always(2, st.Key)
+	}
+	e.int64(3, int64(st.Line))
+	for _, o := range st.Outcomes {
+		e.msg(4, func(e *enc) { encodeOutcome(e, o) })
+	}
+	if st.Guard >= 0 {
+		e.present(5, uint64(st.Guard))
+	}
+	for _, p := range st.Condition {
+		e.msg(6, func(e *enc) { encodePart(e, p) })
+	}
+}
+
+func encodeOutcome(e *enc, o manifest.Outcome) {
+	e.int64(1, int64(o.Branch))
+	e.varint(2, wireRole(o.Role))
+	for _, l := range o.Guarded {
+		e.msg(4, func(e *enc) { encodeRange(e, l) })
+	}
+	for _, l := range o.Partly {
+		e.msg(5, func(e *enc) { encodeRange(e, l) })
+	}
+	for _, p := range o.Label {
+		e.msg(6, func(e *enc) { encodePart(e, p) })
+	}
+	e.varint(7, wireRoutine(o.Routine))
+}
+
+func encodePart(e *enc, p manifest.Part) {
+	e.varint(1, wirePart(p.Kind))
+	e.str(2, p.Text)
+}
+
+func encodeRange(e *enc, l manifest.LineRange) {
+	e.str(1, l.File)
+	e.int64(2, int64(l.First))
+	e.int64(3, int64(l.Last))
+}
+
+func wireRole(r manifest.Role) uint64 {
+	switch r {
+	case manifest.RoleTaken:
+		return 1
+	case manifest.RoleFallThrough:
+		return 2
+	case manifest.RoleCase:
+		return 3
+	case manifest.RoleDefault:
+		return 4
+	case manifest.RoleLoopBody:
+		return 5
+	}
+	return 0
+}
+
+func wireRoutine(r manifest.Routine) uint64 {
+	switch r {
+	case manifest.RoutineThrowOnly:
+		return 2
+	case manifest.RoutineErrorReturn:
+		return 4
+	}
+	return 0
+}
+
+func wirePart(k manifest.PartKind) uint64 {
+	switch k {
+	case manifest.PartCode:
+		return 1
+	case manifest.PartStringLiteral:
+		return 2
+	case manifest.PartPlaceholder:
+		return 3
+	}
+	return 0
 }

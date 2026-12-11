@@ -175,6 +175,9 @@ func hitsAfterFirstComplete(got []payload) (map[probeKey]int64, map[probeKey]pbt
 		switch p.path {
 		case "/v1/otherlode/manifest":
 			for _, l := range p.msg.Msgs(3) {
+				if l.Uint(3) != 1 {
+					continue
+				}
 				if probes[l.Int(1)] == nil {
 					probes[l.Int(1)] = map[int64]probeKey{}
 				}
@@ -184,7 +187,9 @@ func hitsAfterFirstComplete(got []payload) (map[probeKey]int64, map[probeKey]pbt
 			}
 		case "/v1/otherlode/deltas":
 			for _, d := range p.msg.Msgs(2) {
-				hits[probes[d.Int(1)][d.Int(2)]] = d.Int(5)
+				if d.Uint(3) == 1 {
+					hits[probes[d.Int(1)][d.Int(2)]] = d.Int(5)
+				}
 			}
 			if p.msg.Uint(8) == 1 && len(locs) > 0 {
 				complete = true
@@ -192,6 +197,38 @@ func hitsAfterFirstComplete(got []payload) (map[probeKey]int64, map[probeKey]pbt
 		}
 	}
 	return hits, locs, complete
+}
+
+type branchKey struct {
+	class  string
+	method string
+	branch int64
+}
+
+func branchProbesAndHits(got []payload) (map[branchKey]pbtest.Msg, map[branchKey]int64) {
+	type id struct{ class, probe int64 }
+	keys := map[id]branchKey{}
+	locs := map[branchKey]pbtest.Msg{}
+	hits := map[branchKey]int64{}
+	for _, p := range got {
+		switch p.path {
+		case "/v1/otherlode/manifest":
+			for _, l := range p.msg.Msgs(3) {
+				if l.Uint(3) == 2 {
+					k := branchKey{l.Str(4), l.Str(5), l.Int(8)}
+					keys[id{l.Int(1), l.Int(2)}] = k
+					locs[k] = l
+				}
+			}
+		case "/v1/otherlode/deltas":
+			for _, d := range p.msg.Msgs(2) {
+				if d.Uint(3) == 2 {
+					hits[keys[id{d.Int(1), d.Int(2)}]] = d.Int(5)
+				}
+			}
+		}
+	}
+	return locs, hits
 }
 
 func TestBasicEndToEnd(t *testing.T) {
@@ -231,6 +268,7 @@ func TestBasicEndToEnd(t *testing.T) {
 	if !mapsEqual(hits, wantHits) {
 		t.Errorf("hits %v, want %v\napp output:\n%s", hits, wantHits, out)
 	}
+	checkBranches(t, got)
 	res := got[0].msg.Msg(14)
 	if res.Uint(12) != 2 {
 		t.Errorf("manifest platform %d, want 2", res.Uint(12))
@@ -275,6 +313,70 @@ func TestBasicEndToEnd(t *testing.T) {
 	}
 	if got[0].path != "/v1/otherlode/manifest" || res.Str(1) != "basic" || res.Str(3) != "i-1" || res.Int(10) != 1 || res.Str(5) == "" {
 		t.Errorf("first payload %s resource %v", got[0].path, res)
+	}
+}
+
+func checkBranches(t *testing.T, got []payload) {
+	t.Helper()
+	locs, hits := branchProbesAndHits(got)
+	const (
+		service = "example.com/basic/shop.Service"
+		total   = "example.com/basic/shop/total.go"
+	)
+	var place, sum pbtest.Msg
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			switch {
+			case l.Uint(3) == 1 && l.Str(4) == service && l.Str(5) == "Place":
+				place = l
+			case l.Uint(3) == 1 && l.Str(4) == total && l.Str(5) == "Total":
+				sum = l
+			}
+		}
+	}
+	if len(place.Msgs(20)) != 1 || len(sum.Msgs(20)) != 1 {
+		t.Fatalf("branch sites: Place %v, Total %v", place.Msgs(20), sum.Msgs(20))
+	}
+	roles := func(site pbtest.Msg) (out []uint64) {
+		for _, o := range site.Msgs(4) {
+			out = append(out, o.Uint(2))
+		}
+		return out
+	}
+	if r := roles(place.Msgs(20)[0]); !slices.Equal(r, []uint64{1, 2}) {
+		t.Errorf("Place if outcome roles %v, want TAKEN then FALL_THROUGH", r)
+	}
+	if r := roles(sum.Msgs(20)[0]); !slices.Equal(r, []uint64{5}) {
+		t.Errorf("Total loop outcome roles %v, want LOOP_BODY", r)
+	}
+	if place.Msgs(20)[0].Uint(3) != 9 || sum.Msgs(20)[0].Uint(3) != 5 || len(sum.Msgs(20)[0].Msgs(6)) == 0 {
+		t.Errorf("sites %v %v", place.Msgs(20)[0], sum.Msgs(20)[0])
+	}
+	for _, l := range locs {
+		if l.Uint(7) == 0 || l.Str(6) == "" || !l.Has(21) || !l.Has(8) {
+			t.Errorf("branch probe %v", l)
+		}
+	}
+	wantHits := map[branchKey]int64{
+		{service, "Place", 0}: 1,
+		{service, "Place", 1}: 0,
+		{total, "Total", 0}:   2,
+	}
+	for k, want := range wantHits {
+		if _, ok := locs[k]; !ok {
+			t.Errorf("manifest lacks branch probe %v", k)
+		}
+		if hits[k] != want {
+			t.Errorf("branch %v hits %d, want %d", k, hits[k], want)
+		}
+	}
+	for k := range locs {
+		if _, ok := wantHits[k]; !ok && k.class != "example.com/basic/main.go" {
+			t.Errorf("unexpected branch probe %v", k)
+		}
 	}
 }
 

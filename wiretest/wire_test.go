@@ -97,19 +97,27 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) {
 	}
 }
 
-func TestPayloadsPassTheCollector(t *testing.T) {
+type collected struct {
+	*sink
+	statuses []int
+}
+
+// runFixture builds the named fixture with the agent, runs it against the
+// collector's ingest handler and returns once a manifest and the first
+// batches have arrived. It fails the test on any ingest answer but 202.
+func runFixture(t *testing.T, name, include string, batches int) *collected {
 	work := t.TempDir()
 	root, _ := filepath.Abs("..")
 	tool := filepath.Join(work, "otherlode-go")
 	run(t, filepath.Join(root, "cmd", "otherlode-go"), goEnv(work), "go", "build", "-o", tool, ".")
-	app := filepath.Join(work, "basic")
-	if err := os.CopyFS(app, os.DirFS(filepath.Join(root, "cmd", "otherlode-go", "testdata", "basic"))); err != nil {
+	app := filepath.Join(work, name)
+	if err := os.CopyFS(app, os.DirFS(fixtureDir(root, name))); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := os.OpenFile(filepath.Join(app, "go.mod"), os.O_APPEND|os.O_WRONLY, 0)
 	fmt.Fprintf(f, "\nreplace go.otherlode.dev/go => %s\n", root)
 	f.Close()
-	run(t, app, goEnv(work, "OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), tool, "build", "-o", "app", ".")
+	run(t, app, goEnv(work, "OTHERLODE_INCLUDE_PACKAGES="+include), tool, "build", "-o", "app", ".")
 
 	s := &sink{note: make(chan struct{}, 1000)}
 	mux := http.NewServeMux()
@@ -141,7 +149,7 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	deadline := time.After(20 * time.Second)
 	for {
 		s.mu.Lock()
-		done := len(s.manifests) > 0 && len(s.batches) >= 2
+		done := len(s.manifests) > 0 && len(s.batches) >= batches
 		s.mu.Unlock()
 		if done {
 			break
@@ -156,13 +164,24 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	cmd.Wait()
 
 	statusMu.Lock()
+	defer statusMu.Unlock()
 	for _, code := range statuses {
 		if code != http.StatusAccepted {
 			t.Errorf("ingest answered %d; statuses %v", code, statuses)
 		}
 	}
-	statusMu.Unlock()
+	return &collected{sink: s, statuses: slices.Clone(statuses)}
+}
 
+func fixtureDir(root, name string) string {
+	if name == "basic" {
+		return filepath.Join(root, "cmd", "otherlode-go", "testdata", "basic")
+	}
+	return filepath.Join(root, "wiretest", "testdata", name)
+}
+
+func TestPayloadsPassTheCollector(t *testing.T) {
+	s := runFixture(t, "basic", "example.com/basic", 2).sink
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.manifests[0]
@@ -194,8 +213,11 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	}
 	var names []string
 	for _, p := range m.GetProbes() {
-		if p.GetKind() != pb.ProbeKind_METHOD || classes[p.GetClassId()] == "" || p.GetLine() == 0 || p.GetMethodDescriptor() == "" {
+		if classes[p.GetClassId()] == "" || p.GetLine() == 0 || p.GetMethodDescriptor() == "" {
 			t.Errorf("probe %v", p)
+		}
+		if p.GetKind() != pb.ProbeKind_METHOD {
+			continue
 		}
 		if k := kinds[p.GetClassId()]; k != wantKinds[p.GetClassName()] {
 			t.Errorf("class %s go kind %v", p.GetClassName(), k)
@@ -236,10 +258,12 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	}
 	var hits int64
 	for _, d := range s.batches[0].GetDeltas() {
-		if d.GetKind() != pb.ProbeKind_METHOD || d.GetFirstSeenAt() == 0 || d.GetHitsTotal() != 1 {
+		if (d.GetKind() != pb.ProbeKind_METHOD && d.GetKind() != pb.ProbeKind_BRANCH) || d.GetFirstSeenAt() == 0 || d.GetHitsTotal() < 1 {
 			t.Errorf("delta %v", d)
 		}
-		hits += d.GetHitsTotal()
+		if d.GetKind() == pb.ProbeKind_METHOD {
+			hits += d.GetHitsTotal()
+		}
 	}
 	if hits != 4 || len(s.batches[1].GetDeltas()) != 0 {
 		t.Errorf("first batch hits %d, second batch %v", hits, s.batches[1])
@@ -255,5 +279,149 @@ func TestUnknownInSeesEveryLevel(t *testing.T) {
 	clean := &pb.ProbeManifest{Resource: &pb.ResourceAttributes{ServiceName: "s"}, ClassLocations: []*pb.ClassLocation{{ClassId: 1}}}
 	if !unknownIn(top.ProtoReflect()) || !unknownIn(nested.ProtoReflect()) || unknownIn(clean.ProtoReflect()) {
 		t.Fatal("unknownIn missed a level or saw a field that is not there")
+	}
+}
+
+type outcomeWant struct {
+	role    pb.BranchRole
+	routine pb.RoutineKind
+	hits    int64
+}
+
+type siteWant struct {
+	cond     []string
+	outcomes []outcomeWant
+	guarded  bool
+}
+
+func TestBranchesPassTheCollector(t *testing.T) {
+	s := runFixture(t, "branches", "example.com/branches", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	hits := map[int32]int64{}
+	for _, b := range s.batches {
+		if unknownIn(b.ProtoReflect()) {
+			t.Errorf("batch carries fields the schema does not know")
+		}
+		for _, d := range b.GetDeltas() {
+			if d.GetClassId() != 1 {
+				t.Errorf("delta %v", d)
+			}
+			hits[d.GetProbeIndex()] = d.GetHitsTotal()
+		}
+	}
+	kinds := map[int32]pb.ProbeKind{}
+	for _, d := range s.batches[0].GetDeltas() {
+		kinds[d.GetProbeIndex()] = d.GetKind()
+	}
+
+	var methods, branches []*pb.ProbeLocation
+	for i, p := range m.GetProbes() {
+		if p.GetProbeIndex() != int32(i) || p.GetClassId() != 1 {
+			t.Errorf("probe %d is %v", i, p)
+		}
+		if p.GetKind() == pb.ProbeKind_METHOD {
+			if len(branches) > 0 {
+				t.Errorf("method probe %d follows a branch probe", i)
+			}
+			methods = append(methods, p)
+		} else {
+			branches = append(branches, p)
+		}
+	}
+	if len(methods) != 7 || len(branches) != 16 {
+		t.Fatalf("%d method probes and %d branch probes", len(methods), len(branches))
+	}
+	for d, k := range kinds {
+		if want := m.GetProbes()[d].GetKind(); k != want {
+			t.Errorf("delta for probe %d has kind %v, probe has %v", d, k, want)
+		}
+	}
+
+	want := map[string][]siteWant{
+		"classify": {{outcomes: []outcomeWant{{role: pb.BranchRole_CASE}, {role: pb.BranchRole_CASE, hits: 1}, {role: pb.BranchRole_DEFAULT, hits: 1}}}},
+		"step":     {{cond: []string{"CODE name == ", "STRING_LITERAL "}, outcomes: []outcomeWant{{role: pb.BranchRole_TAKEN, hits: 1}, {role: pb.BranchRole_FALL_THROUGH}}}},
+		"load": {{cond: []string{"CODE err != nil"}, outcomes: []outcomeWant{
+			{role: pb.BranchRole_TAKEN, hits: 1}, {role: pb.BranchRole_FALL_THROUGH, routine: pb.RoutineKind_ERROR_RETURN}}}},
+		"pick": {{outcomes: []outcomeWant{{role: pb.BranchRole_CASE, hits: 1}, {role: pb.BranchRole_CASE}}}},
+		"sum": {
+			{cond: []string{"CODE range xs"}, outcomes: []outcomeWant{{role: pb.BranchRole_LOOP_BODY, hits: 3}}},
+			{cond: []string{"CODE x < 0"}, guarded: true, outcomes: []outcomeWant{{role: pb.BranchRole_TAKEN, hits: 3}, {role: pb.BranchRole_FALL_THROUGH}}},
+		},
+		"sniff": {{cond: []string{"CODE b == ", "STRING_LITERAL \uFFFDPNG"}, outcomes: []outcomeWant{{role: pb.BranchRole_TAKEN, hits: 1}, {role: pb.BranchRole_FALL_THROUGH}}}},
+		"main":  {{cond: []string{"CODE err != nil"}, outcomes: []outcomeWant{{role: pb.BranchRole_TAKEN, hits: 1}, {role: pb.BranchRole_FALL_THROUGH}}}},
+	}
+	byBranch := map[int32]*pb.ProbeLocation{}
+	for _, b := range branches {
+		byBranch[b.GetBranchIndex()] = b
+		if b.GetBranchKey() == "" || b.SiteIndex == nil || b.BranchIndex == nil || b.GetLine() == 0 || b.GetLambdaBody() || b.GetStatic() ||
+			len(b.GetParameterNames()) != 0 || len(b.GetBranchSites()) != 0 || b.GetClassName() != "example.com/branches/main.go" {
+			t.Errorf("branch probe %v", b)
+		}
+	}
+	total := 0
+	for _, mp := range methods {
+		sites := mp.GetBranchSites()
+		w := want[mp.GetMethodName()]
+		if len(sites) != len(w) {
+			t.Errorf("%s lists %d sites, want %d", mp.GetMethodName(), len(sites), len(w))
+			continue
+		}
+		for i, st := range sites {
+			sw := w[i]
+			if st.GetSiteKey() == "" || st.SiteKey == nil || st.GetLine() == 0 || (st.Guard != nil) != sw.guarded || len(st.GetOutcomes()) != len(sw.outcomes) {
+				t.Errorf("%s site %d: %v", mp.GetMethodName(), i, st)
+				continue
+			}
+			var cond []string
+			for _, c := range st.GetCondition() {
+				cond = append(cond, c.GetKind().String()+" "+c.GetText())
+			}
+			if !slices.Equal(cond, sw.cond) {
+				t.Errorf("%s site %d condition %q, want %q", mp.GetMethodName(), i, cond, sw.cond)
+			}
+			for j, o := range st.GetOutcomes() {
+				ow := sw.outcomes[j]
+				b := byBranch[o.GetBranchIndex()]
+				total++
+				if b == nil || b.GetSiteIndex() != st.GetSiteIndex() || b.GetMethodName() != mp.GetMethodName() || b.GetLine() != st.GetLine() {
+					t.Errorf("%s outcome %v has probe %v", mp.GetMethodName(), o, b)
+					continue
+				}
+				if o.GetRole() != ow.role || o.GetRoutine() != ow.routine || (o.Origin != nil) != (ow.routine != 0) || o.CaseKey != nil {
+					t.Errorf("%s site %d outcome %d: %v", mp.GetMethodName(), i, j, o)
+				}
+				if (o.GetRole() == pb.BranchRole_CASE) != (len(o.GetCaseLabel()) > 0) {
+					t.Errorf("%s site %d outcome %d label %v", mp.GetMethodName(), i, j, o.GetCaseLabel())
+				}
+				if got := hits[b.GetProbeIndex()]; got != ow.hits {
+					t.Errorf("%s site %d outcome %d has %d hits, want %d", mp.GetMethodName(), i, j, got, ow.hits)
+				}
+				if ow.hits > 0 && kinds[b.GetProbeIndex()] != pb.ProbeKind_BRANCH {
+					t.Errorf("%s site %d outcome %d delta kind %v", mp.GetMethodName(), i, j, kinds[b.GetProbeIndex()])
+				}
+			}
+		}
+	}
+	if total != len(branches) {
+		t.Errorf("%d outcomes listed for %d branch probes", total, len(branches))
+	}
+	loop, inner := byBranch[9], byBranch[10]
+	if loop == nil || inner == nil || loop.GetMethodName() != "sum" {
+		t.Fatalf("branch 9 %v, branch 10 %v", loop, inner)
+	}
+	for _, mp := range methods {
+		if mp.GetMethodName() == "sum" {
+			if g := mp.GetBranchSites()[1].GetGuard(); g != 9 {
+				t.Errorf("inner if guard %d, want the loop body outcome 9", g)
+			}
+			if lines := mp.GetBranchSites()[0].GetOutcomes()[0].GetGuardedLines(); len(lines) != 2 || lines[0].GetSourceFile() != "main.go" || lines[0].GetFirstLine() != 46 || lines[0].GetLastLine() != 47 {
+				t.Errorf("loop guarded lines %v", lines)
+			}
+		}
 	}
 }

@@ -403,3 +403,169 @@ func TestWeightCountsTheClassKind(t *testing.T) {
 		}
 	}
 }
+
+func branchClass() manifest.Class {
+	return manifest.Class{Name: "a.T", SourceFile: "f.go", Kind: manifest.KindType, Probes: []manifest.Probe{
+		{Method: "M", Descriptor: "func()", Line: 3, Sites: []manifest.Site{
+			{Index: 0, Line: 4, Key: "s0", Guard: -1, Outcomes: []manifest.Outcome{{Branch: 0, Role: manifest.RoleFallThrough, Key: "b0"}, {Branch: 1, Role: manifest.RoleTaken}}},
+			{Index: 1, Line: 8, Guard: 0, Outcomes: []manifest.Outcome{{Branch: 2, Role: manifest.RoleLoopBody}}},
+		}},
+		{Method: "N", Descriptor: "func()", Line: 12},
+		{Method: "O", Descriptor: "func()", Line: 15, Sites: []manifest.Site{
+			{Index: 2, Line: 16, Guard: -1, Outcomes: []manifest.Outcome{{Branch: 3, Role: manifest.RoleCase}, {Branch: 4, Role: manifest.RoleDefault}}},
+		}},
+	}}
+}
+
+func branchPkg() *manifest.Package {
+	p := &manifest.Package{Path: "example.com/a"}
+	p.Classes = []manifest.Class{branchClass()}
+	numberCounters(p)
+	return p
+}
+
+func numberCounters(p *manifest.Package) {
+	for ci := range p.Classes {
+		c := &p.Classes[ci]
+		for i := range c.Probes {
+			c.Probes[i].Counter = p.Counters
+			p.Counters++
+		}
+		for i := range c.Probes {
+			for j := range c.Probes[i].Sites {
+				outs := c.Probes[i].Sites[j].Outcomes
+				for k := len(outs) - 1; k >= 0; k-- {
+					outs[k].Counter = p.Counters
+					p.Counters++
+				}
+			}
+		}
+	}
+}
+
+func TestBranchProbesFollowMethodProbes(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock, branchPkg())
+	r.flush()
+	probes := sink.take()[0].msg.Msgs(3)
+	if len(probes) != 8 {
+		t.Fatalf("probes %d", len(probes))
+	}
+	for i, p := range probes {
+		if p.Uint(2) != uint64(i) && i != 0 {
+			t.Errorf("probe %d has index %d", i, p.Uint(2))
+		}
+		wantKind := uint64(1)
+		if i >= 3 {
+			wantKind = 2
+		}
+		if p.Uint(3) != wantKind || p.Uint(1) != 1 || p.Str(4) != "a.T" {
+			t.Errorf("probe %d %v", i, p)
+		}
+	}
+	wantMethod := []string{"M", "M", "M", "M", "M", "O", "O"}
+	wantLine := []uint64{4, 4, 8, 16, 16}
+	wantSite := []uint64{0, 0, 1, 2, 2}
+	for i, p := range probes[3:] {
+		if p.Str(5) != wantMethod[i+2] || p.Uint(7) != wantLine[i] || p.Uint(8) != uint64(i) || p.Uint(21) != wantSite[i] || p.Str(6) != "func()" {
+			t.Errorf("branch probe %d %v", i, p)
+		}
+	}
+	if probes[3].Str(18) != "b0" || probes[4].Has(18) {
+		t.Errorf("branch keys %v %v", probes[3], probes[4])
+	}
+	if n := len(probes[0].Msgs(20)); n != 2 || len(probes[1].Msgs(20)) != 0 || len(probes[2].Msgs(20)) != 1 {
+		t.Errorf("sites %d", n)
+	}
+	if s := probes[0].Msgs(20)[0]; s.Str(2) != "s0" || s.Has(5) || !probes[0].Msgs(20)[1].Has(5) {
+		t.Errorf("site %v", s)
+	}
+}
+
+func TestBranchDeltasCarryTheirKind(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, counters := testRun(t, sink, &clock, branchPkg())
+	counters[0][1], counters[0][4], counters[0][5], counters[0][6] = 2, 3, 5, 1
+	r.flush()
+	got := sink.take()
+	d := got[1].msg.Msgs(2)
+	if len(d) != 4 {
+		t.Fatalf("deltas %v", d)
+	}
+	want := [][3]uint64{{1, 1, 2}, {3, 2, 3}, {5, 2, 5}, {7, 2, 1}}
+	for i, w := range want {
+		if d[i].Uint(2) != w[0] || d[i].Uint(3) != w[1] || d[i].Uint(5) != w[2] || d[i].Int(4) != 1000 {
+			t.Errorf("delta %d %v", i, d[i])
+		}
+	}
+	counters[0][5] = 6
+	clock = 2000
+	r.flush()
+	d = sink.take()[0].msg.Msgs(2)
+	if len(d) != 1 || d[0].Uint(2) != 5 || d[0].Uint(3) != 2 || d[0].Int(5) != 6 || d[0].Int(4) != 1000 {
+		t.Fatalf("second flush %v", d)
+	}
+}
+
+func TestChunkLimitCountsBranchProbes(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	r.maxProbes = 10
+	p := &manifest.Package{Path: "example.com/a", Classes: []manifest.Class{branchClass(), branchClass()}}
+	p.Classes[1].Name = "a.U"
+	numberCounters(p)
+	r.addPackage(p, make([]uint64, p.Counters), 5)
+	if n := len(r.manifestChunks()); n != 2 {
+		t.Fatalf("chunks %d", n)
+	}
+}
+
+func TestWeightCountsBranchSites(t *testing.T) {
+	plain := &classState{id: 1, name: "a.T", source: "f.go", kind: manifest.KindType, probes: []manifest.Probe{{Method: "M", Descriptor: "func()"}}}
+	pb, pe := weight(plain)
+	rich := []manifest.Probe{{Method: "M", Descriptor: "func(int, int)", ParamNames: []string{"a", "b"}, Sites: []manifest.Site{{
+		Index: 0, Line: 4, Key: "k", Guard: -1,
+		Condition: []manifest.Part{{Kind: manifest.PartCode, Text: "a == "}, {Kind: manifest.PartStringLiteral, Text: "x"}},
+		Outcomes: []manifest.Outcome{
+			{Branch: 0, Role: manifest.RoleCase, Label: []manifest.Part{{Kind: manifest.PartCode, Text: "case "}, {Kind: manifest.PartStringLiteral, Text: "y"}},
+				Guarded: []manifest.LineRange{{File: "f.go", First: 5, Last: 6}, {File: "f.go", First: 8, Last: 8}},
+				Partly:  []manifest.LineRange{{File: "f.go", First: 7, Last: 7}}},
+			{Branch: 1, Role: manifest.RoleDefault},
+		},
+	}}}}
+	for _, c := range []struct {
+		name     string
+		probes   []manifest.Probe
+		elements int
+	}{
+		{"plain sites", branchClass().Probes, 1 + 3 + 5 + 3 + 5},
+		{"described site", rich, 1 + 1 + 2 + 1 + 2 + 2 + 2 + 2 + 2 + 1},
+	} {
+		cs := &classState{id: 1, name: "a.T", source: "f.go", kind: manifest.KindType, probes: c.probes}
+		bytes, elements := weight(cs)
+		m := probeManifest{classes: []classLocation{cs.location()}, probes: locations(cs)}
+		if bytes != len(m.marshal())-len((&probeManifest{}).marshal()) {
+			t.Errorf("%s: weight %d, manifest adds %d", c.name, bytes, len(m.marshal())-len((&probeManifest{}).marshal()))
+		}
+		if elements != c.elements || bytes <= pb || elements <= pe {
+			t.Errorf("%s: %d bytes and %d elements, want %d elements over %d bytes and %d elements", c.name, bytes, elements, c.elements, pb, pe)
+		}
+	}
+}
+
+func TestClassWithManySitesIsSkipped(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	r.maxElements = 20
+	var warned []string
+	r.warn = func(s string) { warned = append(warned, s) }
+	probe := manifest.Probe{Method: "M", Descriptor: "func()"}
+	for i := 0; i < 5; i++ {
+		probe.Sites = append(probe.Sites, manifest.Site{Index: i, Line: i + 1, Guard: -1, Outcomes: []manifest.Outcome{
+			{Branch: 2 * i, Role: manifest.RoleFallThrough, Counter: 2*i + 1}, {Branch: 2*i + 1, Role: manifest.RoleTaken, Counter: 2*i + 2}}})
+	}
+	r.addPackage(&manifest.Package{Counters: 11, Classes: []manifest.Class{{Name: "a.Wide", SourceFile: "f.go", Kind: manifest.KindType, Probes: []manifest.Probe{probe}}}}, make([]uint64, 11), 5)
+	if len(r.classes) != 0 || len(r.skipped) != 1 || r.skipped[0].reason != oversizeReason || len(warned) != 1 {
+		t.Fatalf("classes %d skipped %v warned %q", len(r.classes), r.skipped, warned)
+	}
+}

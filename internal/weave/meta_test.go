@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"go.otherlode.dev/go/internal/manifest"
 )
@@ -832,5 +833,25 @@ Outer:
 	s := sitesOf(t, manifestOf(t, src), "F")
 	if g := lineText(byRole(t, s[1], manifest.RoleTaken).Guarded); g != "9" {
 		t.Fatalf("taken guarded %q", g)
+	}
+}
+
+func TestAStringLiteralThatIsNotUTF8StaysAValidStringLiteralPart(t *testing.T) {
+	src := "package p\n\nfunc F(s string) {\n\tif s == \"\\x89PNG\" {\n\t}\n\tswitch s {\n\tcase \"\\xff\", \"ok\":\n\t}\n}\n"
+	sites := sitesOf(t, manifestOf(t, src), "F")
+	want := []manifest.Part{{Kind: manifest.PartCode, Text: "s == "}, {Kind: manifest.PartStringLiteral, Text: "\uFFFDPNG"}}
+	if got := sites[0].Condition; !slices.Equal(got, want) {
+		t.Fatalf("condition %+v, want %+v", got, want)
+	}
+	label := sites[1].Outcomes[0].Label
+	if len(label) < 1 || label[0].Kind != manifest.PartStringLiteral || label[0].Text != "\uFFFD" {
+		t.Fatalf("label %+v", label)
+	}
+	for _, st := range sites {
+		for _, p := range append(slices.Clone(st.Condition), st.Outcomes[0].Label...) {
+			if !utf8.ValidString(p.Text) {
+				t.Errorf("part %+v is not valid UTF-8", p)
+			}
+		}
 	}
 }

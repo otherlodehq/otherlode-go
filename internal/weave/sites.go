@@ -523,6 +523,7 @@ func (w *weaver) parts(start, end token.Pos, root ast.Node) []manifest.Part {
 				if err != nil {
 					return true
 				}
+				text = strings.ToValidUTF8(text, "\uFFFD")
 				spans = append(spans, span{s: w.off(n.Pos()), e: w.off(n.End()), kind: manifest.PartStringLiteral, text: text})
 			}
 		}
