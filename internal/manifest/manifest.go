@@ -10,11 +10,13 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 2
+const Version = 3
 
 // Package is one compiled package inside the include rules.
 type Package struct {
 	Path string
+	// Name is the name in the package clause.
+	Name string
 	// Skip is non-empty when the package was not woven, and says why.
 	Skip string
 	// Counters is the length of the package's counter array.
@@ -48,6 +50,86 @@ type Probe struct {
 	Lambda     bool
 	Static     bool
 	ParamNames []string
+	Sites      []Site
+}
+
+// Role says which side of a branch site an outcome counts.
+type Role uint8
+
+const (
+	// RoleFallThrough is the then side of an if.
+	RoleFallThrough Role = 1
+	// RoleTaken is the else side of an if.
+	RoleTaken Role = 2
+	// RoleCase is one clause of a switch, type switch or select.
+	RoleCase Role = 3
+	// RoleDefault is a default clause, written or added.
+	RoleDefault Role = 4
+	// RoleLoopBody is the body of a loop, counted on every iteration.
+	RoleLoopBody Role = 5
+)
+
+// Routine says why an outcome is expected and never worth reporting alone.
+type Routine uint8
+
+const (
+	// RoutineNone marks an ordinary outcome.
+	RoutineNone Routine = 0
+	// RoutineErrorReturn marks a then side that only returns an error it was given.
+	RoutineErrorReturn Routine = 1
+	// RoutineThrowOnly marks a then side that only panics with an error it was given.
+	RoutineThrowOnly Routine = 2
+)
+
+// PartKind says how a Part reads.
+type PartKind uint8
+
+const (
+	// PartCode is source text.
+	PartCode PartKind = 1
+	// PartStringLiteral is the unquoted value of a string literal.
+	PartStringLiteral PartKind = 2
+	// PartPlaceholder stands for a function literal and has no text.
+	PartPlaceholder PartKind = 3
+)
+
+// Part is one piece of a condition or a label.
+type Part struct {
+	Kind PartKind
+	Text string
+}
+
+// LineRange is the lines First to Last of the named source file.
+type LineRange struct {
+	File        string
+	First, Last int
+}
+
+// Site is one branch site: an if, a switch, a select or a loop. Index
+// counts the sites of a class. Guard is the Branch of the outcome that
+// encloses the site, or -1.
+type Site struct {
+	Index     int
+	Line      int
+	Key       string
+	Guard     int
+	Condition []Part
+	Outcomes  []Outcome
+}
+
+// Outcome is one counted side of a site. Counter indexes the package's
+// counter array and Branch counts the outcomes of a class. Guarded lists
+// lines that lie wholly inside the outcome and Partly lists lines it
+// shares with other code.
+type Outcome struct {
+	Counter int
+	Branch  int
+	Role    Role
+	Key     string
+	Label   []Part
+	Routine Routine
+	Guarded []LineRange
+	Partly  []LineRange
 }
 
 // Skipped is code inside the include rules that has no probe.
@@ -61,6 +143,7 @@ func Encode(p *Package) string {
 	var w writer
 	w.uint(Version)
 	w.str(p.Path)
+	w.str(p.Name)
 	w.str(p.Skip)
 	w.uint(uint64(p.Counters))
 	w.uint(uint64(len(p.Classes)))
@@ -80,6 +163,10 @@ func Encode(p *Package) string {
 			for _, n := range pr.ParamNames {
 				w.str(n)
 			}
+			w.uint(uint64(len(pr.Sites)))
+			for _, st := range pr.Sites {
+				w.site(st)
+			}
 		}
 	}
 	w.uint(uint64(len(p.Skipped)))
@@ -97,9 +184,16 @@ func Decode(s string) (*Package, error) {
 	if v := r.uint(); r.err == nil && v != Version {
 		return nil, fmt.Errorf("manifest format %d, want %d", v, Version)
 	}
-	p := &Package{Path: r.str(), Skip: r.str(), Counters: r.int()}
+	p := &Package{Path: r.str(), Name: r.str(), Skip: r.str(), Counters: r.int()}
 	for n := r.count(); n > 0; n-- {
 		c := Class{Name: r.str(), SourceFile: r.str(), Kind: r.kind()}
+		type home struct{ probe, site int }
+		branches := map[int]home{}
+		type guard struct {
+			branch int
+			home
+		}
+		var guards []guard
 		for m := r.count(); m > 0; m-- {
 			pr := Probe{Counter: r.int(), Method: r.str(), Descriptor: r.str(), Line: r.int(), Lambda: r.bool(), Static: r.bool()}
 			for k := r.count(); k > 0; k-- {
@@ -108,7 +202,32 @@ func Decode(s string) (*Package, error) {
 			if r.err == nil && pr.Counter >= p.Counters {
 				return nil, fmt.Errorf("probe %s counter %d of %d", pr.Method, pr.Counter, p.Counters)
 			}
+			for k := r.count(); k > 0; k-- {
+				st := r.site()
+				for _, o := range st.Outcomes {
+					if r.err == nil && o.Counter >= p.Counters {
+						return nil, fmt.Errorf("probe %s outcome counter %d of %d", pr.Method, o.Counter, p.Counters)
+					}
+					if _, dup := branches[o.Branch]; r.err == nil && dup {
+						return nil, fmt.Errorf("class %s repeats branch %d", c.Name, o.Branch)
+					}
+					branches[o.Branch] = home{len(c.Probes), len(pr.Sites)}
+				}
+				if st.Guard >= 0 {
+					guards = append(guards, guard{st.Guard, home{len(c.Probes), len(pr.Sites)}})
+				}
+				pr.Sites = append(pr.Sites, st)
+			}
 			c.Probes = append(c.Probes, pr)
+		}
+		for _, g := range guards {
+			h, ok := branches[g.branch]
+			if r.err == nil && !ok {
+				return nil, fmt.Errorf("class %s has a guard on branch %d, which it does not have", c.Name, g.branch)
+			}
+			if r.err == nil && (h.probe != g.probe || h.site == g.site) {
+				return nil, fmt.Errorf("class %s has a guard on branch %d, which is not in an enclosing site of the same method", c.Name, g.branch)
+			}
 		}
 		p.Classes = append(p.Classes, c)
 	}
@@ -122,6 +241,42 @@ func Decode(s string) (*Package, error) {
 		return nil, fmt.Errorf("manifest damaged: %w", r.err)
 	}
 	return p, nil
+}
+
+func (w *writer) site(st Site) {
+	w.uint(uint64(st.Index))
+	w.uint(uint64(st.Line))
+	w.str(st.Key)
+	w.uint(uint64(st.Guard + 1))
+	w.parts(st.Condition)
+	w.uint(uint64(len(st.Outcomes)))
+	for _, o := range st.Outcomes {
+		w.uint(uint64(o.Counter))
+		w.uint(uint64(o.Branch))
+		w.uint(uint64(o.Role))
+		w.str(o.Key)
+		w.parts(o.Label)
+		w.uint(uint64(o.Routine))
+		w.ranges(o.Guarded)
+		w.ranges(o.Partly)
+	}
+}
+
+func (w *writer) parts(ps []Part) {
+	w.uint(uint64(len(ps)))
+	for _, p := range ps {
+		w.uint(uint64(p.Kind))
+		w.str(p.Text)
+	}
+}
+
+func (w *writer) ranges(rs []LineRange) {
+	w.uint(uint64(len(rs)))
+	for _, l := range rs {
+		w.str(l.File)
+		w.uint(uint64(l.First))
+		w.uint(uint64(l.Last))
+	}
 }
 
 type writer struct{ b []byte }
@@ -182,6 +337,70 @@ func (r *reader) kind() Kind {
 		return 0
 	}
 	return Kind(v)
+}
+
+func (r *reader) site() Site {
+	st := Site{Index: r.int(), Line: r.int(), Key: r.str(), Guard: r.int() - 1}
+	st.Condition = r.parts()
+	for n := r.count(); n > 0; n-- {
+		o := Outcome{Counter: r.int(), Branch: r.int(), Role: r.role(), Key: r.str()}
+		o.Label = r.parts()
+		o.Routine = r.routine()
+		if r.err == nil && o.Routine != RoutineNone && o.Role != RoleFallThrough {
+			r.err = errors.New("routine kind on an outcome that is not FALL_THROUGH")
+		}
+		if r.err == nil && o.Label != nil && o.Role != RoleCase {
+			r.err = errors.New("label on an outcome that is not a CASE")
+		}
+		o.Guarded = r.ranges()
+		o.Partly = r.ranges()
+		st.Outcomes = append(st.Outcomes, o)
+	}
+	return st
+}
+
+func (r *reader) role() Role {
+	v := r.uint()
+	if r.err == nil && (v < uint64(RoleFallThrough) || v > uint64(RoleLoopBody)) {
+		r.err = errors.New("bad outcome role")
+		return 0
+	}
+	return Role(v)
+}
+
+func (r *reader) routine() Routine {
+	v := r.uint()
+	if r.err == nil && v > uint64(RoutineThrowOnly) {
+		r.err = errors.New("bad routine kind")
+		return 0
+	}
+	return Routine(v)
+}
+
+func (r *reader) parts() []Part {
+	var out []Part
+	for n := r.count(); n > 0; n-- {
+		v := r.uint()
+		if r.err == nil && (v < uint64(PartCode) || v > uint64(PartPlaceholder)) {
+			r.err = errors.New("bad part kind")
+			return nil
+		}
+		out = append(out, Part{Kind: PartKind(v), Text: r.str()})
+	}
+	return out
+}
+
+func (r *reader) ranges() []LineRange {
+	var out []LineRange
+	for n := r.count(); n > 0; n-- {
+		l := LineRange{File: r.str(), First: r.int(), Last: r.int()}
+		if r.err == nil && (l.First < 1 || l.First > l.Last) {
+			r.err = errors.New("bad line range")
+			return nil
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (r *reader) count() int {

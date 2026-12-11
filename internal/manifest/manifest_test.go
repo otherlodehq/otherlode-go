@@ -8,14 +8,25 @@ import (
 func TestRoundTrip(t *testing.T) {
 	p := &Package{
 		Path:     "example.com/shop/orders",
-		Counters: 3,
+		Name:     "orders",
+		Counters: 9,
 		Classes: []Class{
 			{
 				Name:       "example.com/shop/orders.Service",
 				SourceFile: "service.go",
 				Kind:       KindType,
 				Probes: []Probe{
-					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}},
+					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}, Sites: []Site{
+						{Index: 0, Line: 13, Key: "00112233445566778899aabbccddeeff", Guard: -1, Condition: []Part{{PartCode, "err != "}, {PartStringLiteral, "x"}, {PartPlaceholder, ""}}, Outcomes: []Outcome{
+							{Counter: 3, Branch: 0, Role: RoleFallThrough, Key: "ffeeddccbbaa99887766554433221100", Routine: RoutineThrowOnly, Guarded: []LineRange{{File: "service.go", First: 14, Last: 15}}, Partly: []LineRange{{File: "service.go", First: 17, Last: 17}}},
+							{Counter: 4, Branch: 1, Role: RoleTaken},
+						}},
+						{Index: 1, Line: 20, Guard: 1, Outcomes: []Outcome{
+							{Counter: 5, Branch: 2, Role: RoleCase, Label: []Part{{PartCode, "1, 2"}}},
+							{Counter: 6, Branch: 3, Role: RoleDefault},
+							{Counter: 7, Branch: 4, Role: RoleLoopBody},
+						}},
+					}},
 					{Counter: 2, Method: "Place.func1", Descriptor: "func()", Line: 14, Lambda: true},
 				},
 			},
@@ -71,10 +82,10 @@ func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
 }
 
 func TestDecodeRejectsHugeNumbers(t *testing.T) {
-	if _, err := Decode("\x02\x80\x80\x80\x80\x08"); err == nil {
+	if _, err := Decode("\x03\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
 	}
-	if _, err := Decode("\x02\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+	if _, err := Decode("\x03\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
 		t.Fatal("2^31 counters accepted")
 	}
 }
@@ -95,6 +106,164 @@ func TestDecodeRejectsAClassWithoutAKnownKind(t *testing.T) {
 		s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: k, Probes: []Probe{{Method: "M"}}}}})
 		if _, err := Decode(s); err == nil {
 			t.Errorf("kind %d: no error", k)
+		}
+	}
+}
+
+func withSites(mutate func(*Package)) string {
+	p := &Package{Path: "a", Name: "a", Counters: 4, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Counter: 0, Method: "M", Sites: []Site{
+		{Index: 0, Line: 3, Guard: -1, Outcomes: []Outcome{{Counter: 1, Branch: 0, Role: RoleFallThrough}, {Counter: 2, Branch: 1, Role: RoleTaken}}},
+		{Index: 1, Line: 4, Guard: 0, Outcomes: []Outcome{{Counter: 3, Branch: 2, Role: RoleLoopBody}}},
+	}}}}}}
+	mutate(p)
+	return Encode(p)
+}
+
+func TestDecodeRejectsTruncatedSites(t *testing.T) {
+	s := withSites(func(*Package) {})
+	if _, err := Decode(s); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(s); i++ {
+		if _, err := Decode(s[:i]); err == nil {
+			t.Fatalf("truncated at %d of %d: no error", i, len(s))
+		}
+	}
+}
+
+func TestDecodeRejectsAnUnknownRole(t *testing.T) {
+	for _, r := range []Role{0, 6, 200} {
+		s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Outcomes[0].Role = r })
+		if _, err := Decode(s); err == nil {
+			t.Errorf("role %d: no error", r)
+		}
+	}
+}
+
+func TestDecodeRejectsAnUnknownRoutine(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Outcomes[0].Routine = 3 })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("routine 3: no error")
+	}
+}
+
+func TestDecodeRejectsAnUnknownPartKind(t *testing.T) {
+	for _, k := range []PartKind{0, 4} {
+		s := withSites(func(p *Package) {
+			p.Classes[0].Probes[0].Sites[0].Condition = []Part{{Kind: k, Text: "x"}}
+		})
+		if _, err := Decode(s); err == nil {
+			t.Errorf("condition part kind %d: no error", k)
+		}
+		s = withSites(func(p *Package) {
+			p.Classes[0].Probes[0].Sites[0].Outcomes[0].Label = []Part{{Kind: k, Text: "x"}}
+		})
+		if _, err := Decode(s); err == nil {
+			t.Errorf("label part kind %d: no error", k)
+		}
+	}
+}
+
+func TestDecodeRejectsAnOutcomeCounterOutOfRange(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Outcomes[1].Counter = 4 })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("counter 4 of 4: no error")
+	}
+}
+
+func TestDecodeRejectsARepeatedBranchIndex(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[1].Outcomes[0].Branch = 1 })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("branch 1 twice in a class: no error")
+	}
+	s = withSites(func(p *Package) {
+		p.Classes = append(p.Classes, Class{Name: "a.U", Kind: KindType, Probes: []Probe{{Counter: 0, Method: "N", Sites: []Site{
+			{Index: 0, Line: 3, Guard: -1, Outcomes: []Outcome{{Counter: 1, Branch: 0, Role: RoleLoopBody}}},
+		}}}})
+	})
+	if _, err := Decode(s); err != nil {
+		t.Fatalf("the same branch index in two classes: %v", err)
+	}
+}
+
+func TestDecodeRejectsAGuardThatNamesNoOutcomeOfTheClass(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[1].Guard = 3 })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("guard 3 of 3 outcomes: no error")
+	}
+	s = withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Guard = 2 })
+	if _, err := Decode(s); err != nil {
+		t.Fatalf("a guard on an outcome that comes later in the class: %v", err)
+	}
+}
+
+func TestDecodeRejectsVersionTwo(t *testing.T) {
+	b := []byte(Encode(&Package{Path: "a"}))
+	b[0] = 2
+	if _, err := Decode(string(b)); err == nil {
+		t.Fatal("version 2: no error")
+	}
+}
+
+func TestDecodeRejectsARoutineOnAnOutcomeThatIsNotFallThrough(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Outcomes[1].Routine = RoutineErrorReturn })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("routine on TAKEN: no error")
+	}
+	s = withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[0].Outcomes[0].Routine = RoutineErrorReturn })
+	if _, err := Decode(s); err != nil {
+		t.Fatalf("routine on FALL_THROUGH: %v", err)
+	}
+}
+
+func TestDecodeRejectsALabelOnAnOutcomeThatIsNotACase(t *testing.T) {
+	s := withSites(func(p *Package) {
+		p.Classes[0].Probes[0].Sites[0].Outcomes[1].Label = []Part{{PartCode, "x"}}
+	})
+	if _, err := Decode(s); err == nil {
+		t.Fatal("label on TAKEN: no error")
+	}
+	s = withSites(func(p *Package) {
+		o := &p.Classes[0].Probes[0].Sites[1].Outcomes[0]
+		o.Role, o.Label = RoleCase, []Part{{PartCode, "x"}}
+	})
+	if _, err := Decode(s); err != nil {
+		t.Fatalf("label on CASE: %v", err)
+	}
+}
+
+func TestDecodeRejectsAGuardOnItsOwnSite(t *testing.T) {
+	s := withSites(func(p *Package) { p.Classes[0].Probes[0].Sites[1].Guard = 2 })
+	if _, err := Decode(s); err == nil {
+		t.Fatal("guard on an outcome of the same site: no error")
+	}
+}
+
+func TestDecodeRejectsAGuardInAnotherProbe(t *testing.T) {
+	s := withSites(func(p *Package) {
+		c := &p.Classes[0]
+		c.Probes = append(c.Probes, Probe{Counter: 0, Method: "N", Sites: []Site{
+			{Index: 2, Line: 9, Guard: 0, Outcomes: []Outcome{{Counter: 1, Branch: 3, Role: RoleLoopBody}}},
+		}})
+	})
+	if _, err := Decode(s); err == nil {
+		t.Fatal("guard on an outcome of another probe: no error")
+	}
+}
+
+func TestDecodeRejectsABadLineRange(t *testing.T) {
+	for _, r := range []LineRange{{File: "f.go", First: 0, Last: 3}, {File: "f.go", First: 5, Last: 4}} {
+		s := withSites(func(p *Package) {
+			p.Classes[0].Probes[0].Sites[0].Outcomes[0].Guarded = []LineRange{r}
+		})
+		if _, err := Decode(s); err == nil {
+			t.Errorf("guarded %+v: no error", r)
+		}
+		s = withSites(func(p *Package) {
+			p.Classes[0].Probes[0].Sites[0].Outcomes[0].Partly = []LineRange{r}
+		})
+		if _, err := Decode(s); err == nil {
+			t.Errorf("partly %+v: no error", r)
 		}
 	}
 }

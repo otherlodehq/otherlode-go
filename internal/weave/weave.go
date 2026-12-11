@@ -44,9 +44,12 @@ type Options struct {
 }
 
 // Input is one source file. Name is the path the compiler reports for it.
+// Orig, when set, is the source that Src was generated from. The woven text
+// and the counters follow Src, and the manifest describes Orig.
 type Input struct {
 	Name string
 	Src  []byte
+	Orig []byte
 }
 
 // Result holds the woven files, in input order, and one generated file
@@ -62,9 +65,74 @@ type Result struct {
 // woven file starts with a line directive, so every position stays as it
 // was in the input.
 func Weave(in []Input, o Options) (*Result, error) {
+	res, err := weaveOnce(in, o)
+	if err != nil {
+		return nil, err
+	}
+	hasOrig := false
+	orig := make([]Input, len(in))
+	for i, f := range in {
+		orig[i] = f
+		if f.Orig != nil {
+			hasOrig = true
+			orig[i].Src = f.Orig
+		}
+	}
+	if !hasOrig {
+		return res, nil
+	}
+	o.Fset = token.NewFileSet()
+	ores, err := weaveOnce(orig, o)
+	if err != nil {
+		return nil, fmt.Errorf("reading the original source: %w", err)
+	}
+	if why := differs(res.Manifest, ores.Manifest); why != "" {
+		var names []string
+		for _, f := range in {
+			if f.Orig != nil {
+				names = append(names, f.Name)
+			}
+		}
+		return nil, fmt.Errorf("%s: the cover output does not have the shape of the original source (%s)", strings.Join(names, ", "), why)
+	}
+	res.Manifest, res.Gen = ores.Manifest, ores.Gen
+	return res, nil
+}
+
+func differs(a, b *manifest.Package) string {
+	if a.Counters != b.Counters || len(a.Classes) != len(b.Classes) {
+		return fmt.Sprintf("%d counters in %d classes against %d in %d", a.Counters, len(a.Classes), b.Counters, len(b.Classes))
+	}
+	for ci, ca := range a.Classes {
+		cb := b.Classes[ci]
+		if ca.Name != cb.Name || len(ca.Probes) != len(cb.Probes) {
+			return "class " + ca.Name
+		}
+		for pi, pa := range ca.Probes {
+			pb := cb.Probes[pi]
+			if pa.Counter != pb.Counter || pa.Method != pb.Method || pa.Line != pb.Line || pa.Descriptor != pb.Descriptor || len(pa.Sites) != len(pb.Sites) {
+				return "function " + pa.Method
+			}
+			for si, sa := range pa.Sites {
+				sb := pb.Sites[si]
+				if sa.Line != sb.Line || !slices.Equal(sa.Condition, sb.Condition) || len(sa.Outcomes) != len(sb.Outcomes) {
+					return fmt.Sprintf("a branch site in %s", pa.Method)
+				}
+				for oi, oa := range sa.Outcomes {
+					if ob := sb.Outcomes[oi]; oa.Counter != ob.Counter || oa.Role != ob.Role || !slices.Equal(oa.Label, ob.Label) {
+						return fmt.Sprintf("a branch site in %s", pa.Method)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func weaveOnce(in []Input, o Options) (*Result, error) {
 	files := make([]*ast.File, len(in))
 	for i, f := range in {
-		af, err := parser.ParseFile(o.Fset, f.Name, f.Src, parser.SkipObjectResolution)
+		af, err := parser.ParseFile(o.Fset, f.Name, f.Src, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
@@ -82,13 +150,14 @@ func Weave(in []Input, o Options) (*Result, error) {
 			return nil, fmt.Errorf("%s: identifier %s starts with %s, which the weave reserves", o.Fset.Position(clash.Pos()), clash.Name, Prefix)
 		}
 	}
-	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
 	conf := types.Config{Importer: o.Importer, GoVersion: o.GoVersion}
 	if _, err := conf.Check(o.Path, o.Fset, files, info); err != nil {
 		return nil, fmt.Errorf("type-checking %s: %w", o.Path, err)
 	}
 
-	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path}, classes: map[string]int{}, dropped: map[ast.Node]bool{}}
+	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
+	w.in, w.files = in, files
 	w.pkgInit = &scope{name: "init", top: true, static: true}
 	w.edits = make([][]edit, len(files))
 	fileOf := map[*token.File]int{}
@@ -98,7 +167,7 @@ func Weave(in []Input, o Options) (*Result, error) {
 		names[i] = filepath.Base(in[i].Name)
 	}
 	at := func(i int) {
-		w.cur, w.fileName = i, names[i]
+		w.cur, w.fileName, w.src, w.file = i, names[i], in[i].Src, files[i]
 		w.fileClass = o.Path + "/" + names[i]
 	}
 	for i, f := range files {
@@ -116,17 +185,25 @@ func Weave(in []Input, o Options) (*Result, error) {
 	}
 	res := &Result{Manifest: w.m}
 	for i := range files {
-		slices.SortStableFunc(w.edits[i], func(a, b edit) int { return a.off - b.off })
+		slices.SortStableFunc(w.edits[i], func(a, b edit) int {
+			if a.off != b.off {
+				return a.off - b.off
+			}
+			return b.owner - a.owner
+		})
 		res.Files = append(res.Files, splice(in[i], w.edits[i]))
 	}
 	w.m.Counters = w.next
+	w.finishSites()
 	res.Gen = w.gen(files[0].Name.Name)
 	return res, nil
 }
 
 type edit struct {
-	off  int
-	text string
+	off int
+	// Edits at one offset go to the statement that starts last first.
+	owner int
+	text  string
 }
 
 type scope struct {
@@ -136,6 +213,7 @@ type scope struct {
 	class  string
 	kind   manifest.Kind
 	parent *scope
+	fn     *fnRec
 	hidden bool
 	funcs  int
 	ranges int
@@ -161,6 +239,13 @@ type weaver struct {
 	fileClass string
 	fileName  string
 	dropped   map[ast.Node]bool
+	in        []Input
+	files     []*ast.File
+	src       []byte
+	file      *ast.File
+	place     map[ast.Stmt]place
+	fns       [][]*fnRec
+	toks      map[int]*fileToks
 }
 
 func (w *weaver) funcDecl(d *ast.FuncDecl) {
@@ -188,8 +273,8 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 		return
 	}
 	sig, _ := w.info.Defs[d.Name].Type().(*types.Signature)
-	w.probe(class, kind, source, name, d.Pos(), d.Body.Lbrace, sig, false, static)
-	w.walk(d.Body, &scope{name: name, top: true, static: static, class: class, kind: kind})
+	fn := w.probe(class, kind, source, name, d.Pos(), d.Body.Lbrace, sig, false, static)
+	w.walk(d.Body, &scope{name: name, top: true, static: static, class: class, kind: kind, fn: fn})
 }
 
 func receiverNamed(obj types.Object) *types.Named {
@@ -231,22 +316,16 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 			if n.Tag != nil {
 				w.walk(n.Tag, s)
 			}
-			w.walk(n.Body, s)
+			w.switchStmt(n, s)
 			return false
 		case *ast.BlockStmt:
 			w.stmts(n.List, s)
 			return false
-		case *ast.CaseClause:
-			for _, e := range n.List {
-				w.walk(e, s)
-			}
-			w.stmts(n.Body, s)
+		case *ast.TypeSwitchStmt:
+			w.typeSwitch(n, s)
 			return false
-		case *ast.CommClause:
-			if n.Comm != nil {
-				w.walk(n.Comm, s)
-			}
-			w.stmts(n.Body, s)
+		case *ast.SelectStmt:
+			w.selectStmt(n, s)
 			return false
 		case *ast.IfStmt:
 			cond, _ := w.staticBool(n.Cond)
@@ -254,24 +333,48 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 				w.walk(n.Init, s)
 			}
 			w.walk(n.Cond, s)
-			if cond >= 0 {
+			if cond == 0 {
+				w.ifStmt(n, s)
+				return false
+			}
+			if cond > 0 {
 				w.walk(n.Body, s)
 			}
-			if cond <= 0 && n.Else != nil {
+			if cond < 0 && n.Else != nil {
 				w.walk(n.Else, s)
 			}
 			return false
 		case *ast.ForStmt:
 			if n.Cond == nil {
-				return true
+				if n.Init != nil {
+					w.walk(n.Init, s)
+				}
+				if n.Post != nil {
+					w.walk(n.Post, s)
+				}
+				w.walk(n.Body, s)
+				return false
 			}
-			if cond, _ := w.staticBool(n.Cond); cond >= 0 {
-				return true
-			}
+			cond, _ := w.staticBool(n.Cond)
 			if n.Init != nil {
 				w.walk(n.Init, s)
 			}
 			w.walk(n.Cond, s)
+			if cond < 0 {
+				return false
+			}
+			if cond > 0 {
+				if n.Post != nil {
+					w.walk(n.Post, s)
+				}
+				w.walk(n.Body, s)
+				return false
+			}
+			w.loop(n, n.For, n.Body, s, s, w.parts(n.Cond.Pos(), n.Cond.End(), n.Cond), canon("for", n.Init, "cond", n.Cond, "post", n.Post), func() {
+				if n.Post != nil {
+					w.walk(n.Post, s)
+				}
+			})
 			return false
 		case *ast.FuncLit:
 			h := s.host()
@@ -285,26 +388,26 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 			if c, ok := w.classes[s.class]; ok {
 				source = w.m.Classes[c].SourceFile
 			}
-			w.probe(s.class, s.kind, source, name, n.Pos(), n.Body.Lbrace, sig, true, s.static)
-			w.walk(n.Body, &scope{name: name, static: s.static, class: s.class, kind: s.kind})
+			fn := w.probe(s.class, s.kind, source, name, n.Pos(), n.Body.Lbrace, sig, true, s.static)
+			w.walk(n.Body, &scope{name: name, static: s.static, class: s.class, kind: s.kind, fn: fn})
 			return false
 		case *ast.RangeStmt:
-			if !w.funcRange(n) {
-				return true
-			}
 			for _, e := range []ast.Node{n.Key, n.Value, n.X} {
 				if e != nil {
 					w.walk(e, s)
 				}
 			}
-			body := &scope{static: s.static, class: s.class, kind: s.kind}
-			if w.o.ScopedRanges {
-				s.ranges++
-				body.name = s.name + "-range" + strconv.Itoa(s.ranges)
-			} else {
-				body.hidden, body.parent = true, s.host()
+			body := s
+			if w.funcRange(n) {
+				body = &scope{static: s.static, class: s.class, kind: s.kind, fn: s.fn}
+				if w.o.ScopedRanges {
+					s.ranges++
+					body.name = s.name + "-range" + strconv.Itoa(s.ranges)
+				} else {
+					body.hidden, body.parent = true, s.host()
+				}
 			}
-			w.walk(n.Body, body)
+			w.loop(n, n.For, n.Body, s, body, w.parts(n.Range, n.X.End(), n.X), canon("range", n.Tok.String(), "key", n.Key, "value", n.Value, "x", n.X), nil)
 			return false
 		}
 		return true
@@ -323,6 +426,10 @@ func (w *weaver) stmts(list []ast.Stmt, s *scope) {
 	for i, st := range list {
 		if dead && i > lastLabel {
 			continue
+		}
+		w.place[st] = place{list, i}
+		if l, ok := st.(*ast.LabeledStmt); ok {
+			w.place[l.Stmt] = place{list, i}
 		}
 		w.walk(st, s)
 		dead = w.terminates(st)
@@ -476,11 +583,12 @@ func hasFuncTerm(t types.Type) bool {
 	return false
 }
 
-func (w *weaver) probe(class string, kind manifest.Kind, source, method string, pos, lbrace token.Pos, sig *types.Signature, lambda, static bool) {
+func (w *weaver) probe(class string, kind manifest.Kind, source, method string, pos, lbrace token.Pos, sig *types.Signature, lambda, static bool) *fnRec {
 	ci, ok := w.classes[class]
 	if !ok {
 		ci = len(w.m.Classes)
 		w.classes[class] = ci
+		w.fns = append(w.fns, nil)
 		w.m.Classes = append(w.m.Classes, manifest.Class{Name: class, SourceFile: source, Kind: kind})
 	}
 	p := manifest.Probe{
@@ -497,12 +605,22 @@ func (w *weaver) probe(class string, kind manifest.Kind, source, method string, 
 		}
 	}
 	w.m.Classes[ci].Probes = append(w.m.Classes[ci].Probes, p)
-	text := Counters + "[" + strconv.Itoa(w.next) + "]++;"
-	if w.o.Race {
-		text = Hit + "(" + strconv.Itoa(w.next) + ");"
-	}
-	w.edits[w.cur] = append(w.edits[w.cur], edit{off: w.o.Fset.Position(lbrace).Offset + 1, text: text})
+	fn := &fnRec{class: ci}
+	w.fns[ci] = append(w.fns[ci], fn)
+	w.edit(w.o.Fset.Position(lbrace).Offset+1, w.o.Fset.Position(lbrace).Offset, w.inc(w.next))
 	w.next++
+	return fn
+}
+
+func (w *weaver) edit(off, owner int, text string) {
+	w.edits[w.cur] = append(w.edits[w.cur], edit{off: off, owner: owner, text: text})
+}
+
+func (w *weaver) inc(counter int) string {
+	if w.o.Race {
+		return Hit + "(" + strconv.Itoa(counter) + ");"
+	}
+	return Counters + "[" + strconv.Itoa(counter) + "]++;"
 }
 
 func descriptor(sig *types.Signature) string {

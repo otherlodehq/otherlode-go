@@ -416,11 +416,14 @@ func TestClosureNamesGo127(t *testing.T) {
 }
 
 func methods(m *manifest.Package) []string {
-	out := make([]string, m.Counters)
+	var probes []manifest.Probe
 	for _, c := range m.Classes {
-		for _, p := range c.Probes {
-			out[p.Counter] = p.Method
-		}
+		probes = append(probes, c.Probes...)
+	}
+	slices.SortFunc(probes, func(a, b manifest.Probe) int { return a.Counter - b.Counter })
+	var out []string
+	for _, p := range probes {
+		out = append(out, p.Method)
 	}
 	return out
 }

@@ -176,6 +176,9 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		if coverOutput {
 			if orig := lineFile(src); orig != "" {
 				in.Name = orig
+				if in.Orig, err = os.ReadFile(orig); err != nil {
+					return nil, fmt.Errorf("%s is cover output of %s, which cannot be read: %w", name, orig, err)
+				}
 			}
 		}
 		inputs = append(inputs, in)

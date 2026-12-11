@@ -108,6 +108,14 @@ func TestGoTestCoverWeavesTheCoverOutput(t *testing.T) {
 	}
 }
 
+func TestGoTestCoverWithTrimpathWeavesTheCoverOutput(t *testing.T) {
+	dir := fixture(t, "basic")
+	rules := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}
+	if out := buildWith(t, dir, rules, "test", "-cover", "-trimpath", "./..."); !strings.Contains(out, "coverage:") {
+		t.Fatalf("test output:\n%s", out)
+	}
+}
+
 func TestRefusesAnotherToolexec(t *testing.T) {
 	dir := fixture(t, "basic")
 	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"), toolBin, "build", "-o", "app", ".")
