@@ -86,6 +86,7 @@ func TestDemoEndToEnd(t *testing.T) {
 		{shop + ".Audit", "Entries"},
 		{shop + "/pricing.go", "Discount"},
 		{shop + "/pricing.go", "Refund"},
+		{shop + ".Catalog", "Pick"},
 	}
 	for _, k := range called {
 		if _, ok := locs[k]; !ok {
@@ -144,6 +145,7 @@ func TestDemoEndToEnd(t *testing.T) {
 	}
 	checkDemoBranches(t, got)
 	checkDemoGenerated(t, got)
+	checkDemoPackages(t, got)
 }
 
 type demoOutcome struct {
@@ -236,5 +238,38 @@ func checkDemoGenerated(t *testing.T, got []payload) {
 	}
 	if hits[channel] != 0 {
 		t.Errorf("%v has %d hits, want none", channel, hits[channel])
+	}
+}
+
+func checkDemoPackages(t *testing.T, got []payload) {
+	t.Helper()
+	const catalog = "example.com/demo/shop.Catalog"
+	names := map[uint64]string{}
+	for _, p := range got {
+		if p.path == "/v1/otherlode/manifest" {
+			for _, l := range p.msg.Msgs(3) {
+				names[l.Uint(1)] = l.Str(4)
+			}
+		}
+	}
+	var have []string
+	found := false
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, c := range p.msg.Msgs(8) {
+			if names[c.Uint(1)] != catalog {
+				continue
+			}
+			found = true
+			for _, pkg := range c.Msgs(9) {
+				have = append(have, pkg.Str(1)+" "+pkg.Str(2))
+			}
+		}
+	}
+	want := []string{"example.com/demo/shop shop", "math/rand/v2 rand"}
+	if !found || !slices.Equal(have, want) {
+		t.Errorf("%s packages = %q, want %q", catalog, have, want)
 	}
 }

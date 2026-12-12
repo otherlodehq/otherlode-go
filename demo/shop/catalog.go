@@ -1,6 +1,9 @@
 package shop
 
-import "sort"
+import (
+	"math/rand/v2"
+	"sort"
+)
 
 // Catalog maps item names to prices in cents.
 type Catalog struct {
@@ -35,6 +38,15 @@ func (c Catalog) Names() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// Pick returns a random item name, or "" for an empty catalog.
+func (c Catalog) Pick(r *rand.Rand) string {
+	names := c.Names()
+	if len(names) == 0 {
+		return ""
+	}
+	return names[r.IntN(len(names))]
 }
 
 // Price returns an item's price and whether the item exists.

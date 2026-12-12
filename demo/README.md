@@ -21,5 +21,8 @@ The order route prints a `Tier`, so its `String` runs.
 The agent marks both as functions in a generated file, so Otherlode never lists the unused one as never hit.
 To write them again, run `go generate ./shop` in `demo`.
 
+`Catalog.Pick` takes a `*rand.Rand` from `math/rand/v2` and is never called.
+The package's path ends in `v2` and its name is `rand`, so Otherlode shows the signature as `Pick(r *rand.Rand) string`.
+
 The demo waits two flush intervals and three seconds before it exits, so it takes about five seconds with the interval at 1.
 It can exit before a failed send prints a warning, so check the service in Otherlode once it ends.
