@@ -6,9 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"go.otherlode.dev/go/internal/pbtest"
 )
 
 func demoCopy(t *testing.T) string {
@@ -138,5 +141,55 @@ func TestDemoEndToEnd(t *testing.T) {
 	}
 	if classes == 0 {
 		t.Error("no class locations")
+	}
+	checkDemoBranches(t, got)
+}
+
+type demoOutcome struct {
+	role    uint64
+	ran     bool
+	routine uint64
+}
+
+func checkDemoBranches(t *testing.T, got []payload) {
+	t.Helper()
+	const (
+		taken, fallThrough, caseRole, defaultRole, loopBody = 1, 2, 3, 4, 5
+		errorReturn                                         = 4
+		pricing                                             = "example.com/demo/shop/pricing.go"
+	)
+	want := map[string][]demoOutcome{
+		"Total":    {{taken, true, 0}, {fallThrough, false, 0}},
+		"Shipping": {{caseRole, false, 0}, {caseRole, true, 0}, {defaultRole, false, 0}},
+		"Describe": {{caseRole, true, 0}, {caseRole, false, 0}, {defaultRole, false, 0}},
+		"Coupons":  {{loopBody, false, 0}},
+		"Lines":    {{loopBody, true, 0}},
+		"Wait":     {{caseRole, true, 0}, {caseRole, false, 0}},
+		"ParseQty": {{taken, true, 0}, {fallThrough, false, errorReturn}},
+	}
+	_, hits := branchProbesAndHits(got)
+	sites := map[string][]pbtest.Msg{}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			if l.Uint(3) == 1 && l.Str(4) == pricing {
+				sites[l.Str(5)] = l.Msgs(20)
+			}
+		}
+	}
+	for method, outcomes := range want {
+		if len(sites[method]) != 1 {
+			t.Errorf("%s has %d branch sites, want 1", method, len(sites[method]))
+			continue
+		}
+		var have []demoOutcome
+		for _, o := range sites[method][0].Msgs(4) {
+			have = append(have, demoOutcome{o.Uint(2), hits[branchKey{pricing, method, o.Int(1)}] > 0, o.Uint(7)})
+		}
+		if !slices.Equal(have, outcomes) {
+			t.Errorf("%s outcomes = %v, want %v", method, have, outcomes)
+		}
 	}
 }
