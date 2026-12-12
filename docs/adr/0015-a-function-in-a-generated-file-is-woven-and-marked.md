@@ -27,3 +27,16 @@ Go marks a generated file with one header that its tools agree on: a line `// Co
 - A probe can stop a small generated function, such as a protobuf getter, from being inlined. ADR 0014 accepts that cost for all code.
 - Manifests grow with large generated files, since every function in them is listed.
 - A package that uses cgo is still skipped whole. cgo's own output files carry the generated header, so weaving such a package needs a rule that keeps the adopter's code unmarked.
+
+## Amended on 2026-12-12: a first-line `//line` that names a non-Go file is woven
+
+Decided with Luke after the chunk 4 build. Orchestrion v1.15.0, run again, writes `//line <original>.go:1:1` as the first line of every file it rewrites. So the refusal only needs the first-line directives that name a `.go` file.
+
+- A file whose first line is a `//line` directive naming a `.go` file is refused, as before. Under `-cover` the check reads the original file.
+- A file whose first line is a `//line` directive naming any other file, as Ragel 6 output after `gofmt` does, is woven as the adopter's code. It carries the generated mark only when it has the header.
+- The file a directive names is the text before its final `:line` or `:line:column`.
+- Accepted gap: when Orchestrion rewrites a file that already began with a `//line` naming a non-Go file, its output keeps that first line and is woven. Running beside Orchestrion is refused where the build tool can see it (ADR 0007). This case gets past that check.
+
+Rejected:
+- **Refusing every first-line `//line`.** It fails a Ragel adopter's build with an error about tools they do not use. Their only way out is to exclude the package, so its code is not counted.
+- **Also refusing a non-Go first line written with a column, Orchestrion's form.** Ragel writes `:1` and Orchestrion `:1:1` today, but that is a guess at another tool's format.
