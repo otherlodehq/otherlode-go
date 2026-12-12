@@ -454,3 +454,25 @@ func TestGeneratedFunctionsCarryTheirMark(t *testing.T) {
 		}
 	}
 }
+
+func TestClassPackagesPassTheCollector(t *testing.T) {
+	s := runFixture(t, "packages", "example.com/packages", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	locations := m.GetClassLocations()
+	if len(locations) != 1 {
+		t.Fatalf("class locations %v", locations)
+	}
+	var got []string
+	for _, p := range locations[0].GetGoPackages() {
+		got = append(got, p.GetImportPath()+" "+p.GetName())
+	}
+	want := []string{"example.com/packages main", "math/rand/v2 rand", "time time"}
+	if !slices.Equal(got, want) {
+		t.Errorf("packages %q, want %q", got, want)
+	}
+}

@@ -2,6 +2,7 @@ package otherlode
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -567,5 +568,27 @@ func TestClassWithManySitesIsSkipped(t *testing.T) {
 	r.addPackage(&manifest.Package{Counters: 11, Classes: []manifest.Class{{Name: "a.Wide", SourceFile: "f.go", Kind: manifest.KindType, Probes: []manifest.Probe{probe}}}}, make([]uint64, 11), 5)
 	if len(r.classes) != 0 || len(r.skipped) != 1 || r.skipped[0].reason != oversizeReason || len(warned) != 1 {
 		t.Fatalf("classes %d skipped %v warned %q", len(r.classes), r.skipped, warned)
+	}
+}
+
+func TestLocationCarriesThePackagesInManifestOrder(t *testing.T) {
+	c := class("a.T", "M")
+	c.Packages = []manifest.GoPackage{{Path: "example.com/a", Name: "a"}, {Path: "math/rand/v2", Name: "rand"}}
+	clock := int64(1000)
+	r, _ := testRun(t, &fakeSink{}, &clock, pkg("example.com/a", c))
+	cs := r.classes[0]
+	if !slices.Equal(cs.location().packages, c.Packages) {
+		t.Fatalf("packages %v", cs.location().packages)
+	}
+	m := probeManifest{classes: []classLocation{cs.location()}, probes: locations(cs)}
+	if got, _ := weight(cs); got != len(m.marshal())-len((&probeManifest{}).marshal()) {
+		t.Errorf("weight %d, manifest adds %d", got, len(m.marshal())-len((&probeManifest{}).marshal()))
+	}
+	without, withoutElements := weight(&classState{id: 1, name: "a.T", source: "f.go", kind: manifest.KindType, probes: c.Probes})
+	if without >= cs.bytes {
+		t.Errorf("weight %d does not count the packages over %d", cs.bytes, without)
+	}
+	if _, elements := weight(cs); elements != withoutElements+2 {
+		t.Errorf("elements %d, want %d plus one for each package", elements, withoutElements)
 	}
 }

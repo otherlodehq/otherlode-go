@@ -70,6 +70,7 @@ type classLocation struct {
 	classID    int32
 	sourceFile string
 	goKind     uint64
+	packages   []manifest.GoPackage
 }
 
 type skippedClass struct {
@@ -225,6 +226,12 @@ func (m *probeManifest) marshal() []byte {
 			e.int64(1, int64(c.classID))
 			e.str(4, c.sourceFile)
 			e.varint(8, c.goKind)
+			for _, g := range c.packages {
+				e.msg(9, func(e *enc) {
+					e.str(1, g.Path)
+					e.str(2, g.Name)
+				})
+			}
 		})
 	}
 	e.msg(14, m.resource.encode)

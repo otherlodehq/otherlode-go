@@ -23,6 +23,7 @@ type classState struct {
 	name      string
 	source    string
 	kind      manifest.Kind
+	packages  []manifest.GoPackage
 	probes    []manifest.Probe
 	slots     []slot
 	counters  []uint64
@@ -96,6 +97,7 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			name:     c.Name,
 			source:   c.SourceFile,
 			kind:     c.Kind,
+			packages: c.Packages,
 			probes:   c.Probes,
 			slots:    layout(c.Probes),
 			counters: counters,
@@ -113,7 +115,7 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 }
 
 func (c *classState) location() classLocation {
-	l := classLocation{classID: c.id, sourceFile: c.source}
+	l := classLocation{classID: c.id, sourceFile: c.source, packages: c.packages}
 	switch c.kind {
 	case manifest.KindType:
 		l.goKind = goKindType
@@ -170,7 +172,7 @@ func weight(c *classState) (bytes, elements int) {
 	// Repeated fields encode one after another, so a class adds exactly
 	// its own entries' bytes to any manifest.
 	m := probeManifest{classes: []classLocation{c.location()}, probes: locations(c)}
-	elements = 1
+	elements = 1 + len(c.packages)
 	for _, p := range c.probes {
 		elements += 1 + len(p.ParamNames)
 		for _, st := range p.Sites {

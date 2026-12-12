@@ -224,3 +224,19 @@ func TestGeneratedProbesCarryGeneratedBy(t *testing.T) {
 		}
 	}
 }
+
+func TestClassPackagesEncodeInOrder(t *testing.T) {
+	mf := probeManifest{classes: []classLocation{{
+		classID: 1, sourceFile: "a.go", goKind: goKindType,
+		packages: []manifest.GoPackage{{Path: "example.com/a", Name: "a"}, {Path: "math/rand/v2", Name: "rand"}, {Path: "time"}},
+	}, {classID: 2, sourceFile: "b.go", goKind: goKindFile}}}
+	c := pbtest.MustParse(mf.marshal()).Msgs(8)
+	got := c[0].Msgs(9)
+	if len(got) != 3 || got[0].Str(1) != "example.com/a" || got[0].Str(2) != "a" || got[1].Str(1) != "math/rand/v2" || got[1].Str(2) != "rand" ||
+		got[2].Str(1) != "time" || got[2].Has(2) {
+		t.Fatalf("packages %v", got)
+	}
+	if c[1].Has(9) {
+		t.Fatalf("class without packages sends %v", c[1])
+	}
+}
