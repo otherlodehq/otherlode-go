@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +16,7 @@ func TestRoundTrip(t *testing.T) {
 				Name:       "example.com/shop/orders.Service",
 				SourceFile: "service.go",
 				Kind:       KindType,
+				Packages:   []GoPackage{{Path: "example.com/shop/orders", Name: "orders"}, {Path: "gopkg.in/yaml.v3", Name: "yaml"}},
 				Probes: []Probe{
 					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}, Sites: []Site{
 						{Index: 0, Line: 13, Key: "00112233445566778899aabbccddeeff", Guard: -1, Condition: []Part{{PartCode, "err != "}, {PartStringLiteral, "x"}, {PartPlaceholder, ""}}, Outcomes: []Outcome{
@@ -82,10 +84,10 @@ func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
 }
 
 func TestDecodeRejectsHugeNumbers(t *testing.T) {
-	if _, err := Decode("\x04\x80\x80\x80\x80\x08"); err == nil {
+	if _, err := Decode("\x05\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
 	}
-	if _, err := Decode("\x04\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+	if _, err := Decode("\x05\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
 		t.Fatal("2^31 counters accepted")
 	}
 }
@@ -273,5 +275,20 @@ func TestDecodeRejectsVersionThree(t *testing.T) {
 	b[0] = 3
 	if _, err := Decode(string(b)); err == nil {
 		t.Fatal("version 3: no error")
+	}
+}
+
+func TestDecodeRejectsVersionFour(t *testing.T) {
+	b := []byte(Encode(&Package{Path: "a"}))
+	b[0] = 4
+	if _, err := Decode(string(b)); err == nil {
+		t.Fatal("version 4: no error")
+	}
+}
+
+func TestDecodeRejectsAHugePackageCount(t *testing.T) {
+	_, err := Decode("\x05\x00\x00\x00\x00\x01\x00\x00\x01\xff\xff\xff\xff\x07")
+	if err == nil || !strings.Contains(err.Error(), "count longer than input") {
+		t.Fatalf("2^31-1 packages: error %v", err)
 	}
 }

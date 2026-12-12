@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 4
+const Version = 5
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -38,7 +38,16 @@ type Class struct {
 	Name       string
 	SourceFile string
 	Kind       Kind
-	Probes     []Probe
+	// Packages lists the class's own package and each package its probes'
+	// descriptors name.
+	Packages []GoPackage
+	Probes   []Probe
+}
+
+// GoPackage is an import path and the name in that package's clause.
+type GoPackage struct {
+	Path string
+	Name string
 }
 
 // Probe is one function entry. Counter indexes the package's counter array.
@@ -153,6 +162,11 @@ func Encode(p *Package) string {
 		w.str(c.Name)
 		w.str(c.SourceFile)
 		w.uint(uint64(c.Kind))
+		w.uint(uint64(len(c.Packages)))
+		for _, g := range c.Packages {
+			w.str(g.Path)
+			w.str(g.Name)
+		}
 		w.uint(uint64(len(c.Probes)))
 		for _, pr := range c.Probes {
 			w.uint(uint64(pr.Counter))
@@ -190,6 +204,9 @@ func Decode(s string) (*Package, error) {
 	p := &Package{Path: r.str(), Name: r.str(), Skip: r.str(), Counters: r.int()}
 	for n := r.count(); n > 0; n-- {
 		c := Class{Name: r.str(), SourceFile: r.str(), Kind: r.kind()}
+		for k := r.count(); k > 0; k-- {
+			c.Packages = append(c.Packages, GoPackage{Path: r.str(), Name: r.str()})
+		}
 		type home struct{ probe, site int }
 		branches := map[int]home{}
 		type guard struct {

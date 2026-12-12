@@ -171,3 +171,39 @@ func TestCoverOutputOfAFileWithLineDirectivesGetsRawLines(t *testing.T) {
 		t.Fatalf("manifests differ:\n cover %+v\n plain %+v", res.Manifest, plain.Manifest)
 	}
 }
+
+func TestCoverOutputGetsThePackagesOfTheOriginal(t *testing.T) {
+	src := "package p\n\nimport \"context\"\n\nfunc F(ctx context.Context, x int) error {\n\tif x > 1 {\n\t\treturn nil\n\t}\n\treturn nil\n}\n"
+	for _, mode := range []string{"set", "count", "atomic"} {
+		t.Run(mode, func(t *testing.T) {
+			path, covered := coverModeOf(t, src, mode)
+			plain, err := weaveWith(t, Input{Name: path, Src: []byte(src)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := weaveWith(t, Input{Name: path, Src: covered, Orig: []byte(src)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []manifest.GoPackage{{Path: "example.com/p", Name: "p"}, {Path: "context", Name: "context"}}
+			if got := plain.Manifest.Classes[0].Packages; !reflect.DeepEqual(got, want) {
+				t.Fatalf("plain weave: %+v", got)
+			}
+			if !reflect.DeepEqual(res.Manifest.Classes[0].Packages, plain.Manifest.Classes[0].Packages) {
+				t.Fatalf("cover %+v, plain %+v", res.Manifest.Classes[0].Packages, plain.Manifest.Classes[0].Packages)
+			}
+		})
+	}
+}
+
+func TestCoverOutputWhosePackagesDifferFromTheOriginalIsRefused(t *testing.T) {
+	a := &manifest.Package{Classes: []manifest.Class{{Name: "c", Packages: []manifest.GoPackage{{Path: "a", Name: "a"}}}}}
+	b := &manifest.Package{Classes: []manifest.Class{{Name: "c", Packages: []manifest.GoPackage{{Path: "a", Name: "b"}}}}}
+	if differs(a, b) == "" {
+		t.Fatal("a differing package name is not reported")
+	}
+	b.Classes[0].Packages = nil
+	if differs(a, b) == "" {
+		t.Fatal("a missing package is not reported")
+	}
+}

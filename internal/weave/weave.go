@@ -10,6 +10,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -106,7 +107,7 @@ func differs(a, b *manifest.Package) string {
 	}
 	for ci, ca := range a.Classes {
 		cb := b.Classes[ci]
-		if ca.Name != cb.Name || len(ca.Probes) != len(cb.Probes) {
+		if ca.Name != cb.Name || len(ca.Probes) != len(cb.Probes) || !slices.Equal(ca.Packages, cb.Packages) {
 			return "class " + ca.Name
 		}
 		for pi, pa := range ca.Probes {
@@ -211,6 +212,9 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		res.Files = append(res.Files, splice(in[i], w.edits[i]))
 	}
 	w.m.Counters = w.next
+	for i, set := range w.pkgs {
+		w.m.Classes[i].Packages = packageList(w.o.Path, set)
+	}
 	w.finishSites()
 	res.Gen = w.gen(files[0].Name.Name)
 	return res, nil
@@ -262,6 +266,7 @@ type weaver struct {
 	file      *ast.File
 	place     map[ast.Stmt]place
 	fns       [][]*fnRec
+	pkgs      []map[string]string
 	generated []bool
 	lead      map[*token.File]int
 	toks      map[int]*fileToks
@@ -609,6 +614,7 @@ func (w *weaver) probe(class string, kind manifest.Kind, source, method string, 
 		w.classes[class] = ci
 		w.fns = append(w.fns, nil)
 		w.m.Classes = append(w.m.Classes, manifest.Class{Name: class, SourceFile: source, Kind: kind})
+		w.pkgs = append(w.pkgs, map[string]string{w.o.Path: w.m.Name})
 	}
 	p := manifest.Probe{
 		Counter:   w.next,
@@ -619,7 +625,7 @@ func (w *weaver) probe(class string, kind manifest.Kind, source, method string, 
 		Generated: w.generated[w.cur],
 	}
 	if sig != nil {
-		p.Descriptor = descriptor(sig)
+		p.Descriptor = descriptor(sig, w.pkgs[ci])
 		for i := 0; i < sig.Params().Len(); i++ {
 			p.ParamNames = append(p.ParamNames, sig.Params().At(i).Name())
 		}
@@ -650,7 +656,21 @@ func (w *weaver) inc(counter int) string {
 	return Counters + "[" + strconv.Itoa(counter) + "]++;"
 }
 
-func descriptor(sig *types.Signature) string {
+func packageList(own string, set map[string]string) []manifest.GoPackage {
+	out := []manifest.GoPackage{{Path: own, Name: set[own]}}
+	for _, path := range slices.Sorted(maps.Keys(set)) {
+		if path != own {
+			out = append(out, manifest.GoPackage{Path: path, Name: set[path]})
+		}
+	}
+	return out
+}
+
+func descriptor(sig *types.Signature, seen map[string]string) string {
+	qf := func(p *types.Package) string {
+		seen[p.Path()] = p.Name()
+		return p.Path()
+	}
 	var b strings.Builder
 	b.WriteString("func")
 	if tp := sig.TypeParams(); tp.Len() > 0 {
@@ -659,7 +679,7 @@ func descriptor(sig *types.Signature) string {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(tp.At(i).Obj().Name() + " " + types.TypeString(tp.At(i).Constraint(), nil))
+			b.WriteString(tp.At(i).Obj().Name() + " " + types.TypeString(tp.At(i).Constraint(), qf))
 		}
 		b.WriteByte(']')
 	}
@@ -671,24 +691,24 @@ func descriptor(sig *types.Signature) string {
 		}
 		t := params.At(i).Type()
 		if sig.Variadic() && i == params.Len()-1 {
-			b.WriteString("..." + types.TypeString(t.(*types.Slice).Elem(), nil))
+			b.WriteString("..." + types.TypeString(t.(*types.Slice).Elem(), qf))
 			continue
 		}
-		b.WriteString(types.TypeString(t, nil))
+		b.WriteString(types.TypeString(t, qf))
 	}
 	b.WriteByte(')')
 	res := sig.Results()
 	switch res.Len() {
 	case 0:
 	case 1:
-		b.WriteString(" " + types.TypeString(res.At(0).Type(), nil))
+		b.WriteString(" " + types.TypeString(res.At(0).Type(), qf))
 	default:
 		b.WriteString(" (")
 		for i := 0; i < res.Len(); i++ {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(types.TypeString(res.At(i).Type(), nil))
+			b.WriteString(types.TypeString(res.At(i).Type(), qf))
 		}
 		b.WriteByte(')')
 	}
