@@ -153,7 +153,7 @@ func locations(c *classState) []probeLocation {
 	for i, s := range slots {
 		p := c.probes[s.probe]
 		l := probeLocation{classID: c.id, probeIndex: int32(i), kind: kindMethod, className: c.name, method: p.Method,
-			descriptor: p.Descriptor, line: int32(p.Line)}
+			descriptor: p.Descriptor, line: int32(p.Line), generated: p.Generated}
 		if s.branch() {
 			st := p.Sites[s.site]
 			o := st.Outcomes[s.outcome]

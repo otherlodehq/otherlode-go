@@ -228,6 +228,7 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 	want := []string{
 		"example.com/basic/main.go main",
 		"example.com/basic/shop.Service Cancel",
+		"example.com/basic/shop.Service Describe",
 		"example.com/basic/shop.Service Place",
 		"example.com/basic/shop.Service Place.func1",
 		"example.com/basic/shop/total.go Boom",
@@ -422,6 +423,34 @@ func TestBranchesPassTheCollector(t *testing.T) {
 			if lines := mp.GetBranchSites()[0].GetOutcomes()[0].GetGuardedLines(); len(lines) != 2 || lines[0].GetSourceFile() != "main.go" || lines[0].GetFirstLine() != 46 || lines[0].GetLastLine() != 47 {
 				t.Errorf("loop guarded lines %v", lines)
 			}
+		}
+	}
+}
+
+func TestGeneratedFunctionsCarryTheirMark(t *testing.T) {
+	s := runFixture(t, "generated", "example.com/generated", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	seen := map[string][2]int{}
+	for _, p := range m.GetProbes() {
+		marked := p.GetGeneratedBy() == pb.GeneratedBy_GO_GENERATED_FILE
+		if p.GetGeneratedBy() != pb.GeneratedBy_GENERATED_BY_UNSPECIFIED && !marked {
+			t.Errorf("probe %v has mark %v", p, p.GetGeneratedBy())
+		}
+		if marked != strings.HasSuffix(p.GetClassName(), "/gen.go") {
+			t.Errorf("%s %s %v: marked %v", p.GetClassName(), p.GetMethodName(), p.GetKind(), marked)
+		}
+		c := seen[p.GetClassName()]
+		c[p.GetKind()-1]++
+		seen[p.GetClassName()] = c
+	}
+	for _, class := range []string{"example.com/generated/gen.go", "example.com/generated/main.go"} {
+		if c := seen[class]; c[pb.ProbeKind_METHOD-1] == 0 || c[pb.ProbeKind_BRANCH-1] == 0 {
+			t.Errorf("%s has %v method and branch probes", class, c)
 		}
 	}
 }

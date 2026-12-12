@@ -753,17 +753,17 @@ func TestLineRangesNameTheFileOfTheLines(t *testing.T) {
 	}
 }
 
-func TestLineRangesFollowALineDirective(t *testing.T) {
+func TestLineRangesIgnoreALineDirective(t *testing.T) {
 	src := "package p\n\nfunc A(y bool) {\n\tif y {\n\t\ta()\n\t}\n}\n\n//line gram.y:100\nfunc B(y bool) {\n\tif y {\n\t\ta()\n\t}\n}\n"
 	m := manifestOf(t, src)
 	if got := sitesOf(t, m, "A")[0].Outcomes[1].Guarded; len(got) != 1 || got[0].File != "p.go" || got[0].First != 5 {
 		t.Errorf("A guarded %+v", got)
 	}
 	st := sitesOf(t, m, "B")[0]
-	if st.Line != 101 {
+	if st.Line != 11 {
 		t.Errorf("B line %d", st.Line)
 	}
-	if got := st.Outcomes[1].Guarded; len(got) != 1 || got[0] != (manifest.LineRange{File: "gram.y", First: 102, Last: 102}) {
+	if got := st.Outcomes[1].Guarded; len(got) != 1 || got[0] != (manifest.LineRange{File: "p.go", First: 12, Last: 12}) {
 		t.Errorf("B guarded %+v", got)
 	}
 }

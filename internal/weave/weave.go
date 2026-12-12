@@ -45,7 +45,8 @@ type Options struct {
 
 // Input is one source file. Name is the path the compiler reports for it.
 // Orig, when set, is the source that Src was generated from. The woven text
-// and the counters follow Src, and the manifest describes Orig.
+// and the counters follow Src, and the manifest describes Orig. A //line
+// directive that starts Src must be a line Orig lacks.
 type Input struct {
 	Name string
 	Src  []byte
@@ -75,7 +76,7 @@ func Weave(in []Input, o Options) (*Result, error) {
 		orig[i] = f
 		if f.Orig != nil {
 			hasOrig = true
-			orig[i].Src = f.Orig
+			orig[i].Src, orig[i].Orig = f.Orig, nil
 		}
 	}
 	if !hasOrig {
@@ -110,7 +111,7 @@ func differs(a, b *manifest.Package) string {
 		}
 		for pi, pa := range ca.Probes {
 			pb := cb.Probes[pi]
-			if pa.Counter != pb.Counter || pa.Method != pb.Method || pa.Line != pb.Line || pa.Descriptor != pb.Descriptor || len(pa.Sites) != len(pb.Sites) {
+			if pa.Counter != pb.Counter || pa.Method != pb.Method || pa.Line != pb.Line || pa.Generated != pb.Generated || pa.Descriptor != pb.Descriptor || len(pa.Sites) != len(pb.Sites) {
 				return "function " + pa.Method
 			}
 			for si, sa := range pa.Sites {
@@ -138,6 +139,22 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		}
 		files[i] = af
 	}
+	generated := make([]bool, len(in))
+	lead := map[*token.File]int{}
+	for i, f := range files {
+		if in[i].Orig == nil {
+			generated[i] = ast.IsGenerated(f)
+			continue
+		}
+		if bytes.HasPrefix(in[i].Src, []byte("//line ")) {
+			lead[o.Fset.File(f.Pos())] = 1
+		}
+		head, err := parser.ParseFile(token.NewFileSet(), in[i].Name, in[i].Orig, parser.PackageClauseOnly|parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		generated[i] = ast.IsGenerated(head)
+	}
 	for _, f := range files {
 		var clash *ast.Ident
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -157,7 +174,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 	}
 
 	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
-	w.in, w.files = in, files
+	w.in, w.files, w.generated, w.lead = in, files, generated, lead
 	w.pkgInit = &scope{name: "init", top: true, static: true}
 	w.edits = make([][]edit, len(files))
 	fileOf := map[*token.File]int{}
@@ -245,6 +262,8 @@ type weaver struct {
 	file      *ast.File
 	place     map[ast.Stmt]place
 	fns       [][]*fnRec
+	generated []bool
+	lead      map[*token.File]int
 	toks      map[int]*fileToks
 }
 
@@ -257,7 +276,7 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 		static = false
 		if named := receiverNamed(w.info.Defs[d.Name]); named != nil {
 			class, kind = w.o.Path+"."+named.Obj().Name(), manifest.KindType
-			source = filepath.Base(w.o.Fset.Position(named.Obj().Pos()).Filename)
+			source = filepath.Base(w.position(named.Obj().Pos()).Filename)
 		}
 	}
 	name := d.Name.Name
@@ -592,11 +611,12 @@ func (w *weaver) probe(class string, kind manifest.Kind, source, method string, 
 		w.m.Classes = append(w.m.Classes, manifest.Class{Name: class, SourceFile: source, Kind: kind})
 	}
 	p := manifest.Probe{
-		Counter: w.next,
-		Method:  method,
-		Line:    w.o.Fset.Position(pos).Line,
-		Lambda:  lambda,
-		Static:  static,
+		Counter:   w.next,
+		Method:    method,
+		Line:      w.position(pos).Line,
+		Lambda:    lambda,
+		Static:    static,
+		Generated: w.generated[w.cur],
 	}
 	if sig != nil {
 		p.Descriptor = descriptor(sig)
@@ -610,6 +630,13 @@ func (w *weaver) probe(class string, kind manifest.Kind, source, method string, 
 	w.edit(w.o.Fset.Position(lbrace).Offset+1, w.o.Fset.Position(lbrace).Offset, w.inc(w.next))
 	w.next++
 	return fn
+}
+
+func (w *weaver) position(p token.Pos) token.Position {
+	pos := w.o.Fset.PositionFor(p, false)
+	// Cover output starts with a //line directive the original lacks.
+	pos.Line -= w.lead[w.o.Fset.File(p)]
+	return pos
 }
 
 func (w *weaver) edit(off, owner int, text string) {

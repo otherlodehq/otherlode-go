@@ -88,7 +88,7 @@ func (fn *fnRec) guardFor(off int) *outRec {
 }
 
 func (w *weaver) newSite(s *scope, st ast.Stmt, kw token.Pos, fp string, cond []manifest.Part) *siteRec {
-	sr := &siteRec{off: w.off(kw), line: w.o.Fset.Position(kw).Line, cond: cond}
+	sr := &siteRec{off: w.off(kw), line: w.position(kw).Line, cond: cond}
 	prev := ""
 	if pl, ok := w.place[st]; ok && pl.i > 0 {
 		prev = canon("prev", pl.list[pl.i-1])
@@ -652,7 +652,7 @@ func (w *weaver) fileToks() *fileToks {
 			continue
 		}
 		off := f.Offset(pos)
-		p := w.o.Fset.Position(orig.Pos(off))
+		p := w.position(orig.Pos(off))
 		fl := fileLine{filepath.Base(p.Filename), p.Line}
 		t.offs = append(t.offs, off)
 		t.lines = append(t.lines, fl)

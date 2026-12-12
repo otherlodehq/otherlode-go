@@ -141,6 +141,17 @@ func TestRefusesSourceAnotherToolRewrote(t *testing.T) {
 	}
 }
 
+func TestRefusesSourceAnotherToolRewroteUnderCover(t *testing.T) {
+	dir := fixture(t, "basic")
+	p := filepath.Join(dir, "shop", "total.go")
+	src, _ := os.ReadFile(p)
+	os.WriteFile(p, append([]byte("//line /orig/total.go:1\n"), src...), 0o644)
+	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), toolBin, "build", "-cover", "-o", "app", ".")
+	if err == nil || !strings.Contains(out, "//line directive") {
+		t.Fatalf("err %v\n%s", err, out)
+	}
+}
+
 func waitOutput(t *testing.T, bin string, env []string, want string) string {
 	t.Helper()
 	out := startApp(t, bin, env)

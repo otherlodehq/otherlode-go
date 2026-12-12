@@ -206,3 +206,21 @@ func TestStringsOnTheWireAreValidUTF8(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedProbesCarryGeneratedBy(t *testing.T) {
+	c := &classState{id: 1, name: "a.T", probes: []manifest.Probe{
+		{Counter: 0, Method: "Gen", Generated: true, Sites: []manifest.Site{{Index: 0, Line: 5, Guard: -1, Outcomes: []manifest.Outcome{
+			{Counter: 2, Branch: 0, Role: manifest.RoleFallThrough}, {Counter: 3, Branch: 1, Role: manifest.RoleTaken}}}}},
+		{Counter: 1, Method: "Hand", Sites: []manifest.Site{{Index: 0, Line: 9, Guard: -1, Outcomes: []manifest.Outcome{
+			{Counter: 4, Branch: 2, Role: manifest.RoleFallThrough}, {Counter: 5, Branch: 3, Role: manifest.RoleTaken}}}}},
+	}}
+	p := pbtest.MustParse((&probeManifest{probes: locations(c)}).marshal()).Msgs(3)
+	if len(p) != 6 {
+		t.Fatalf("probes %v", p)
+	}
+	for i, want := range map[int]bool{0: true, 1: false, 2: true, 3: true, 4: false, 5: false} {
+		if got := p[i].Has(16); got != want || (want && p[i].Uint(16) != 14) {
+			t.Errorf("probe %d (kind %d, %s): field 16 present %v, value %d", i, p[i].Uint(3), p[i].Str(5), got, p[i].Uint(16))
+		}
+	}
+}

@@ -244,6 +244,7 @@ func TestBasicEndToEnd(t *testing.T) {
 		{"example.com/basic/shop.Service", "Place"},
 		{"example.com/basic/shop.Service", "Place.func1"},
 		{"example.com/basic/shop.Service", "Cancel"},
+		{"example.com/basic/shop.Service", "Describe"},
 		{"example.com/basic/shop/total.go", "Total"},
 		{"example.com/basic/shop/total.go", "unused"},
 		{"example.com/basic/shop/total.go", "Boom"},
@@ -269,6 +270,7 @@ func TestBasicEndToEnd(t *testing.T) {
 		t.Errorf("hits %v, want %v\napp output:\n%s", hits, wantHits, out)
 	}
 	checkBranches(t, got)
+	checkGeneratedMarks(t, got)
 	res := got[0].msg.Msg(14)
 	if res.Uint(12) != 2 {
 		t.Errorf("manifest platform %d, want 2", res.Uint(12))
@@ -313,6 +315,28 @@ func TestBasicEndToEnd(t *testing.T) {
 	}
 	if got[0].path != "/v1/otherlode/manifest" || res.Str(1) != "basic" || res.Str(3) != "i-1" || res.Int(10) != 1 || res.Str(5) == "" {
 		t.Errorf("first payload %s resource %v", got[0].path, res)
+	}
+}
+
+func checkGeneratedMarks(t *testing.T, got []payload) {
+	t.Helper()
+	marked := map[string]int{}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			want := l.Str(5) == "Describe"
+			if l.Has(16) != want || (want && l.Uint(16) != 14) {
+				t.Errorf("probe %s %s (kind %d): field 16 present %v, value %d", l.Str(4), l.Str(5), l.Uint(3), l.Has(16), l.Uint(16))
+			}
+			if want {
+				marked[map[uint64]string{1: "method", 2: "branch"}[l.Uint(3)]]++
+			}
+		}
+	}
+	if marked["method"] != 1 || marked["branch"] != 2 {
+		t.Errorf("marked probes %v, want one method and two branch probes", marked)
 	}
 }
 
@@ -361,9 +385,11 @@ func checkBranches(t *testing.T, got []payload) {
 		}
 	}
 	wantHits := map[branchKey]int64{
-		{service, "Place", 0}: 1,
-		{service, "Place", 1}: 0,
-		{total, "Total", 0}:   2,
+		{service, "Place", 0}:    1,
+		{service, "Place", 1}:    0,
+		{total, "Total", 0}:      2,
+		{service, "Describe", 2}: 0,
+		{service, "Describe", 3}: 0,
 	}
 	for k, want := range wantHits {
 		if _, ok := locs[k]; !ok {

@@ -15,6 +15,8 @@ const (
 	platformGo = 2
 	goKindType = 1
 	goKindFile = 2
+
+	goGeneratedFile = 14
 )
 
 type resource struct {
@@ -61,6 +63,7 @@ type probeLocation struct {
 	branchIndex int32
 	branchKey   string
 	siteIndex   int32
+	generated   bool
 }
 
 type classLocation struct {
@@ -187,6 +190,9 @@ func (m *probeManifest) marshal() []byte {
 			e.str(5, p.method)
 			e.str(6, p.descriptor)
 			e.int64(7, int64(p.line))
+			if p.generated {
+				e.varint(16, goGeneratedFile)
+			}
 			if p.kind == kindBranch {
 				e.present(8, uint64(p.branchIndex))
 				if p.branchKey != "" {

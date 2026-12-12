@@ -34,7 +34,7 @@ func TestRoundTrip(t *testing.T) {
 				Name:       "example.com/shop/orders/place.go",
 				SourceFile: "place.go",
 				Kind:       KindFile,
-				Probes:     []Probe{{Counter: 1, Method: "helper", Descriptor: "func(...int) (int, error)", Line: 3, Static: true, ParamNames: []string{"", "_"}}},
+				Probes:     []Probe{{Counter: 1, Method: "helper", Descriptor: "func(...int) (int, error)", Line: 3, Static: true, Generated: true, ParamNames: []string{"", "_"}}},
 			},
 		},
 		Skipped: []Skipped{{Class: "example.com/shop/orders/asm.go", Reason: "assembly body: add"}},
@@ -82,10 +82,10 @@ func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
 }
 
 func TestDecodeRejectsHugeNumbers(t *testing.T) {
-	if _, err := Decode("\x03\x80\x80\x80\x80\x08"); err == nil {
+	if _, err := Decode("\x04\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
 	}
-	if _, err := Decode("\x03\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+	if _, err := Decode("\x04\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
 		t.Fatal("2^31 counters accepted")
 	}
 }
@@ -265,5 +265,13 @@ func TestDecodeRejectsABadLineRange(t *testing.T) {
 		if _, err := Decode(s); err == nil {
 			t.Errorf("partly %+v: no error", r)
 		}
+	}
+}
+
+func TestDecodeRejectsVersionThree(t *testing.T) {
+	b := []byte(Encode(&Package{Path: "a"}))
+	b[0] = 3
+	if _, err := Decode(string(b)); err == nil {
+		t.Fatal("version 3: no error")
 	}
 }

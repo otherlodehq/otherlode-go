@@ -45,12 +45,17 @@ func F(y bool, x int) error {
 
 func coverOf(t *testing.T, src string) (path string, covered []byte) {
 	t.Helper()
+	return coverModeOf(t, src, "set")
+}
+
+func coverModeOf(t *testing.T, src, mode string) (path string, covered []byte) {
+	t.Helper()
 	dir := t.TempDir()
 	path = filepath.Join(dir, "p.go")
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := goCmd(t, dir, "tool", "cover", "-mode=set", "-var=GoCover", "-o", filepath.Join(dir, "out.go"), path)
+	cmd := goCmd(t, dir, "tool", "cover", "-mode="+mode, "-var=GoCover", "-o", filepath.Join(dir, "out.go"), path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go tool cover: %v\n%s", err, out)
 	}
@@ -118,5 +123,51 @@ func TestCoverOutputWhoseOriginalChangedAConditionOrLabelIsRefused(t *testing.T)
 		if _, err := weaveWith(t, Input{Name: path, Src: covered, Orig: []byte(other)}); err == nil || !strings.Contains(err.Error(), "cover") {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+}
+
+func TestCoverOutputGetsTheMarkOfTheOriginal(t *testing.T) {
+	for _, mode := range []string{"set", "count", "atomic"} {
+		t.Run(mode, func(t *testing.T) {
+			path, covered := coverModeOf(t, genHeader+coverSrc, mode)
+			plain, err := weaveWith(t, Input{Name: path, Src: []byte(genHeader + coverSrc)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := weaveWith(t, Input{Name: path, Src: covered, Orig: []byte(genHeader + coverSrc)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			yes, no := markedProbes(plain.Manifest)
+			if len(yes) == 0 || len(no) != 0 {
+				t.Fatalf("plain weave: marked %v, unmarked %v", yes, no)
+			}
+			if !reflect.DeepEqual(res.Manifest, plain.Manifest) {
+				t.Fatalf("manifests differ:\n cover %+v\n plain %+v", res.Manifest, plain.Manifest)
+			}
+		})
+	}
+}
+
+func TestCoverOutputWhoseMarkDiffersFromTheOriginalIsRefused(t *testing.T) {
+	a := &manifest.Package{Classes: []manifest.Class{{Name: "c", Probes: []manifest.Probe{{Method: "F", Generated: true}}}}}
+	b := &manifest.Package{Classes: []manifest.Class{{Name: "c", Probes: []manifest.Probe{{Method: "F"}}}}}
+	if differs(a, b) == "" {
+		t.Fatal("a differing mark is not reported")
+	}
+}
+
+func TestCoverOutputOfAFileWithLineDirectivesGetsRawLines(t *testing.T) {
+	path, covered := coverOf(t, yaccSrc)
+	plain, err := weaveWith(t, Input{Name: path, Src: []byte(yaccSrc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := weaveWith(t, Input{Name: path, Src: covered, Orig: []byte(yaccSrc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Manifest, plain.Manifest) {
+		t.Fatalf("manifests differ:\n cover %+v\n plain %+v", res.Manifest, plain.Manifest)
 	}
 }

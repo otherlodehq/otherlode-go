@@ -34,6 +34,14 @@ Go has no classes, so the agent reports a function under the receiver type it be
 
 The descriptor holds types only, so renaming a parameter doesn't change it, and changing a type, or the name of a type parameter, does. A function with no receiver is named by its file, so moving it to another file changes its class.
 
+### Generated files
+
+A file is generated when a line that matches `^// Code generated .* DO NOT EDIT\.$` comes before its `package` clause. protoc-gen-go, sqlc, mockgen, stringer and goyacc write this header. The agent doesn't treat a file as generated because of its name.
+
+The agent counts the functions in a generated file as it counts any other. It marks each function, method and closure declared in the file, and each branch site inside them, as generated. Otherlode shows these counts, and never reports a generated function or outcome as never run. A type can have methods in a generated file and in a file you wrote, and only the methods in the generated file are marked.
+
+In a file with `//line` directives, such as goyacc output, the agent records the `.go` file's own line numbers, not the lines the directives name.
+
 ## Branches
 
 A branch site is one `if`, `switch`, type switch, `select` or loop. Each outcome of a site gets a counter of its own, which the agent increments when that side runs.

@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 3
+const Version = 4
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -42,6 +42,7 @@ type Class struct {
 }
 
 // Probe is one function entry. Counter indexes the package's counter array.
+// Generated is set when the function is declared in a generated file.
 type Probe struct {
 	Counter    int
 	Method     string
@@ -49,6 +50,7 @@ type Probe struct {
 	Line       int
 	Lambda     bool
 	Static     bool
+	Generated  bool
 	ParamNames []string
 	Sites      []Site
 }
@@ -159,6 +161,7 @@ func Encode(p *Package) string {
 			w.uint(uint64(pr.Line))
 			w.bool(pr.Lambda)
 			w.bool(pr.Static)
+			w.bool(pr.Generated)
 			w.uint(uint64(len(pr.ParamNames)))
 			for _, n := range pr.ParamNames {
 				w.str(n)
@@ -195,7 +198,7 @@ func Decode(s string) (*Package, error) {
 		}
 		var guards []guard
 		for m := r.count(); m > 0; m-- {
-			pr := Probe{Counter: r.int(), Method: r.str(), Descriptor: r.str(), Line: r.int(), Lambda: r.bool(), Static: r.bool()}
+			pr := Probe{Counter: r.int(), Method: r.str(), Descriptor: r.str(), Line: r.int(), Lambda: r.bool(), Static: r.bool(), Generated: r.bool()}
 			for k := r.count(); k > 0; k-- {
 				pr.ParamNames = append(pr.ParamNames, r.str())
 			}

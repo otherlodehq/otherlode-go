@@ -179,6 +179,9 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 				if in.Orig, err = os.ReadFile(orig); err != nil {
 					return nil, fmt.Errorf("%s is cover output of %s, which cannot be read: %w", name, orig, err)
 				}
+				if bytes.HasPrefix(in.Orig, []byte("//line ")) {
+					return nil, fmt.Errorf("%s starts with a //line directive, so another tool may have rewritten it; otherlode-go weaves only source that no other tool rewrote, so it cannot run beside otelc or Orchestrion", orig)
+				}
 			}
 		}
 		inputs = append(inputs, in)
