@@ -143,6 +143,7 @@ func TestDemoEndToEnd(t *testing.T) {
 		t.Error("no class locations")
 	}
 	checkDemoBranches(t, got)
+	checkDemoGenerated(t, got)
 }
 
 type demoOutcome struct {
@@ -191,5 +192,49 @@ func checkDemoBranches(t *testing.T, got []payload) {
 		if !slices.Equal(have, outcomes) {
 			t.Errorf("%s outcomes = %v, want %v", method, have, outcomes)
 		}
+	}
+}
+
+func checkDemoGenerated(t *testing.T, got []payload) {
+	t.Helper()
+	const (
+		kindMethod, kindBranch = 1, 2
+		goGeneratedFile        = 14
+		shop                   = "example.com/demo/shop"
+	)
+	tier := probeKey{shop + ".Tier", "String"}
+	channel := probeKey{shop + ".Channel", "String"}
+	marked := map[uint64]map[probeKey]int{kindMethod: {}, kindBranch: {}}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			kind := l.Uint(3)
+			if kind != kindMethod && kind != kindBranch {
+				continue
+			}
+			k := probeKey{l.Str(4), l.Str(5)}
+			if k == tier || k == channel {
+				marked[kind][k]++
+				if !l.Has(16) || l.Uint(16) != goGeneratedFile {
+					t.Errorf("stringer probe %v (kind %d) has mark %d, want GO_GENERATED_FILE", k, kind, l.Uint(16))
+				}
+			} else if l.Has(16) {
+				t.Errorf("hand-written probe %v (kind %d) has mark %d, want none", k, kind, l.Uint(16))
+			}
+		}
+	}
+	for _, k := range []probeKey{tier, channel} {
+		if marked[kindMethod][k] != 1 || marked[kindBranch][k] != 2 {
+			t.Errorf("%v has %d method and %d branch probes, want 1 and 2", k, marked[kindMethod][k], marked[kindBranch][k])
+		}
+	}
+	hits, _, _ := hitsAfterFirstComplete(got)
+	if hits[tier] == 0 {
+		t.Errorf("%v has no hits", tier)
+	}
+	if hits[channel] != 0 {
+		t.Errorf("%v has %d hits, want none", channel, hits[channel])
 	}
 }

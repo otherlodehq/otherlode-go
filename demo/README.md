@@ -15,5 +15,11 @@ The order route runs one of each kind of branch site. Each has an outcome the de
 - a loop over an empty coupon list whose body never runs, and a loop over the order lines whose body does;
 - an error check that only returns the error, whose error side never runs.
 
+The `shop` package also holds two files that `stringer` generated, `tier_string.go` and `channel_string.go`.
+The order route prints a `Tier`, so its `String` runs.
+`Channel.String` is never called.
+The agent marks both as functions in a generated file, so Otherlode never lists the unused one as never hit.
+To write them again, run `go generate ./shop` in `demo`.
+
 The demo waits two flush intervals and three seconds before it exits, so it takes about five seconds with the interval at 1.
 It can exit before a failed send prints a warning, so check the service in Otherlode once it ends.

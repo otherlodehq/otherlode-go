@@ -90,7 +90,7 @@ func orderHandler(w http.ResponseWriter, r *http.Request) {
 	orders <- qty
 	ready, _ := shop.Wait(orders, make(chan struct{}))
 	total := shop.Coupons(shop.Total(unit, ready), nil) + shop.Shipping("us")
-	fmt.Fprintf(w, "%d cents, %d units, %s\n", total, shop.Lines([]int{ready}), shop.Describe(ready))
+	fmt.Fprintf(w, "%d cents, %d units, %s, %s tier\n", total, shop.Lines([]int{ready}), shop.Describe(ready), shop.Standard)
 }
 
 func refundHandler(w http.ResponseWriter, r *http.Request) {
