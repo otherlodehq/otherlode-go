@@ -46,6 +46,23 @@ func TestDevelToolchain(t *testing.T) {
 	}
 }
 
+func TestNamesGoFile(t *testing.T) {
+	for src, want := range map[string]bool{
+		"//line /orig/total.go:1:1\npackage p\n": true,
+		"//line C:\\src\\a.go:1:1\npackage p\n":  true,
+		"//line /a:b/x.go:3:4\npackage p\n":      true,
+		"//line total.go:1\r\npackage p\n":       true,
+		"//line scan.rl:1\npackage p\n":          false,
+		"//line scan.rl:1:1\npackage p\n":        false,
+		"//line /a.go/scan.y:7\npackage p\n":     false,
+		"package p\n":                            false,
+	} {
+		if got := namesGoFile([]byte(src)); got != want {
+			t.Errorf("%q: got %v want %v", src, got, want)
+		}
+	}
+}
+
 func TestLineFile(t *testing.T) {
 	for src, want := range map[string]string{
 		"//line /src/a.go:1:1\npackage p\n":   "/src/a.go",

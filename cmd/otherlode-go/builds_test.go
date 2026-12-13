@@ -152,6 +152,52 @@ func TestRefusesSourceAnotherToolRewroteUnderCover(t *testing.T) {
 	}
 }
 
+func TestRefusesFirstLineNamingGoFile(t *testing.T) {
+	for _, first := range []string{
+		"//line /orig/total.go:1:1\n",
+		"//line /home/dev/app/shop/total.go:12:3\n",
+		"//line total.go:1\n",
+	} {
+		for _, mode := range [][]string{{"build", "-o", "app", "."}, {"build", "-cover", "-o", "app", "."}} {
+			dir := fixture(t, "basic")
+			prependLine(t, filepath.Join(dir, "shop", "total.go"), first)
+			out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), toolBin, mode...)
+			if err == nil || !strings.Contains(out, "//line directive") {
+				t.Fatalf("%q %v: err %v\n%s", first, mode, err, out)
+			}
+		}
+	}
+}
+
+func prependLine(t *testing.T, path, line string) {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte(line), src...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWeavesFirstLineNamingAnotherFile(t *testing.T) {
+	for _, first := range []string{"//line scan.rl:1\n", "//line scan.rl:1:1\n"} {
+		for _, mode := range [][]string{{"build", "-o", "app", "."}, {"build", "-cover", "-o", "app", "."}} {
+			dir := fixture(t, "basic")
+			prependLine(t, filepath.Join(dir, "shop", "service.go"), first)
+			buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}, mode...)
+			col, url := newCollector(t)
+			startApp(t, filepath.Join(dir, "app"), appEnv(url))
+			got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+			hits, locs, _ := hitsAfterFirstComplete(got)
+			k := probeKey{"example.com/basic/shop.Service", "Place"}
+			if hits[k] != 1 || locs[k].Int(7) != 8 || len(skippedClasses(got)) != 0 {
+				t.Fatalf("%q %v: hits %v place at line %d skipped %v", first, mode, hits, locs[k].Int(7), skippedClasses(got))
+			}
+		}
+	}
+}
+
 func waitOutput(t *testing.T, bin string, env []string, want string) string {
 	t.Helper()
 	out := startApp(t, bin, env)

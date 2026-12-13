@@ -169,7 +169,7 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 			return nil, err
 		}
 		coverOutput := c.cover && filepath.Dir(name) == filepath.Dir(c.out)
-		if bytes.HasPrefix(src, []byte("//line ")) && !coverOutput {
+		if !coverOutput && namesGoFile(src) {
 			return nil, fmt.Errorf("%s starts with a //line directive, so another tool may have rewritten it; otherlode-go weaves only source that no other tool rewrote, so it cannot run beside otelc or Orchestrion", name)
 		}
 		in := weave.Input{Name: name, Src: src}
@@ -179,7 +179,7 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 				if in.Orig, err = os.ReadFile(orig); err != nil {
 					return nil, fmt.Errorf("%s is cover output of %s, which cannot be read: %w", name, orig, err)
 				}
-				if bytes.HasPrefix(in.Orig, []byte("//line ")) {
+				if namesGoFile(in.Orig) {
 					return nil, fmt.Errorf("%s starts with a //line directive, so another tool may have rewritten it; otherlode-go weaves only source that no other tool rewrote, so it cannot run beside otelc or Orchestrion", orig)
 				}
 			}
@@ -315,6 +315,10 @@ func develToolchain(versionLine string) (string, bool) {
 		return f[2], true
 	}
 	return "", false
+}
+
+func namesGoFile(src []byte) bool {
+	return bytes.HasPrefix(src, []byte("//line ")) && strings.HasSuffix(lineFile(src), ".go")
 }
 
 func lineFile(src []byte) string {

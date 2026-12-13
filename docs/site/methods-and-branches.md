@@ -42,6 +42,8 @@ The agent counts the functions in a generated file as it counts any other. It ma
 
 In a file with `//line` directives, such as goyacc output, the agent records the `.go` file's own line numbers, not the lines the directives name.
 
+If a file's first line is a `//line` directive that names a `.go` file, the build stops with an error that the file starts with a `//line` directive. Orchestrion writes such a line when it rewrites a file. If the first line names any other file, such as the `//line scan.rl:1` at the top of Ragel output after `gofmt`, the agent weaves the file as your code.
+
 ## Branches
 
 A branch site is one `if`, `switch`, type switch, `select` or loop. Each outcome of a site gets a counter of its own, which the agent increments when that side runs.
