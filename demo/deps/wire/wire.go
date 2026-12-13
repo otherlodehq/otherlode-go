@@ -1,4 +1,4 @@
-// Package wire is a stand-in for a generated client's runtime library.
+// Package wire dials remote services.
 package wire
 
 // Conn is a connection to a remote service.

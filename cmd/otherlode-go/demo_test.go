@@ -88,6 +88,7 @@ func TestDemoEndToEnd(t *testing.T) {
 		{shop + "/pricing.go", "Discount"},
 		{shop + "/pricing.go", "Refund"},
 		{shop + ".Catalog", "Pick"},
+		{shop + "/client_gen.go", "NewClient"},
 	}
 	for _, k := range called {
 		if _, ok := locs[k]; !ok {

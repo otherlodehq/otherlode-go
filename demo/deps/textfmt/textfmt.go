@@ -1,4 +1,4 @@
-// Package textfmt formats counts for the demo's catalog route.
+// Package textfmt formats counts as text.
 package textfmt
 
 import "strconv"

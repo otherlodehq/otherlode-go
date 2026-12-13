@@ -1,4 +1,4 @@
-// Package ledger records refunds for the demo's refund route.
+// Package ledger computes refunds.
 package ledger
 
 import "example.com/units"

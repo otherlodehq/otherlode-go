@@ -1,4 +1,4 @@
-// Package units holds the money type that the demo's ledger module uses.
+// Package units holds money types.
 package units
 
 // Cents is an amount of money in cents.

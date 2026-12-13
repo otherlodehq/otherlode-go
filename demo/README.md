@@ -24,7 +24,7 @@ To write them again, run `go generate ./shop` in `demo`.
 `Catalog.Pick` takes a `*rand.Rand` from `math/rand/v2` and is never called.
 The package's path ends in `v2` and its name is `rand`, so Otherlode shows the signature as `Pick(r *rand.Rand) string`.
 
-The demo requires four modules, each replaced by a directory under `deps`:
+Beside the agent, the demo requires four modules, each replaced by a directory under `deps`:
 
 - `example.com/textfmt`, which the catalog route calls, so it reads as used;
 - `example.com/ledger`, which only the refund route calls, so it reads as unreached;
