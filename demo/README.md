@@ -24,5 +24,12 @@ To write them again, run `go generate ./shop` in `demo`.
 `Catalog.Pick` takes a `*rand.Rand` from `math/rand/v2` and is never called.
 The package's path ends in `v2` and its name is `rand`, so Otherlode shows the signature as `Pick(r *rand.Rand) string`.
 
+The demo requires four modules, each replaced by a directory under `deps`:
+
+- `example.com/textfmt`, which the catalog route calls, so it reads as used;
+- `example.com/ledger`, which only the refund route calls, so it reads as unreached;
+- `example.com/units`, which only `ledger` imports, so it reads as unreferenced;
+- `example.com/wire`, which only `NewClient` in the generated file `shop/client_gen.go` calls, so it reads as without evidence, with its site marked generated.
+
 The demo waits two flush intervals and three seconds before it exits, so it takes about five seconds with the interval at 1.
 It can exit before a failed send prints a warning, so check the service in Otherlode once it ends.

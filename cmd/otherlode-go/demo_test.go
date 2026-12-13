@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,6 +147,53 @@ func TestDemoEndToEnd(t *testing.T) {
 	checkDemoBranches(t, got)
 	checkDemoGenerated(t, got)
 	checkDemoPackages(t, got)
+	checkDemoDependencies(t, got)
+}
+
+func checkDemoDependencies(t *testing.T, got []payload) {
+	t.Helper()
+	const goModule, buildInfo = 4, 3
+	locations, ids, mapped, referenced := map[string]string{}, map[uint64]string{}, map[string]string{}, map[string]bool{}
+	listed := false
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		listed = listed || p.msg.Uint(15) == 1
+		for _, d := range p.msg.Msgs(10) {
+			ident := d.Msgs(2)
+			if len(ident) != 1 || ident[0].Str(1) != "" || ident[0].Str(3) != "" || d.Uint(3) != goModule || d.Uint(5) != buildInfo {
+				t.Errorf("dependency %v", d)
+				continue
+			}
+			locations[ident[0].Str(2)] = d.Str(4)
+			ids[d.Uint(1)] = ident[0].Str(2)
+		}
+		for _, e := range p.msg.Msgs(12) {
+			mapped[e.Str(1)] = ids[e.Uint(2)]
+		}
+		for _, l := range p.msg.Msgs(3) {
+			for _, r := range l.Strs(17) {
+				referenced[l.Str(5)+" "+r] = true
+			}
+		}
+	}
+	want := map[string]string{}
+	for _, m := range []string{"ledger", "textfmt", "units", "wire"} {
+		want["example.com/"+m] = "example.com/" + m + " => ./deps/" + m
+	}
+	if !listed || !maps.Equal(locations, want) {
+		t.Errorf("listed %v, locations %v, want %v", listed, locations, want)
+	}
+	wantMapped := map[string]string{"example.com/ledger": "example.com/ledger", "example.com/textfmt": "example.com/textfmt", "example.com/wire": "example.com/wire"}
+	if !maps.Equal(mapped, wantMapped) {
+		t.Errorf("mappings %v, want %v", mapped, wantMapped)
+	}
+	for _, r := range []string{"refundHandler example.com/ledger", "catalogHandler example.com/textfmt", "NewClient example.com/wire"} {
+		if !referenced[r] {
+			t.Errorf("no probe of %s", r)
+		}
+	}
 }
 
 type demoOutcome struct {
@@ -206,6 +254,7 @@ func checkDemoGenerated(t *testing.T, got []payload) {
 	)
 	tier := probeKey{shop + ".Tier", "String"}
 	channel := probeKey{shop + ".Channel", "String"}
+	client := probeKey{shop + "/client_gen.go", "NewClient"}
 	marked := map[uint64]map[probeKey]int{kindMethod: {}, kindBranch: {}}
 	for _, p := range got {
 		if p.path != "/v1/otherlode/manifest" {
@@ -217,10 +266,10 @@ func checkDemoGenerated(t *testing.T, got []payload) {
 				continue
 			}
 			k := probeKey{l.Str(4), l.Str(5)}
-			if k == tier || k == channel {
+			if k == tier || k == channel || k == client {
 				marked[kind][k]++
 				if !l.Has(16) || l.Uint(16) != goGeneratedFile {
-					t.Errorf("stringer probe %v (kind %d) has mark %d, want GO_GENERATED_FILE", k, kind, l.Uint(16))
+					t.Errorf("generated probe %v (kind %d) has mark %d, want GO_GENERATED_FILE", k, kind, l.Uint(16))
 				}
 			} else if l.Has(16) {
 				t.Errorf("hand-written probe %v (kind %d) has mark %d, want none", k, kind, l.Uint(16))
@@ -231,6 +280,9 @@ func checkDemoGenerated(t *testing.T, got []payload) {
 		if marked[kindMethod][k] != 1 || marked[kindBranch][k] != 2 {
 			t.Errorf("%v has %d method and %d branch probes, want 1 and 2", k, marked[kindMethod][k], marked[kindBranch][k])
 		}
+	}
+	if marked[kindMethod][client] != 1 || marked[kindBranch][client] != 0 {
+		t.Errorf("%v has %d method and %d branch probes, want 1 and 0", client, marked[kindMethod][client], marked[kindBranch][client])
 	}
 	hits, _, _ := hitsAfterFirstComplete(got)
 	if hits[tier] == 0 {

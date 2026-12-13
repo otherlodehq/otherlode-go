@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"example.com/ledger"
+	"example.com/textfmt"
 	_ "go.otherlode.dev/go/otherlode"
 
 	"example.com/demo/shop"
@@ -71,7 +73,7 @@ func flushInterval() time.Duration {
 }
 
 func catalogHandler(w http.ResponseWriter, r *http.Request) {
-	fmt.Fprintf(w, "%d items: %v\n", catalog.Len(), store.Keys(map[string]int{"widget": 1, "gadget": 2}))
+	fmt.Fprintf(w, "%s: %v\n", textfmt.Items(catalog.Len()), store.Keys(map[string]int{"widget": 1, "gadget": 2}))
 }
 
 func orderHandler(w http.ResponseWriter, r *http.Request) {
@@ -95,5 +97,5 @@ func orderHandler(w http.ResponseWriter, r *http.Request) {
 
 func refundHandler(w http.ResponseWriter, r *http.Request) {
 	total, _ := strconv.Atoi(r.URL.Query().Get("total"))
-	fmt.Fprintf(w, "%d cents back\n", shop.Refund(total))
+	fmt.Fprintf(w, "%d cents back\n", ledger.Credit(shop.Refund(total)))
 }
