@@ -69,7 +69,7 @@ func coverModeOf(t *testing.T, src, mode string) (path string, covered []byte) {
 func weaveWith(t *testing.T, in Input) (*Result, error) {
 	t.Helper()
 	fset := token.NewFileSet()
-	return Weave([]Input{in}, Options{Path: "example.com/p", Fset: fset, Importer: importer.ForCompiler(fset, "gc", nil)})
+	return Weave([]Input{in}, Options{Path: "example.com/p", Fset: fset, Importer: importer.ForCompiler(fset, "gc", nil), Std: testStd})
 }
 
 func TestCoverOutputGetsTheManifestOfTheOriginal(t *testing.T) {

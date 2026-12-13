@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 5
+const Version = 6
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -23,6 +23,16 @@ type Package struct {
 	Counters int
 	Classes  []Class
 	Skipped  []Skipped
+	// FileReferences holds the references of source files that have no
+	// file class.
+	FileReferences []ClassReferences
+}
+
+// ClassReferences is the import paths that the package-level code of one
+// file names.
+type ClassReferences struct {
+	Class      string
+	References []string
 }
 
 // Kind says whether a Go class is a receiver type or a source file.
@@ -41,7 +51,10 @@ type Class struct {
 	// Packages lists the class's own package and each package its probes'
 	// descriptors name.
 	Packages []GoPackage
-	Probes   []Probe
+	// References lists the import paths that the file's package-level
+	// declarations name. Only a file class has them.
+	References []string
+	Probes     []Probe
 }
 
 // GoPackage is an import path and the name in that package's clause.
@@ -61,6 +74,9 @@ type Probe struct {
 	Static     bool
 	Generated  bool
 	ParamNames []string
+	// References lists, sorted, the import paths outside the include rules
+	// and the standard library that the function's signature and body name.
+	References []string
 	Sites      []Site
 }
 
@@ -167,6 +183,7 @@ func Encode(p *Package) string {
 			w.str(g.Path)
 			w.str(g.Name)
 		}
+		w.strs(c.References)
 		w.uint(uint64(len(c.Probes)))
 		for _, pr := range c.Probes {
 			w.uint(uint64(pr.Counter))
@@ -180,6 +197,7 @@ func Encode(p *Package) string {
 			for _, n := range pr.ParamNames {
 				w.str(n)
 			}
+			w.strs(pr.References)
 			w.uint(uint64(len(pr.Sites)))
 			for _, st := range pr.Sites {
 				w.site(st)
@@ -190,6 +208,11 @@ func Encode(p *Package) string {
 	for _, s := range p.Skipped {
 		w.str(s.Class)
 		w.str(s.Reason)
+	}
+	w.uint(uint64(len(p.FileReferences)))
+	for _, f := range p.FileReferences {
+		w.str(f.Class)
+		w.strs(f.References)
 	}
 	return string(w.b)
 }
@@ -207,6 +230,7 @@ func Decode(s string) (*Package, error) {
 		for k := r.count(); k > 0; k-- {
 			c.Packages = append(c.Packages, GoPackage{Path: r.str(), Name: r.str()})
 		}
+		c.References = r.strs()
 		type home struct{ probe, site int }
 		branches := map[int]home{}
 		type guard struct {
@@ -219,6 +243,7 @@ func Decode(s string) (*Package, error) {
 			for k := r.count(); k > 0; k-- {
 				pr.ParamNames = append(pr.ParamNames, r.str())
 			}
+			pr.References = r.strs()
 			if r.err == nil && pr.Counter >= p.Counters {
 				return nil, fmt.Errorf("probe %s counter %d of %d", pr.Method, pr.Counter, p.Counters)
 			}
@@ -254,6 +279,9 @@ func Decode(s string) (*Package, error) {
 	for n := r.count(); n > 0; n-- {
 		p.Skipped = append(p.Skipped, Skipped{Class: r.str(), Reason: r.str()})
 	}
+	for n := r.count(); n > 0; n-- {
+		p.FileReferences = append(p.FileReferences, ClassReferences{Class: r.str(), References: r.strs()})
+	}
 	if r.err == nil && r.off != len(s) {
 		r.err = errors.New("trailing bytes")
 	}
@@ -279,6 +307,13 @@ func (w *writer) site(st Site) {
 		w.uint(uint64(o.Routine))
 		w.ranges(o.Guarded)
 		w.ranges(o.Partly)
+	}
+}
+
+func (w *writer) strs(ss []string) {
+	w.uint(uint64(len(ss)))
+	for _, s := range ss {
+		w.str(s)
 	}
 }
 
@@ -419,6 +454,14 @@ func (r *reader) ranges() []LineRange {
 			return nil
 		}
 		out = append(out, l)
+	}
+	return out
+}
+
+func (r *reader) strs() []string {
+	var out []string
+	for n := r.count(); n > 0; n-- {
+		out = append(out, r.str())
 	}
 	return out
 }

@@ -42,6 +42,12 @@ type Options struct {
 	GoVersion string
 	Fset      *token.FileSet
 	Importer  types.Importer
+	// InRules reports whether an import path is inside the include rules.
+	// Nil means no path is.
+	InRules func(path string) bool
+	// Std reports whether an import path is in the standard library. Nil
+	// means no path is.
+	Std func(path string) bool
 }
 
 // Input is one source file. Name is the path the compiler reports for it.
@@ -107,12 +113,12 @@ func differs(a, b *manifest.Package) string {
 	}
 	for ci, ca := range a.Classes {
 		cb := b.Classes[ci]
-		if ca.Name != cb.Name || len(ca.Probes) != len(cb.Probes) || !slices.Equal(ca.Packages, cb.Packages) {
+		if ca.Name != cb.Name || len(ca.Probes) != len(cb.Probes) || !slices.Equal(ca.Packages, cb.Packages) || !slices.Equal(ca.References, cb.References) {
 			return "class " + ca.Name
 		}
 		for pi, pa := range ca.Probes {
 			pb := cb.Probes[pi]
-			if pa.Counter != pb.Counter || pa.Method != pb.Method || pa.Line != pb.Line || pa.Generated != pb.Generated || pa.Descriptor != pb.Descriptor || len(pa.Sites) != len(pb.Sites) {
+			if pa.Counter != pb.Counter || pa.Method != pb.Method || pa.Line != pb.Line || pa.Generated != pb.Generated || pa.Descriptor != pb.Descriptor || !slices.Equal(pa.References, pb.References) || len(pa.Sites) != len(pb.Sites) {
 				return "function " + pa.Method
 			}
 			for si, sa := range pa.Sites {
@@ -127,6 +133,11 @@ func differs(a, b *manifest.Package) string {
 				}
 			}
 		}
+	}
+	if !slices.EqualFunc(a.FileReferences, b.FileReferences, func(x, y manifest.ClassReferences) bool {
+		return x.Class == y.Class && slices.Equal(x.References, y.References)
+	}) {
+		return "the references of a file with no class"
 	}
 	return ""
 }
@@ -174,7 +185,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		return nil, fmt.Errorf("type-checking %s: %w", o.Path, err)
 	}
 
-	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
+	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, probed: map[*ast.FuncLit]bool{}, ext: map[string]bool{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
 	w.in, w.files, w.generated, w.lead = in, files, generated, lead
 	w.pkgInit = &scope{name: "init", top: true, static: true}
 	w.edits = make([][]edit, len(files))
@@ -201,6 +212,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		w.pkgInit.class, w.pkgInit.kind = w.fileClass, manifest.KindFile
 		w.walk(init.Rhs, w.pkgInit)
 	}
+	w.references(names)
 	res := &Result{Manifest: w.m}
 	for i := range files {
 		slices.SortStableFunc(w.edits[i], func(a, b edit) int {
@@ -267,6 +279,9 @@ type weaver struct {
 	place     map[ast.Stmt]place
 	fns       [][]*fnRec
 	pkgs      []map[string]string
+	targets   []refTarget
+	probed    map[*ast.FuncLit]bool
+	ext       map[string]bool
 	generated []bool
 	lead      map[*token.File]int
 	toks      map[int]*fileToks
@@ -298,6 +313,7 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 	}
 	sig, _ := w.info.Defs[d.Name].Type().(*types.Signature)
 	fn := w.probe(class, kind, source, name, d.Pos(), d.Body.Lbrace, sig, false, static)
+	w.track(fn, d)
 	w.walk(d.Body, &scope{name: name, top: true, static: static, class: class, kind: kind, fn: fn})
 }
 
@@ -413,6 +429,7 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 				source = w.m.Classes[c].SourceFile
 			}
 			fn := w.probe(s.class, s.kind, source, name, n.Pos(), n.Body.Lbrace, sig, true, s.static)
+			w.track(fn, n)
 			w.walk(n.Body, &scope{name: name, static: s.static, class: s.class, kind: s.kind, fn: fn})
 			return false
 		case *ast.RangeStmt:

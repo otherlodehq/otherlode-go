@@ -17,8 +17,9 @@ func TestRoundTrip(t *testing.T) {
 				SourceFile: "service.go",
 				Kind:       KindType,
 				Packages:   []GoPackage{{Path: "example.com/shop/orders", Name: "orders"}, {Path: "gopkg.in/yaml.v3", Name: "yaml"}},
+				References: []string{"github.com/jackc/pgx/v5"},
 				Probes: []Probe{
-					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}, Sites: []Site{
+					{Counter: 0, Method: "Place", Descriptor: "func(context.Context, string) error", Line: 12, ParamNames: []string{"ctx", "id"}, References: []string{"gopkg.in/yaml.v3", "k8s.io/api"}, Sites: []Site{
 						{Index: 0, Line: 13, Key: "00112233445566778899aabbccddeeff", Guard: -1, Condition: []Part{{PartCode, "err != "}, {PartStringLiteral, "x"}, {PartPlaceholder, ""}}, Outcomes: []Outcome{
 							{Counter: 3, Branch: 0, Role: RoleFallThrough, Key: "ffeeddccbbaa99887766554433221100", Routine: RoutineThrowOnly, Guarded: []LineRange{{File: "service.go", First: 14, Last: 15}}, Partly: []LineRange{{File: "service.go", First: 17, Last: 17}}},
 							{Counter: 4, Branch: 1, Role: RoleTaken},
@@ -84,10 +85,10 @@ func TestDecodeRejectsCounterOutOfRange(t *testing.T) {
 }
 
 func TestDecodeRejectsHugeNumbers(t *testing.T) {
-	if _, err := Decode("\x05\x80\x80\x80\x80\x08"); err == nil {
+	if _, err := Decode("\x06\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
 	}
-	if _, err := Decode("\x05\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+	if _, err := Decode("\x06\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
 		t.Fatal("2^31 counters accepted")
 	}
 }
@@ -287,8 +288,34 @@ func TestDecodeRejectsVersionFour(t *testing.T) {
 }
 
 func TestDecodeRejectsAHugePackageCount(t *testing.T) {
-	_, err := Decode("\x05\x00\x00\x00\x00\x01\x00\x00\x01\xff\xff\xff\xff\x07")
+	_, err := Decode("\x06\x00\x00\x00\x00\x01\x00\x00\x01\xff\xff\xff\xff\x07")
 	if err == nil || !strings.Contains(err.Error(), "count longer than input") {
 		t.Fatalf("2^31-1 packages: error %v", err)
+	}
+}
+
+func TestDecodeRejectsVersionFive(t *testing.T) {
+	b := []byte(Encode(&Package{Path: "a"}))
+	b[0] = 5
+	if _, err := Decode(string(b)); err == nil {
+		t.Fatal("version 5: no error")
+	}
+}
+
+func TestFileReferencesRoundTrip(t *testing.T) {
+	want := &Package{Path: "a", FileReferences: []ClassReferences{{Class: "a/x.go", References: []string{"b", "c"}}, {Class: "a/y.go", References: []string{"d"}}}}
+	got, err := Decode(Encode(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestDecodeRejectsAHugeReferenceCount(t *testing.T) {
+	_, err := Decode("\x06\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x07")
+	if err == nil || !strings.Contains(err.Error(), "count longer than input") {
+		t.Fatalf("2^31-1 references: error %v", err)
 	}
 }

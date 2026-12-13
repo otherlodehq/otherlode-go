@@ -10,10 +10,12 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -135,7 +137,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		return nil, err
 	}
 	if woven {
-		if args, err = weavePackage(toolPath, c, args, path, dir); err != nil {
+		if args, err = weavePackage(toolPath, c, args, path, dir, r); err != nil {
 			return nil, err
 		}
 	}
@@ -149,14 +151,15 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	return writeArgs(dir, args, resp)
 }
 
-func weavePackage(toolPath string, c compileCfg, args []string, path, dir string) ([]string, error) {
+func weavePackage(toolPath string, c compileCfg, args []string, path, dir string, r rules) ([]string, error) {
 	var inputs []weave.Input
 	var slots []int
 	pkgName := ""
 	for _, i := range c.files {
 		name := args[i]
 		if filepath.Base(name) == "_cgo_gotypes.go" {
-			return writeGen(args, dir, pkgNameOf(args[c.files[0]]), &manifest.Package{Path: path, Skip: "cgo package, not woven"})
+			return writeGen(args, dir, pkgNameOf(args[c.files[0]]), &manifest.Package{Path: path, Skip: "cgo package, not woven",
+				FileReferences: importReferences(args, c.files, path, c.cover, r, stdChecker(toolPath))})
 		}
 		if pkgName == "" {
 			pkgName = pkgNameOf(name)
@@ -206,6 +209,7 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 	res, err := safeWeave(inputs, weave.Options{
 		Path: path, Race: c.race, ScopedRanges: major > 1 || minor >= 27,
 		GoVersion: c.lang, Fset: fset, Importer: imp,
+		InRules: r.match, Std: stdChecker(toolPath),
 	}, major, minor)
 	if err != nil {
 		return nil, err
@@ -222,6 +226,57 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		return nil, err
 	}
 	return append(args, gen), nil
+}
+
+func importReferences(args []string, files []int, path string, cover bool, r rules, std func(string) bool) []manifest.ClassReferences {
+	var out []manifest.ClassReferences
+	for _, i := range files {
+		name := args[i]
+		if strings.HasSuffix(name, "_test.go") || strings.HasPrefix(filepath.Base(name), "_cgo_") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+		if err != nil {
+			continue
+		}
+		set := map[string]bool{}
+		for _, is := range f.Imports {
+			p, err := strconv.Unquote(is.Path.Value)
+			if err == nil && p != "C" && p != path && !under(p, modulePath) && !r.match(p) && !std(p) {
+				set[p] = true
+			}
+		}
+		if len(set) == 0 {
+			continue
+		}
+		base := filepath.Base(name)
+		if orig, ok := strings.CutSuffix(base, ".cgo1.go"); ok {
+			base = orig + ".go"
+		}
+		if orig, ok := strings.CutSuffix(base, ".cover.go"); ok && cover {
+			base = orig + ".go"
+		}
+		out = append(out, manifest.ClassReferences{Class: path + "/" + base, References: slices.Sorted(maps.Keys(set))})
+	}
+	return out
+}
+
+func stdChecker(toolPath string) func(string) bool {
+	src := filepath.Join(filepath.Dir(toolPath), "..", "..", "..", "src")
+	seen := map[string]bool{}
+	return func(path string) bool {
+		v, ok := seen[path]
+		if !ok {
+			st, err := os.Stat(filepath.Join(src, filepath.FromSlash(path)))
+			v = err == nil && st.IsDir()
+			seen[path] = v
+		}
+		return v
+	}
 }
 
 func writeGen(args []string, dir, pkgName string, p *manifest.Package) ([]string, error) {
