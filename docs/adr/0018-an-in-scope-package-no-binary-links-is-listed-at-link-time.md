@@ -29,7 +29,7 @@ Go has no class loading: a package is in the binary because the build linked it,
 
 ## Consequences
 
-- Every `go build` through the wrapper runs `go list` and hashes the listed files once: about 0.1 s on a 21-package module and 0.6 s on 716 packages.
+- Every `go build` through the wrapper runs `go list` and hashes the listed files for the link's `-V=full` answer, and again at each link of `main`: about 0.1 s on a 21-package module and 0.6 s on 716 packages each time.
 - The binary grows by the size of the injected value.
 - A package that only another repository imports reads never loaded. The docs say so.
 - Every build reads the imports of each Go file under the listed modules' directories, and the hash covers those files.
