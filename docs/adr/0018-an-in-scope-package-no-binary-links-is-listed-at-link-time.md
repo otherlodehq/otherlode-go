@@ -12,7 +12,7 @@ Go has no class loading: a package is in the binary because the build linked it,
 
 - **The listing is a static baseline.** It declares the classes of each unlinked package, as the weaver would name them (ADR 0004): top-level functions and methods, never closures, with the mark of a generated file (ADR 0015). Each class carries `go_kind` and `go_packages` (ADR 0016). It is parsed from source alone, without type checking.
 - **It is made at the link of `main`.** The tool lists the in-scope packages of the main module and of each workspace module under the include rules, with the build's `-tags`, `-mod`, `-modfile`, `-race`, `-msan`, `-asan` and `-overlay`. It subtracts every package in the link's `-importcfg`. Dependency modules are never listed.
-- **Left out of the listing:** every `main` package of those modules; a package that another `main` links; a package that another package's tests import; a package that only constraint-excluded files import; and each package those reach in turn. A package that only its own tests import is listed. A package with no function is left out, since it has no class.
+- **Left out of the listing:** every `main` package of those modules; a package that another `main` links; a package that another package's tests import; a package that any other Go file under a listed module's directory imports, which covers files every build constraint excludes, `_` and `testdata` directories and nested modules; and each package those reach in turn. A package that only its own tests import is listed. A package with no function is left out, since it has no class.
 - **Only `go build` through the wrapper makes a listing.** The wrapper passes its subcommand in an environment variable outside the settings digest. `go test` links no listing, so a test binary sends no baseline and its cached results survive an edit to an unlinked file. A plain `-toolexec` build links no listing and warns at link.
 - **The link's `-V=full` answer carries a hash of the listing's inputs:** the bytes of every file the listing parses, the `go list` fields the left-out rules read, the include rules, the forwarded flags, and the tool and Go versions. Go then relinks when any of them changes. Parsing waits for the link, which runs only when the hash changed.
 - **The listing travels in `main` as one string**, set by `-X` from a response file. The value is each listed package's manifest, in the format the weaver writes, gzipped and base64-encoded, so no byte of a name or a struct tag meets the response file's escaping. A value over 4 MB is not injected: the link warns and the binary sends no baseline.
@@ -32,6 +32,7 @@ Go has no class loading: a package is in the binary because the build linked it,
 - Every `go build` through the wrapper runs `go list` and hashes the listed files once: about 0.1 s on a 21-package module and 0.6 s on 716 packages.
 - The binary grows by the size of the injected value.
 - A package that only another repository imports reads never loaded. The docs say so.
+- Every build reads the imports of each Go file under the listed modules' directories, and the hash covers those files.
 - A vendored copy of an in-scope package is not listed.
 - The left-out rules and the name identity rest on `go list` and go/parser, and a differential test over `$GOROOT/src` pins the identity on each supported Go release.
 
