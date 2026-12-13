@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"runtime/debug"
 	"time"
 	"unsafe"
 
@@ -19,19 +20,20 @@ const (
 )
 
 type classState struct {
-	id        int32
-	name      string
-	source    string
-	kind      manifest.Kind
-	packages  []manifest.GoPackage
-	probes    []manifest.Probe
-	slots     []slot
-	counters  []uint64
-	baseline  []uint64
-	firstSeen []int64
-	confirmed bool
-	bytes     int
-	elements  int
+	id         int32
+	name       string
+	source     string
+	kind       manifest.Kind
+	packages   []manifest.GoPackage
+	probes     []manifest.Probe
+	references []string
+	slots      []slot
+	counters   []uint64
+	baseline   []uint64
+	firstSeen  []int64
+	confirmed  bool
+	bytes      int
+	elements   int
 }
 
 type run struct {
@@ -42,6 +44,15 @@ type run struct {
 	classes  []*classState
 	skipped  []skippedClass
 	skipDone bool
+
+	listing      bool
+	listed       bool
+	depsDone     bool
+	deps         []dependency
+	externals    []externalClass
+	nothing      []nothingToProbe
+	refPaths     map[string]struct{}
+	leadElements int
 
 	seq                  int64
 	hitsPendingSince     int64
@@ -56,7 +67,7 @@ type run struct {
 	flushStart  int64
 }
 
-func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string)) *run {
+func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string), bi *debug.BuildInfo) *run {
 	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
@@ -70,6 +81,7 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package manifest unreadable: " + err.Error(), skippedAt: started})
 			continue
 		}
+		r.addFileReferences(p)
 		if p.Skip != "" {
 			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: p.Skip, skippedAt: started})
 			continue
@@ -87,31 +99,45 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		}
 		r.addPackage(p, counters, started)
 	}
+	scope := make([]string, len(t.entries))
+	for i, e := range t.entries {
+		scope[i] = e.path
+	}
+	r.setBuild(bi, scope, userHome())
 	return r
 }
 
 func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
 	for _, c := range p.Classes {
 		cs := &classState{
-			id:       int32(len(r.classes) + 1),
-			name:     c.Name,
-			source:   c.SourceFile,
-			kind:     c.Kind,
-			packages: c.Packages,
-			probes:   c.Probes,
-			slots:    layout(c.Probes),
-			counters: counters,
+			id:         int32(len(r.classes) + 1),
+			name:       c.Name,
+			source:     c.SourceFile,
+			kind:       c.Kind,
+			packages:   c.Packages,
+			references: c.References,
+			probes:     c.Probes,
+			slots:      layout(c.Probes),
+			counters:   counters,
 		}
 		cs.baseline = make([]uint64, len(cs.slots))
 		cs.firstSeen = make([]int64, len(cs.slots))
 		cs.bytes, cs.elements = weight(cs)
-		if r.baseBytes(false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements {
+		if r.baseBytes(false, false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements {
 			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
 			r.warn(c.Name + " is reported as skipped: its manifest entries alone exceed the ingest limits on encoded bytes or elements, so its functions are not reported")
 			continue
 		}
 		r.classes = append(r.classes, cs)
+		r.noteReferences(c.References)
+		for _, p := range c.Probes {
+			r.noteReferences(p.References)
+		}
 	}
+}
+
+func (c *classState) classReferences() classRefs {
+	return classRefs{classID: c.id, references: c.references}
 }
 
 func (c *classState) location() classLocation {
@@ -161,7 +187,7 @@ func locations(c *classState) []probeLocation {
 			o := st.Outcomes[s.outcome]
 			l.kind, l.line, l.branchIndex, l.branchKey, l.siteIndex = kindBranch, int32(st.Line), int32(o.Branch), o.Key, int32(st.Index)
 		} else {
-			l.lambda, l.static, l.paramNames, l.sites = p.Lambda, p.Static, p.ParamNames, p.Sites
+			l.lambda, l.static, l.paramNames, l.sites, l.references = p.Lambda, p.Static, p.ParamNames, p.Sites, p.References
 		}
 		out[i] = l
 	}
@@ -173,8 +199,12 @@ func weight(c *classState) (bytes, elements int) {
 	// its own entries' bytes to any manifest.
 	m := probeManifest{classes: []classLocation{c.location()}, probes: locations(c)}
 	elements = 1 + len(c.packages)
+	if len(c.references) > 0 {
+		m.classRefs = []classRefs{c.classReferences()}
+		elements += 1 + len(c.references)
+	}
 	for _, p := range c.probes {
-		elements += 1 + len(p.ParamNames)
+		elements += 1 + len(p.ParamNames) + len(p.References)
 		for _, st := range p.Sites {
 			elements += 1 + len(st.Condition)
 			for _, o := range st.Outcomes {
@@ -185,11 +215,14 @@ func weight(c *classState) (bytes, elements int) {
 	return len(m.marshal()) - len((&probeManifest{}).marshal()), elements
 }
 
-func (r *run) baseBytes(skipped bool) int {
-	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64}
+func (r *run) baseBytes(skipped, deps bool) int {
+	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64, listed: true}
 	m.resource.manifestConfirmed = true
 	if skipped {
 		m.skipped = r.skipped
+	}
+	if deps {
+		m.dependencies, m.externals, m.nothing = r.deps, r.externals, r.nothing
 	}
 	return len(m.marshal())
 }
@@ -282,41 +315,51 @@ func (r *run) flush() {
 type chunk struct {
 	classes []*classState
 	skipped bool
+	deps    bool
 }
 
 func (r *run) manifestChunks() []chunk {
 	var out []chunk
-	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0}
-	probes, size, elements := 0, r.baseBytes(cur.skipped), 1
+	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0, deps: r.listing && !r.depsDone}
+	probes, size, elements := 0, r.baseBytes(cur.skipped, cur.deps), 1
 	if cur.skipped {
 		elements += len(r.skipped)
+	}
+	if cur.deps {
+		elements += r.leadElements
 	}
 	for _, c := range r.classes {
 		if c.confirmed {
 			continue
 		}
 		over := size+c.bytes > r.maxBytes || elements+c.elements > r.maxElements
-		if (len(cur.classes) > 0 && (over || probes+len(c.slots) > r.maxProbes)) || (cur.skipped && len(cur.classes) == 0 && over) {
+		if (len(cur.classes) > 0 && (over || probes+len(c.slots) > r.maxProbes)) || ((cur.skipped || cur.deps) && len(cur.classes) == 0 && over) {
 			out = append(out, cur)
-			cur, probes, size, elements = chunk{}, 0, r.baseBytes(false), 1
+			cur, probes, size, elements = chunk{}, 0, r.baseBytes(false, false), 1
 		}
 		cur.classes = append(cur.classes, c)
 		probes, size, elements = probes+len(c.slots), size+c.bytes, elements+c.elements
 	}
-	if len(cur.classes) > 0 || cur.skipped {
+	if len(cur.classes) > 0 || cur.skipped || cur.deps {
 		out = append(out, cur)
 	}
 	return out
 }
 
 func (r *run) sendManifest(ch chunk, start int64) error {
-	m := probeManifest{resource: r.res}
+	m := probeManifest{resource: r.res, listed: r.listed}
 	for _, c := range ch.classes {
 		m.classes = append(m.classes, c.location())
 		m.probes = append(m.probes, locations(c)...)
+		if len(c.references) > 0 {
+			m.classRefs = append(m.classRefs, c.classReferences())
+		}
 	}
 	if ch.skipped {
 		m.skipped = r.skipped
+	}
+	if ch.deps {
+		m.dependencies, m.externals, m.nothing = r.deps, r.externals, r.nothing
 	}
 	r.seq++
 	m.payloadSequence, m.countsPendingSince = r.seq, r.pendingSince()
@@ -329,6 +372,9 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	}
 	if ch.skipped {
 		r.skipDone = true
+	}
+	if ch.deps {
+		r.depsDone = true
 	}
 	if len(ch.classes) > 0 {
 		r.res.manifestConfirmed = true

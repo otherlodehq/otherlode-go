@@ -197,7 +197,7 @@ func TestPayloadsPassTheCollector(t *testing.T) {
 		t.Errorf("manifest platform %v", r.GetPlatform())
 	}
 	if m.GetPayloadSequence() != 1 || m.GetCountsPendingSince() != 0 || m.GetStarting() || !m.GetVerifierRejectionsWatched() ||
-		m.GetUnplacedVerificationFailures() != 0 || m.GetReferencesRecorded() || m.GetDependenciesListed() || m.GetClassListingBlind() {
+		m.GetUnplacedVerificationFailures() != 0 || !m.GetReferencesRecorded() || !m.GetDependenciesListed() || m.GetClassListingBlind() {
 		t.Errorf("manifest run state %v", m)
 	}
 	classes := map[int32]string{}
@@ -474,5 +474,69 @@ func TestClassPackagesPassTheCollector(t *testing.T) {
 	want := []string{"example.com/packages main", "math/rand/v2 rand", "time time"}
 	if !slices.Equal(got, want) {
 		t.Errorf("packages %q, want %q", got, want)
+	}
+}
+
+func TestDependenciesAndReferencesPassTheCollector(t *testing.T) {
+	s := runFixture(t, "deps", "example.com/deps", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	if !m.GetReferencesRecorded() || !m.GetDependenciesListed() {
+		t.Errorf("references_recorded %v dependencies_listed %v", m.GetReferencesRecorded(), m.GetDependenciesListed())
+	}
+	ids := map[string]int32{}
+	for _, d := range m.GetDependencies() {
+		if len(d.GetIdentities()) != 1 || d.GetIdentities()[0].GetGroupId() != "" || d.GetIdentities()[0].GetVersion() != "" ||
+			d.GetIdentitySource() != pb.DependencyIdentitySource_GO_MODULE || d.GetDiscoverySource() != pb.DependencyDiscoverySource_BUILD_INFO ||
+			d.ClassCount != nil {
+			t.Errorf("dependency %v", d)
+			continue
+		}
+		path := d.GetIdentities()[0].GetArtifactId()
+		ids[path] = d.GetDependencyId()
+		wantLocation := path + " => ./" + strings.TrimPrefix(path, "example.org/")
+		if d.GetLocation() != wantLocation {
+			t.Errorf("%s location %q, want %q", path, d.GetLocation(), wantLocation)
+		}
+	}
+	if len(ids) != 3 || ids["example.org/dep"] == 0 || ids["example.org/lazy"] == 0 || ids["example.org/drv"] == 0 || len(m.GetDependencies()) != 3 {
+		t.Fatalf("dependencies %v", m.GetDependencies())
+	}
+	mapped := map[string]int32{}
+	for _, e := range m.GetExternalClasses() {
+		if e.DependencyId == nil || e.GetAbsent() {
+			t.Errorf("external class %v", e)
+		}
+		mapped[e.GetClassName()] = e.GetDependencyId()
+	}
+	for _, p := range []string{"example.org/dep", "example.org/lazy", "example.org/drv"} {
+		if mapped[p] != ids[p] {
+			t.Errorf("%s maps to %d, want %d", p, mapped[p], ids[p])
+		}
+	}
+	if len(mapped) != 3 {
+		t.Errorf("external classes %v", m.GetExternalClasses())
+	}
+	refs := map[string][]string{}
+	for _, p := range m.GetProbes() {
+		if p.GetKind() == pb.ProbeKind_METHOD {
+			refs[p.GetMethodName()] = p.GetReferencedClasses()
+		} else if len(p.GetReferencedClasses()) > 0 {
+			t.Errorf("branch probe carries references %v", p)
+		}
+	}
+	if !slices.Equal(refs["used"], []string{"example.org/dep"}) || !slices.Equal(refs["unused"], []string{"example.org/lazy"}) {
+		t.Errorf("probe references %v", refs)
+	}
+	classRefs := m.GetClassReferences()
+	if len(classRefs) != 1 || !slices.Equal(classRefs[0].GetReferencedClasses(), []string{"example.org/drv"}) {
+		t.Errorf("class references %v", classRefs)
+	}
+	if len(m.GetNothingToProbeClasses()) != 0 {
+		t.Errorf("nothing to probe %v", m.GetNothingToProbeClasses())
 	}
 }

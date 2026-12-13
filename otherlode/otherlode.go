@@ -52,9 +52,12 @@ func start(getenv func(string) string, out *os.File) (r *run) {
 		}
 	}()
 	var mainPath, agentVersion string
-	if bi, ok := debug.ReadBuildInfo(); ok {
+	bi, ok := debug.ReadBuildInfo()
+	if ok {
 		mainPath = bi.Path
 		agentVersion = moduleVersion(bi)
+	} else {
+		bi = nil
 	}
 	cfg := loadConfig(getenv, mainPath, warn)
 	if !cfg.enabled {
@@ -94,7 +97,7 @@ func start(getenv func(string) string, out *os.File) (r *run) {
 		flushIntervalSecs: int32(cfg.flushInterval / time.Second),
 	}
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
-	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn)
+	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
 	go r.loop(cfg.flushInterval)
 	return r
 }

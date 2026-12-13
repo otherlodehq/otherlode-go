@@ -17,6 +17,9 @@ const (
 	goKindFile = 2
 
 	goGeneratedFile = 14
+
+	identityGoModule   = 4
+	discoveryBuildInfo = 3
 )
 
 type resource struct {
@@ -64,6 +67,7 @@ type probeLocation struct {
 	branchKey   string
 	siteIndex   int32
 	generated   bool
+	references  []string
 }
 
 type classLocation struct {
@@ -79,11 +83,21 @@ type skippedClass struct {
 	skippedAt int64
 }
 
+type classRefs struct {
+	classID    int32
+	references []string
+}
+
 type probeManifest struct {
 	resource           resource
 	probes             []probeLocation
 	skipped            []skippedClass
 	classes            []classLocation
+	classRefs          []classRefs
+	dependencies       []dependency
+	externals          []externalClass
+	nothing            []nothingToProbe
+	listed             bool
 	payloadSequence    int64
 	countsPendingSince int64
 }
@@ -202,6 +216,9 @@ func (m *probeManifest) marshal() []byte {
 				e.present(21, uint64(p.siteIndex))
 				return
 			}
+			for _, r := range p.references {
+				e.always(17, r)
+			}
 			e.bool(19, p.lambda)
 			for _, st := range p.sites {
 				e.msg(20, func(e *enc) { encodeSite(e, st) })
@@ -231,6 +248,46 @@ func (m *probeManifest) marshal() []byte {
 					e.str(1, g.Path)
 					e.str(2, g.Name)
 				})
+			}
+		})
+	}
+	for i := range m.dependencies {
+		d := &m.dependencies[i]
+		e.msg(10, func(e *enc) {
+			e.int64(1, int64(d.id))
+			e.msg(2, func(e *enc) {
+				e.always(2, d.module)
+				e.str(3, d.version)
+			})
+			e.varint(3, identityGoModule)
+			e.str(4, d.location)
+			e.varint(5, discoveryBuildInfo)
+		})
+	}
+	for i := range m.classRefs {
+		c := &m.classRefs[i]
+		e.msg(11, func(e *enc) {
+			e.int64(1, int64(c.classID))
+			for _, r := range c.references {
+				e.always(2, r)
+			}
+		})
+	}
+	for i := range m.externals {
+		x := &m.externals[i]
+		e.msg(12, func(e *enc) {
+			e.always(1, x.name)
+			e.present(2, uint64(x.dependencyID))
+		})
+	}
+	e.bool(13, true)
+	e.bool(15, m.listed)
+	for i := range m.nothing {
+		n := &m.nothing[i]
+		e.msg(26, func(e *enc) {
+			e.always(1, n.name)
+			for _, r := range n.references {
+				e.always(2, r)
 			}
 		})
 	}

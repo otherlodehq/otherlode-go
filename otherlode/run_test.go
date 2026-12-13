@@ -337,7 +337,7 @@ func TestNewRunReadsTable(t *testing.T) {
 		{path: "example.com/d", manifest: &bad},
 	}}
 	sink := &fakeSink{}
-	r := newRun(tbl, resource{}, sink.send, func() int64 { return 7 }, func(string) {})
+	r := newRun(tbl, resource{}, sink.send, func() int64 { return 7 }, func(string) {}, nil)
 	if len(r.classes) != 1 || readCounter(r.classes[0].counters, r.classes[0].probes[0].Counter) != 4 {
 		t.Fatalf("classes %+v", r.classes)
 	}
@@ -385,7 +385,7 @@ func TestChunksCutByBytes(t *testing.T) {
 	sink, clock := &fakeSink{}, int64(1000)
 	r, _ := testRun(t, sink, &clock)
 	one, _ := testRun(t, &fakeSink{}, &clock, pkg("example.com/a", class("a.A", "M")))
-	r.maxBytes = one.baseBytes(false) + one.classes[0].bytes + 10
+	r.maxBytes = one.baseBytes(false, false) + one.classes[0].bytes + 10
 	r.addPackage(pkg("example.com/a", class("a.A", "M"), class("a.B", "M")), make([]uint64, 2), 5)
 	if len(r.classes) != 2 {
 		t.Fatalf("classes %d", len(r.classes))

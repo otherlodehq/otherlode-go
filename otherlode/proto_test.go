@@ -79,7 +79,7 @@ func TestManifestFields(t *testing.T) {
 	if len(c) != 2 || c[0].Uint(1) != 1 || c[0].Str(4) != "service.go" || c[0].Uint(8) != 1 || c[1].Uint(1) != 2 || c[1].Uint(8) != 2 {
 		t.Fatalf("classes %v", c)
 	}
-	if m.Msg(14).Str(1) != "orders" || m.Int(17) != 1 || m.Has(18) || m.Uint(21) != 1 || m.Has(20) || m.Has(24) || m.Has(13) || m.Has(15) || m.Has(23) {
+	if m.Msg(14).Str(1) != "orders" || m.Int(17) != 1 || m.Has(18) || m.Uint(21) != 1 || m.Has(20) || m.Has(24) || m.Uint(13) != 1 || m.Has(15) || m.Has(23) {
 		t.Fatalf("manifest %v", m)
 	}
 }
@@ -238,5 +238,60 @@ func TestClassPackagesEncodeInOrder(t *testing.T) {
 	}
 	if c[1].Has(9) {
 		t.Fatalf("class without packages sends %v", c[1])
+	}
+}
+
+func TestDependencyFields(t *testing.T) {
+	mf := probeManifest{
+		dependencies: []dependency{{id: 1, module: "example.com/lib", version: "v1.2.3", location: "example.com/lib@v1.2.3"}, {id: 2, module: "example.com/x"}},
+		listed:       true,
+	}
+	m := pbtest.MustParse(mf.marshal())
+	d := m.Msgs(10)
+	if len(d) != 2 || d[0].Uint(1) != 1 || d[0].Uint(3) != 4 || d[0].Str(4) != "example.com/lib@v1.2.3" || d[0].Uint(5) != 3 || d[0].Has(6) || d[0].Has(7) {
+		t.Fatalf("dependencies %v", d)
+	}
+	id := d[0].Msgs(2)
+	if len(id) != 1 || id[0].Has(1) || id[0].Str(2) != "example.com/lib" || id[0].Str(3) != "v1.2.3" {
+		t.Fatalf("identities %v", id)
+	}
+	if d[1].Uint(1) != 2 || d[1].Msgs(2)[0].Has(3) {
+		t.Fatalf("second dependency %v", d[1])
+	}
+	if m.Uint(13) != 1 || m.Uint(15) != 1 {
+		t.Fatalf("flags %v", m)
+	}
+}
+
+func TestReferencesEncodeOnMethodProbesOnly(t *testing.T) {
+	mf := probeManifest{probes: []probeLocation{
+		{classID: 1, probeIndex: 0, kind: kindMethod, method: "M", references: []string{"example.com/b", "example.com/a"}},
+		{classID: 1, probeIndex: 1, kind: kindBranch, method: "M", references: []string{"example.com/c"}},
+		{classID: 1, probeIndex: 2, kind: kindMethod, method: "N"},
+	}}
+	p := pbtest.MustParse(mf.marshal()).Msgs(3)
+	if got := p[0].Strs(17); !slices.Equal(got, []string{"example.com/b", "example.com/a"}) {
+		t.Errorf("method references %q", got)
+	}
+	if p[1].Has(17) || p[2].Has(17) {
+		t.Errorf("branch or empty probe carries references: %v %v", p[1], p[2])
+	}
+}
+
+func TestClassReferencesMappingsAndFileReferencesEncode(t *testing.T) {
+	mf := probeManifest{
+		classRefs: []classRefs{{classID: 3, references: []string{"example.com/a", "example.com/b"}}},
+		externals: []externalClass{{name: "example.com/a/x", dependencyID: 2}},
+		nothing:   []nothingToProbe{{name: "example.com/p/doc.go", references: []string{"example.com/c"}}},
+	}
+	m := pbtest.MustParse(mf.marshal())
+	if c := m.Msgs(11); len(c) != 1 || c[0].Uint(1) != 3 || !slices.Equal(c[0].Strs(2), []string{"example.com/a", "example.com/b"}) {
+		t.Errorf("class references %v", c)
+	}
+	if e := m.Msgs(12); len(e) != 1 || e[0].Str(1) != "example.com/a/x" || e[0].Uint(2) != 2 || !e[0].Has(2) || e[0].Has(3) {
+		t.Errorf("external classes %v", e)
+	}
+	if n := m.Msgs(26); len(n) != 1 || n[0].Str(1) != "example.com/p/doc.go" || !slices.Equal(n[0].Strs(2), []string{"example.com/c"}) {
+		t.Errorf("nothing to probe %v", n)
 	}
 }
