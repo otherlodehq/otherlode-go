@@ -501,10 +501,13 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 			t.Errorf("%s: a main that is no test binary got the warning:\n%s", name, out)
 		}
 		col, url := newCollector(t)
-		if res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "GOCOVERDIR="+t.TempDir()), "exit"); res.code != 0 || res.out != "3\n" {
+		res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "GOCOVERDIR="+t.TempDir()), "exit")
+		if res.code != 0 || res.out != "3\n" || res.took > 2*time.Second {
 			t.Fatalf("%s: run %+v", name, res)
 		}
-		_ = col
+		if got := col.snapshot(); len(got) != 0 {
+			t.Errorf("%s: a main that exited sent %d payloads", name, len(got))
+		}
 		return
 	}
 	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test sends no final flush", reason} {
