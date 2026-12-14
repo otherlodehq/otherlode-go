@@ -146,7 +146,45 @@ func (PartB) B() string { return "b" }
 
 func CallAB(x AB) string { return x.A() + x.B() }
 
+type I4u interface{ gensrc.Namer }
+
+type W4u struct{ I4u }
+
+type W2u struct{ W4u }
+
+type H4u struct{}
+
+func (H4u) Name9() string { return "h4u" }
+
+type E4 interface {
+	error
+	Code() int
+}
+
+type WE struct{ E4 }
+
+type HE struct{}
+
+func (HE) Error() string { return "he" }
+func (HE) Code() int     { return 1 }
+
+type GW[T any] struct {
+	I4u
+	v T
+}
+
+func CallW4u(w W4u) string           { return w.Name9() }
+func CallW4uPtr(w *W4u) string       { return w.Name9() }
+func CallW2u(w W2u) string           { return w.Name9() }
+func CallWE(w WE) string             { return w.Error() }
+func CallGW(w GW[int]) func() string { return w.Name9 }
+
 func Run2(ab AB) {
+	CallW4u(W4u{H4u{}})
+	CallW4uPtr(&W4u{H4u{}})
+	CallW2u(W2u{W4u{H4u{}}})
+	CallWE(WE{HE{}})
+	CallGW(GW[int]{I4u: H4u{}})
 	var bx Box[S5]
 	bx.Show()
 	Show(S1{})

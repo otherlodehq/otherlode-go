@@ -120,6 +120,10 @@ func checkFixtureEdges(t *testing.T, w *wireRun) {
 	has(file, "Constrained[...]", sentEdge{m + ".Twin", "Quiet", "func() string", false, false})
 	has(file, "CallSrc", sentEdge{m + ".IntSrc", "Next", "func() int", true, false})
 	has(file, "CallPair", sentEdge{m + ".StrPair", "Put", "func(string, []byte) bool", true, false})
+	for _, caller := range []string{"CallW4u", "CallW4uPtr", "CallW2u", "CallGW"} {
+		has(file, caller, sentEdge{m + ".I4u", "Name9", "func() string", true, caller == "CallGW"})
+	}
+	has(file, "CallWE", sentEdge{m + ".E4", "Error", "func() string", true, false})
 	has(file, "CallAB", sentEdge{m + ".PartA", "A", "func() string", false, false})
 	has(file, "CallAB", sentEdge{m + ".PartB", "B", "func() string", false, false})
 	has(file, "Run", sentEdge{m + ".Spelled", "Put", "func(example.com/edges/iface.Bytes, int32) interface{}", false, false})
@@ -174,6 +178,8 @@ func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFi
 		{"example.com/edges/iface.Applier", "example.com/edges/iface.Apply"},
 		{"example.com/edges/iface.Counter", "example.com/edges/iface.IntSource"},
 		{"example.com/edges/iface.Base", "example.com/edges/iface.Pinger"},
+		{"example.com/edges/iface.H4u", "example.com/edges/iface.I4u"},
+		{"example.com/edges/iface.HE", "example.com/edges/iface.E4"},
 	} {
 		if !obs.listed[want] {
 			t.Errorf("%s does not list %s", want[0], want[1])
@@ -198,7 +204,7 @@ func checkCallsOnTypeParameters(t *testing.T, w *wireRun, prog *implcheck.Progra
 	}{
 		{probeKey{file, "Show[...]"}, "String", stringer, 4},
 		{probeKey{file, "Show3[...]"}, "String", stringer, 4},
-		{probeKey{file, "ShowErr[...]"}, "Error", errorI, 1},
+		{probeKey{file, "ShowErr[...]"}, "Error", errorI, 2},
 		{probeKey{m + ".Box", "Show"}, "String", stringer, 4},
 		{probeKey{file, "Show2[...]"}, "String", num, 1},
 	} {
@@ -207,6 +213,13 @@ func checkCallsOnTypeParameters(t *testing.T, w *wireRun, prog *implcheck.Progra
 			n, ok := T.(*types.Named)
 			if !ok || n.Obj().Pkg().Path() != m || !(types.Implements(T, c.in) || types.Implements(types.NewPointer(T), c.in)) {
 				continue
+			}
+			if sel := types.NewMethodSet(types.NewPointer(T)).Lookup(nil, c.method); sel != nil {
+				if f, ok := sel.Obj().(*types.Func); ok {
+					if _, abstract := f.Type().(*types.Signature).Recv().Type().Underlying().(*types.Interface); abstract {
+						continue
+					}
+				}
 			}
 			found++
 			class := m + "." + n.Obj().Name()
