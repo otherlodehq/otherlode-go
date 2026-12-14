@@ -114,8 +114,12 @@ func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind) (manifest.Edge, b
 	case *types.Named:
 		e.Owner = pkg.Path() + "." + t.Obj().Name()
 		e.Form = manifest.FormMethod
+		e.Generic = e.Generic || t.TypeParams().Len() > 0
 		if _, ok := t.Underlying().(*types.Interface); ok {
 			e.Form = manifest.FormInterface
+			if t.Obj().Parent() != pkg.Scope() || t.TypeParams().Len() > 0 {
+				e.Form = manifest.FormUnnamed
+			}
 		}
 	case *types.Interface:
 		e.Form = manifest.FormUnnamed

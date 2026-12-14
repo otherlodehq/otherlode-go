@@ -334,6 +334,33 @@ func TestNoEdgeFromCodeTheCompilerDrops(t *testing.T) {
 	}
 }
 
+const unnamedSrc = `package p
+
+type G[T any] interface{ M(T) }
+
+func local() {
+	type l interface{ N() }
+	var x l
+	x.N()
+}
+
+func generic(g G[int]) { g.M(1) }
+`
+
+func TestAnInterfaceTheServerCannotNameGetsAnUnnamedEdge(t *testing.T) {
+	m := edgesOf(t, unnamedSrc, Options{})
+	file := edgesPath + "/p.go"
+	for method, want := range map[string]string{
+		"local":   "CALL unnamed example.com/p.l N func()/0",
+		"generic": "CALL unnamed example.com/p.G M func(T) generic/1",
+	} {
+		got := edgeLines(probe(t, m, file, method))
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s: got %q, want %q", method, got, want)
+		}
+	}
+}
+
 func TestCallbackThroughAPackageVariableHasNoCaller(t *testing.T) {
 	m := edgesOf(t, edgesSrc, Options{})
 	for _, c := range m.Classes {
