@@ -32,3 +32,11 @@ A test binary that reports as a production run makes its package a production se
 
 - Every unnamed test package is a service of its own. A service that only test runs reach is not listed and makes no claim.
 - A test that starts its own binary again, the helper-process pattern, starts a second process on the same instance. Its counts are a run of their own, since a run is one process.
+
+## Amended on 2026-12-15: what a test process prints
+
+Decided in the chunk 8 build review. The advisor's rule of no added output under the default settings stands, and the build showed what it covers.
+
+- **Delivery warnings.** In a test binary the runtime prints a delivery warning, scheduled or final, only when `OTHERLODE_EXPORT_URL` is set. With the default URL a test run that cannot deliver is missing on the server, which is visible.
+- **What still prints.** A setting the runtime rejects still warns, and so does an endpoint module that turned itself off. Neither is the default case.
+- **A binary built without the tool.** When the runtime finds no table and the main package's import path ends in `.test`, it stays off and prints nothing, so plain `go test` with the blank import is quiet. A production main whose import path ends in `.test` gets the same treatment: the agent is off and the instance is missing, as for any fatal problem, but it prints no error.

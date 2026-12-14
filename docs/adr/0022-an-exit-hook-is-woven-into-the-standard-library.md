@@ -32,3 +32,12 @@ The runtime flushes on a timer, so a short test sends nothing. A hook after `m.R
 - Hooks run in reverse order of `Add`. Hooks that `-cover` adds after the runtime starts run first.
 - With the endpoint unreachable and connections dropped, a test process can take up to 10 seconds longer to exit.
 - A patch release that changes a matched body turns the final flush off until a release of the tool reads it.
+
+## Amended on 2026-12-15: the seam is always added
+
+Decided in the chunk 8 build review, after a `-coverpkg=all` build failed to link. The compiler receives a coverage-rewritten `hooks.cover.go` there, so the bodies do not match.
+
+- **The exithook compile always adds the seam file.** When the bodies match, the seam pushes the real `Add`. Otherwise it adds a stamp that adds no hook and records why in the package archive. The main compile never reads `GOROOT` to decide, so the two compiles cannot disagree.
+- **The link reports the stamp.** For a test binary, the link reads the reason from the exithook archive and warns that the binary sends no final flush. A production binary's link says nothing, since it registers no hook.
+- **At exit, the hook stops a scheduled send that is retrying,** so the exit never waits on a backoff.
+- **A `-coverpkg=all` build gets no final flush.** Its periodic flush still runs.
