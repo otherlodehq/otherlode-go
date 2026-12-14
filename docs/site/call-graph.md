@@ -28,11 +28,15 @@ A creation edge reaches its target the way a call does. A closure's own referenc
 
 ## Calls through interfaces
 
-A call through an interface reaches every method in your code that could run. The agent sends, for each type, the interfaces whose methods it declares. An interface call then reaches the method of each such type with the same name and the same signature. A type counts when its method set, including the pointer receiver's methods and the methods it promotes from embedded types, covers the interface. The edge names the type that declares the method body.
+A call through an interface declared in your include rules reaches every method in your code that could run. The agent sends, for each type, the interfaces whose methods it declares. An interface call then reaches the method of each such type with the same name and the same signature. A type counts when its method set, including the pointer receiver's methods and the methods it promotes from embedded types, covers the interface. The edge names the type that declares the method body.
 
 The agent lists every interface the type checker finds for a type, and some more. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
 
-A call through an anonymous interface, a function-local interface or a type constraint has no name to list. The agent sends an edge to every method in your code with the same name and a matching signature. A generic interface matches by name and parameter count. These edges can name more methods than the call can reach.
+A call through an interface with no name to list, or that no type in your code implements, sends an edge to every method in your code with the same name and a matching signature. That covers an anonymous interface, a function-local interface, a generic interface, and a named interface that only code outside your include rules makes a type satisfy. A signature matches when its parameter types and result types are equal. When either signature holds a type parameter, it matches when the parameter count, the result count and the variadic form are equal. These edges can name more methods than the call can reach.
+
+A method called on a value of a type-parameter type sends an edge in the same way, unless a named interface in your code declares the method and so lists its implementers. That covers a constraint written inline, a constraint with a type term, such as `~int`, and a constraint from outside your include rules, such as `fmt.Stringer` or `error`.
+
+A call through an interface declared outside your include rules, such as `io.Writer`, sends no edge. The methods that call can reach get their caller from the conversion that put the value behind the interface.
 
 ## Values converted to an interface
 
