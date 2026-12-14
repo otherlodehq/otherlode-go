@@ -10,17 +10,22 @@ import (
 func (w *weaver) edges() {
 	for _, t := range w.targets {
 		var body *ast.BlockStmt
+		var sig *types.Signature
 		switch n := t.node.(type) {
 		case *ast.FuncDecl:
 			body = n.Body
+			sig, _ = w.info.Defs[n.Name].Type().(*types.Signature)
 		case *ast.FuncLit:
 			body = n.Body
+			sig, _ = w.info.Types[n].Type.(*types.Signature)
 		}
-		w.m.Classes[t.class].Probes[t.probe].Edges = w.edgesIn(body)
+		p := &w.m.Classes[t.class].Probes[t.probe]
+		p.Edges, p.Converted = w.edgesIn(body, sig)
 	}
 }
 
-func (w *weaver) edgesIn(body *ast.BlockStmt) []manifest.Edge {
+func (w *weaver) edgesIn(body *ast.BlockStmt, sig *types.Signature) ([]manifest.Edge, []manifest.Converted) {
+	conv := &converter{w: w, sig: sig, seen: map[manifest.Converted]bool{}}
 	var out []manifest.Edge
 	seen := map[manifest.Edge]bool{}
 	called := map[ast.Node]bool{}
@@ -39,11 +44,12 @@ func (w *weaver) edgesIn(body *ast.BlockStmt) []manifest.Edge {
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n.(type) {
-		case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr, *ast.Ident:
+		case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr, *ast.Ident, *ast.AssignStmt, *ast.ReturnStmt, *ast.CompositeLit, *ast.SendStmt, *ast.BinaryExpr, *ast.SwitchStmt, *ast.IndexExpr, *ast.RangeStmt, *ast.ValueSpec:
 			if !w.live[n] {
 				return false
 			}
 		}
+		conv.node(n)
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			if t, ok := w.lits[n]; ok {
@@ -65,30 +71,30 @@ func (w *weaver) edgesIn(body *ast.BlockStmt) []manifest.Edge {
 			selector[n.Sel] = true
 			if sel := w.info.Selections[n]; sel != nil {
 				if f, ok := sel.Obj().(*types.Func); ok {
-					add(w.callee(f, kind(n)))
+					add(w.callee(f, kind(n), sel.Recv()))
 				}
 			} else if x, ok := ast.Unparen(n.X).(*ast.Ident); ok {
 				if _, ok := w.info.Uses[x].(*types.PkgName); ok {
 					if f, ok := w.info.Uses[n.Sel].(*types.Func); ok {
-						add(w.callee(f, kind(n)))
+						add(w.callee(f, kind(n), nil))
 					}
 				}
 			}
 		case *ast.Ident:
 			if f, ok := w.info.Uses[n].(*types.Func); ok && !selector[n] {
-				add(w.callee(f, kind(n)))
+				add(w.callee(f, kind(n), nil))
 			}
 		}
 		return true
 	})
-	return out
+	return out, conv.out
 }
 
-func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind) (manifest.Edge, bool) {
+func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind, static types.Type) (manifest.Edge, bool) {
 	f = f.Origin()
 	pkg := f.Pkg()
-	if pkg == nil || (pkg.Path() != w.o.Path && !(w.o.InRules != nil && w.o.InRules(pkg.Path()))) {
-		return manifest.Edge{}, false
+	if pkg == nil || !w.inScope(pkg.Path()) {
+		return w.staticInterfaceEdge(f, kind, static)
 	}
 	sig := f.Type().(*types.Signature)
 	e := manifest.Edge{
@@ -128,5 +134,37 @@ func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind) (manifest.Edge, b
 		e.Form = manifest.FormUnnamed
 		e.Owner = types.TypeString(t, func(p *types.Package) string { return p.Path() })
 	}
+	if e.Form == manifest.FormUnnamed {
+		e.Sig = canonSig(f.Name(), pkg, sig)
+	}
 	return e, true
+}
+
+func (w *weaver) staticInterfaceEdge(f *types.Func, kind manifest.EdgeKind, static types.Type) (manifest.Edge, bool) {
+	sig := f.Type().(*types.Signature)
+	if sig.Recv() == nil || static == nil {
+		return manifest.Edge{}, false
+	}
+	if _, ok := sig.Recv().Type().Underlying().(*types.Interface); !ok {
+		return manifest.Edge{}, false
+	}
+	if tp, ok := types.Unalias(static).(*types.TypeParam); ok {
+		static = tp.Constraint()
+	}
+	static = types.Unalias(static)
+	if p, ok := static.(*types.Pointer); ok {
+		static = types.Unalias(p.Elem())
+	}
+	n, ok := static.(*types.Named)
+	if !ok || n.TypeParams().Len() > 0 || n.TypeArgs().Len() > 0 {
+		return manifest.Edge{}, false
+	}
+	obj := n.Obj()
+	if _, ok := n.Underlying().(*types.Interface); !ok || obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() || !w.inScope(obj.Pkg().Path()) {
+		return manifest.Edge{}, false
+	}
+	return manifest.Edge{
+		Kind: kind, Form: manifest.FormInterface, Name: f.Name(), Arity: sig.Params().Len(),
+		Owner: w.className(obj), Descriptor: descriptor(sig, map[string]string{}),
+	}, true
 }

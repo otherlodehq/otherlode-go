@@ -179,7 +179,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 			return nil, fmt.Errorf("%s: identifier %s starts with %s, which the weave reserves", o.Fset.Position(clash.Pos()), clash.Name, Prefix)
 		}
 	}
-	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Instances: map[*ast.Ident]types.Instance{}}
 	conf := types.Config{Importer: o.Importer, GoVersion: o.GoVersion}
 	pkg, err := conf.Check(o.Path, o.Fset, files, info)
 	if err != nil {
@@ -464,10 +464,11 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 
 func (w *weaver) reach(n ast.Node) {
 	switch n := n.(type) {
-	case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr:
+	case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr, *ast.AssignStmt, *ast.ReturnStmt, *ast.CompositeLit, *ast.SendStmt, *ast.BinaryExpr, *ast.SwitchStmt, *ast.IndexExpr, *ast.RangeStmt, *ast.ValueSpec:
 		w.live[n] = true
 	case *ast.Ident:
-		if _, ok := w.info.Uses[n].(*types.Func); ok {
+		_, instance := w.info.Instances[n]
+		if _, ok := w.info.Uses[n].(*types.Func); ok || instance {
 			w.live[n] = true
 		}
 	}

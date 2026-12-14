@@ -107,7 +107,8 @@ func (w *weaver) methodSets() {
 		if n, ok := c.t.(*types.Named); ok {
 			under = n.Underlying()
 		}
-		ty.Reach = slices.DeleteFunc(w.reachOf(under), func(s string) bool { return s == c.class })
+		reach, _ := w.reachOf(under)
+		ty.Reach = slices.DeleteFunc(reach, func(s string) bool { return s == c.class })
 		if len(ty.Methods) > 0 || len(ty.Reach) > 0 {
 			w.m.Types = append(w.m.Types, ty)
 		}
@@ -152,10 +153,10 @@ type leafWalk struct {
 
 const maxLeafDepth = 40
 
-func (w *weaver) reachOf(t types.Type) []string {
+func (w *weaver) reachOf(t types.Type) ([]string, bool) {
 	l := leafWalk{w: w, seen: map[types.Type]bool{}, have: map[string]bool{}}
 	l.walk(t, 0)
-	return l.out
+	return l.out, l.params
 }
 
 func (l *leafWalk) walk(t types.Type, depth int) {

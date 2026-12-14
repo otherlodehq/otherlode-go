@@ -85,7 +85,8 @@ type InterfaceMethod struct {
 // Converted is a type that a function turns into an interface value or
 // passes as a type argument. Type is the class of a named type inside the
 // include rules. Via is the import path of the generic that took it as a
-// type argument and is empty for a conversion.
+// type argument when that generic is inside the include rules, and empty
+// for a conversion or a generic outside them.
 type Converted struct {
 	Type string
 	Via  string
