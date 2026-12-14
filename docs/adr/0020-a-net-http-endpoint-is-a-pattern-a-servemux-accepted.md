@@ -62,3 +62,13 @@ When the binary links gin, chi, echo, gorilla/mux or grpc-go, the run reports a 
 - A caller that calls `Handler` and then `ServeHTTP` counts a request twice, and a lookup with no call counts once. Counting too much never makes a route read never called.
 - Merged patterns count the union, and a merged endpoint whose registrations disagree has no handler.
 - A Go marker claims less than a Java marker: a binary that uses gRPC only as a client links grpc-go and reports its marker.
+
+## Amended on 2026-12-14: settled while building it
+
+- **A mux `net/http` builds for itself declares nothing.** `CrossOriginProtection` keeps its bypass patterns on a private `ServeMux` and looks them up with `Handler`. A registration whose call into `ServeMux` comes from `net/http` itself declares nothing and is never counted. The package-level `Handle` and `HandleFunc` onto `DefaultServeMux` are the adopter's registrations, and their caller is the registrant. Otherwise every bypass pattern would read never called, and a real route sharing its identity would lose its handler.
+- **An answer is what the record sends.** A slot dedupes registrations on the handler and the registrant package, not on the function that registered it, so many registering functions in one package are one answer.
+- **A handler name the weaver cannot confirm is an inlined copy.** Go 1.26 names a closure that inlining copied after the function it was copied into. A name that is not a function, a closure of one, a method value or a closure of a method on a type the weaver saw is read as such a copy: its class is the file it is in, with no method.
+- **A test binary names the package under test.** A directory shared with an external `_test` package maps to the package under test.
+- **The framework name is `net-http`, the endpoint id is the slot, and there are 8192 slots.** Marker ids are `go-gin`, `go-chi`, `go-echo`, `go-gorilla-mux` and `go-grpc`, each sent when the binary links that framework's own import path.
+- **A build that covers `net/http`,** such as `-coverpkg=all`, hands the compiler rewritten files, so the weave does not match and the module reports `HOOK_UNMATCHED`.
+- **Follow-up.** Go unescapes a pattern's literal segments, so `/caf%C3%A9` and `/café` are one pattern to Go but two identities here.
