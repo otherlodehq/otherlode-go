@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0019
 ---
 
 # Probes are woven into the source at build time, through `-toolexec`
@@ -21,3 +21,7 @@ Adopting the Go agent is therefore a rebuild, not a restart flag.
 
 - `go build` takes one `-toolexec`. OpenTelemetry's `otelc` and Datadog's Orchestrion use the same slot, so working alongside them needs its own design (ADR 0007).
 - The tool must be built with the build's Go release or a newer one. `go/importer` from go1.26.11 panics on go1.27.5 export data, and go1.26's `go/types` rejects files that need go1.27. The tool catches the panic and stops with an error naming both releases.
+
+## Amended on 2026-12-14: `net/http` is woven for endpoints
+
+ADR 0019 weaves `net/http` though it lies outside the include rules. Its functions get no probes: the weave adds only what declares and counts endpoints. An endpoint hit is a field load, a bounds check and an increment, not one instruction.

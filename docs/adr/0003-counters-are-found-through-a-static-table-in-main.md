@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0018 and ADR 0019
 ---
 
 # Counters are found through a static table in `main`, and nothing registers at init
@@ -18,3 +18,7 @@ Go orders package inits by a topological sort with lexical priority, and gc give
 ## Consequences
 
 - Two things this rests on come from gc and its linker, not the spec: an init task only for a package with init work, and a linkname check only for standard-library symbols. A canary test checks both on each supported Go release.
+
+## Amended on 2026-12-14: the table reaches `net/http`'s endpoint data
+
+The table in `main` also reaches the data the woven `net/http` holds for endpoints (ADR 0019). The linker refuses a linkname reference to a standard-library symbol that its package does not push, so the woven file pushes each one with `//go:linkname`. The data is zero-valued static variables, so `net/http` gains no init work.
