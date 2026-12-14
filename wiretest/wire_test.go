@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	pb "buf.build/gen/go/otherlode/otherlode/protocolbuffers/go/otherlode/v1"
 	"go.otherlode.dev/collector/ingest"
+	"go.otherlode.dev/go/internal/wiredec"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -717,5 +719,65 @@ func TestCallEdgesPassTheCollector(t *testing.T) {
 		if !slices.Equal(got, w) {
 			t.Errorf("%s: edges %q, want %q", method, got, w)
 		}
+	}
+}
+
+func TestOutsideCallersPassTheCollectorAndTheDecoder(t *testing.T) {
+	s := runFixture(t, "outside", "example.com/outside", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	if m.GetCallEdgesRecorded() {
+		t.Error("manifest sets call_edges_recorded")
+	}
+	type label struct {
+		kind pb.OutsideCallerKind
+		name string
+	}
+	got := map[string]label{}
+	for _, p := range m.GetProbes() {
+		if oc := p.GetOutsideCaller(); oc != nil {
+			if p.GetKind() != pb.ProbeKind_METHOD {
+				t.Errorf("probe of kind %v carries an outside caller", p.GetKind())
+			}
+			got[p.GetClassName()+" "+p.GetMethodName()] = label{oc.GetKind(), oc.GetTypeName()}
+		}
+	}
+	want := map[string]label{
+		"example.com/outside.Loud String":   {pb.OutsideCallerKind_OVERRIDES_METHOD, "fmt.Stringer"},
+		"example.com/outside/main.go held":  {pb.OutsideCallerKind_PACKAGE_VARIABLE, "example.com/outside.Hold"},
+		"example.com/outside/main.go blank": {pb.OutsideCallerKind_PACKAGE_VARIABLE, ""},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("labels %v, want %v", got, want)
+	}
+	raws := 0
+	for _, r := range s.raws {
+		if r.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		raws++
+		dec, err := wiredec.DecodeManifest(r.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := map[string]label{}
+		for _, p := range dec.Msgs(3) {
+			if oc := p.Msg(27); oc != nil {
+				decoded[p.Str(4)+" "+p.Str(5)] = label{pb.OutsideCallerKind(oc.Int(1)), oc.Str(2)}
+			}
+		}
+		if !maps.Equal(decoded, want) {
+			t.Errorf("the decoder read %v, want %v", decoded, want)
+		}
+		if dec.Has(28) {
+			t.Error("the decoder reads call_edges_recorded")
+		}
+	}
+	if raws == 0 {
+		t.Fatal("no manifest body arrived")
 	}
 }

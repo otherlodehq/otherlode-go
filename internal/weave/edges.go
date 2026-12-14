@@ -20,12 +20,15 @@ func (w *weaver) edges() {
 			sig, _ = w.info.Types[n].Type.(*types.Signature)
 		}
 		p := &w.m.Classes[t.class].Probes[t.probe]
-		p.Edges, p.Converted = w.edgesIn(body, sig)
+		p.Edges, p.Converted = w.edgesIn(body, sig, nil)
 	}
 }
 
-func (w *weaver) edgesIn(body *ast.BlockStmt, sig *types.Signature) ([]manifest.Edge, []manifest.Converted) {
+func (w *weaver) edgesIn(body ast.Node, sig *types.Signature, pre func(*converter)) ([]manifest.Edge, []manifest.Converted) {
 	conv := &converter{w: w, sig: sig, seen: map[manifest.Converted]bool{}}
+	if pre != nil {
+		pre(conv)
+	}
 	var out []manifest.Edge
 	seen := map[manifest.Edge]bool{}
 	called := map[ast.Node]bool{}

@@ -31,6 +31,7 @@ type classState struct {
 	probes     []manifest.Probe
 	interfaces []string
 	edges      [][]wireEdge
+	outside    []outsideCaller
 	references []string
 	slots      []slot
 	counters   []uint64
@@ -102,6 +103,11 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 			decoded[i], decodeErr[i] = manifest.Decode(*e.manifest)
 		}
 	}
+	for i, e := range t.entries {
+		if p := decoded[i]; p == nil || p.Skip != "" {
+			r.skipPackage(e.path)
+		}
+	}
 	r.indexPackages(decoded)
 	for i, e := range t.entries {
 		if e.manifest == nil || *e.manifest == "" {
@@ -131,6 +137,7 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		}
 		r.addPackage(p, counters, started)
 	}
+	r.dropEdgesToUndeclaredClasses()
 	r.callees = nil
 	if n := r.edges.unresolved; n > 0 {
 		warn(strconv.Itoa(n) + " call edges name a function the manifests do not declare, so they are not reported")
@@ -193,6 +200,8 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 		}
 		r.callees.link()
 		cs.interfaces = r.callees.interfaceNames(c.Name)
+		cs.outside = r.callees.outsideOf(c)
+		r.edges.unlabelled = r.callees.unlabelled
 		sentBefore := r.edges.sent
 		for _, pr := range c.Probes {
 			cs.edges = append(cs.edges, r.resolveEdges(pr))
@@ -277,6 +286,9 @@ func locations(c *classState) []probeLocation {
 			l.kind, l.line, l.branchIndex, l.branchKey, l.siteIndex = kindBranch, int32(st.Line), int32(o.Branch), o.Key, int32(st.Index)
 		} else {
 			l.lambda, l.static, l.paramNames, l.sites, l.references = p.Lambda, p.Static, p.ParamNames, p.Sites, p.References
+			if s.probe < len(c.outside) {
+				l.outside = c.outside[s.probe]
+			}
 			if s.probe < len(c.edges) {
 				l.calls = c.edges[s.probe]
 			}
@@ -299,6 +311,9 @@ func weight(c *classState) (bytes, elements int) {
 		elements += 1 + len(p.ParamNames) + len(p.References)
 		if i < len(c.edges) {
 			elements += len(c.edges[i])
+		}
+		if i < len(c.outside) && c.outside[i].kind != 0 {
+			elements++
 		}
 		for _, st := range p.Sites {
 			elements += 1 + len(st.Condition)

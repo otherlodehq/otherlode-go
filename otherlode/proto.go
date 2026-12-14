@@ -81,6 +81,7 @@ type probeLocation struct {
 	generated   bool
 	references  []string
 	calls       []wireEdge
+	outside     outsideCaller
 }
 
 type classLocation struct {
@@ -253,6 +254,12 @@ func (m *probeManifest) marshal() []byte {
 			e.bool(22, p.static)
 			for _, n := range p.paramNames {
 				e.always(23, n)
+			}
+			if p.outside.kind != 0 {
+				e.msg(27, func(e *enc) {
+					e.varint(1, p.outside.kind)
+					e.str(2, p.outside.typeName)
+				})
 			}
 			for _, c := range p.calls {
 				e.msg(14, func(e *enc) {

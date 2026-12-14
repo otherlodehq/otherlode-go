@@ -68,6 +68,7 @@ type compileCfg struct {
 	out       string
 	std       bool
 	race      bool
+	symabis   bool
 	cover     bool
 	trimpath  bool
 	files     []int
@@ -101,6 +102,11 @@ func parseCompile(args []string) compileCfg {
 			c.std = true
 		case a == "-race":
 			c.race = true
+		case a == "-symabis":
+			c.symabis = true
+			next()
+		case strings.HasPrefix(a, "-symabis="):
+			c.symabis = true
 		case a == "-coveragecfg" || strings.HasPrefix(a, "-coveragecfg="):
 			c.cover = true
 		case !strings.HasPrefix(a, "-") && strings.HasSuffix(a, ".go"):

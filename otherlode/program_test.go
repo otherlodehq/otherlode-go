@@ -66,7 +66,7 @@ func loadProgram(t *testing.T, dir string, env []string, rules func(listed map[s
 			}
 			return os.Open(f)
 		})
-		res, err := weave.Weave(in, weave.Options{Path: lp.ImportPath, ScopedRanges: p.GoVersion >= "go1.27", GoVersion: p.GoVersion, Fset: wfset, Importer: imp,
+		res, err := weave.Weave(in, weave.Options{Path: lp.ImportPath, ScopedRanges: p.GoVersion >= "go1.27", GoVersion: p.GoVersion, Assembly: len(lp.SFiles) > 0, Fset: wfset, Importer: imp,
 			InRules: p.rules, Std: func(s string) bool { return std[s] }})
 		if err != nil {
 			failed++

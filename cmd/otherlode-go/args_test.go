@@ -31,6 +31,25 @@ func TestParseCompile(t *testing.T) {
 	}
 }
 
+func TestParseCompileSeesAssemblyByItsSymabisFlag(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+		n    int
+	}{
+		{"no assembly", []string{"-p", "a", "-complete", "/src/a.go"}, false, 1},
+		{"symabis with its file", []string{"-p", "a", "-symabis", "/w/b001/symabis", "-asmhdr", "/w/b001/go_asm.h", "/src/a.go"}, true, 1},
+		{"symabis with an equals sign", []string{"-p", "a", "-symabis=/w/b001/symabis", "/src/a.go"}, true, 1},
+		{"a file that ends in .go after the flag", []string{"-p", "a", "-symabis", "/w/b001/x.go", "/src/a.go"}, true, 1},
+	} {
+		got := parseCompile(c.args)
+		if got.symabis != c.want || len(got.files) != c.n {
+			t.Errorf("%s: symabis %v with %d files, want %v with %d: %+v", c.name, got.symabis, len(got.files), c.want, c.n, got)
+		}
+	}
+}
+
 func TestParseCompileSeesATrimpathBuild(t *testing.T) {
 	for _, c := range []struct {
 		name, value string

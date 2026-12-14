@@ -263,7 +263,7 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 	major, minor := compilerRelease(toolPath)
 	res, err := safeWeave(inputs, weave.Options{
 		Path: path, Race: c.race, ScopedRanges: major > 1 || minor >= 27,
-		GoVersion: c.lang, Fset: fset, Importer: imp,
+		GoVersion: c.lang, Assembly: c.symabis, Fset: fset, Importer: imp,
 		InRules: r.match, Std: stdChecker(toolPath),
 	}, major, minor)
 	if err != nil {

@@ -11,7 +11,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 8
+const Version = 9
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -37,6 +37,32 @@ type Package struct {
 	// Interfaces lists the method sets of the named interfaces the package
 	// declares or its code names.
 	Interfaces []Interface
+	// Assembly is set when the package's compile took assembly files.
+	Assembly bool
+	// Linknames lists the package's //go:linkname directives that name a
+	// function.
+	Linknames []Linkname
+	// InitRefs lists, in initialisation order, what the initialisers of the
+	// package's variables refer to.
+	InitRefs []InitRef
+}
+
+// Linkname is one //go:linkname directive. Local is the probe name of the
+// package-level function with a body that it names, and empty otherwise.
+// Target is the directive's second operand, and empty when it has none.
+type Linkname struct {
+	Local  string
+	Target string
+}
+
+// InitRef is what the initialiser of one package-level variable refers to.
+// Var is the variable's import path, a dot and its name, and empty for the
+// blank identifier. Edges holds the functions and methods the initialiser
+// names, and Converted the types it converts to an interface.
+type InitRef struct {
+	Var       string
+	Edges     []Edge
+	Converted []Converted
 }
 
 // DynamicDecl is the Decl of a method that a type has through an embedded
@@ -320,24 +346,8 @@ func Encode(p *Package) string {
 				w.str(n)
 			}
 			w.strs(pr.References)
-			w.uint(uint64(len(pr.Edges)))
-			for _, e := range pr.Edges {
-				w.uint(uint64(e.Kind))
-				w.uint(uint64(e.Form))
-				w.bool(e.Generic)
-				w.uint(uint64(e.Arity))
-				w.uint(uint64(index[e.Owner]))
-				w.uint(uint64(index[e.Name]))
-				w.uint(uint64(index[e.Descriptor]))
-				if e.Form == FormUnnamed {
-					w.uint(uint64(index[e.Sig]))
-				}
-			}
-			w.uint(uint64(len(pr.Converted)))
-			for _, c := range pr.Converted {
-				w.uint(uint64(index[c.Type]))
-				w.uint(uint64(index[c.Via]))
-			}
+			w.edges(pr.Edges, index)
+			w.converted(pr.Converted, index)
 			w.uint(uint64(len(pr.Sites)))
 			for _, st := range pr.Sites {
 				w.site(st)
@@ -379,7 +389,43 @@ func Encode(p *Package) string {
 			w.uint(uint64(index[m.Descriptor]))
 		}
 	}
+	w.bool(p.Assembly)
+	w.uint(uint64(len(p.Linknames)))
+	for _, l := range p.Linknames {
+		w.str(l.Local)
+		w.str(l.Target)
+	}
+	w.uint(uint64(len(p.InitRefs)))
+	for _, ref := range p.InitRefs {
+		w.uint(uint64(index[ref.Var]))
+		w.edges(ref.Edges, index)
+		w.converted(ref.Converted, index)
+	}
 	return string(w.b)
+}
+
+func (w *writer) edges(es []Edge, index map[string]int) {
+	w.uint(uint64(len(es)))
+	for _, e := range es {
+		w.uint(uint64(e.Kind))
+		w.uint(uint64(e.Form))
+		w.bool(e.Generic)
+		w.uint(uint64(e.Arity))
+		w.uint(uint64(index[e.Owner]))
+		w.uint(uint64(index[e.Name]))
+		w.uint(uint64(index[e.Descriptor]))
+		if e.Form == FormUnnamed {
+			w.uint(uint64(index[e.Sig]))
+		}
+	}
+}
+
+func (w *writer) converted(cs []Converted, index map[string]int) {
+	w.uint(uint64(len(cs)))
+	for _, c := range cs {
+		w.uint(uint64(index[c.Type]))
+		w.uint(uint64(index[c.Via]))
+	}
 }
 
 func stringTable(p *Package) ([]string, map[string]int) {
@@ -391,21 +437,28 @@ func stringTable(p *Package) ([]string, map[string]int) {
 			table = append(table, s)
 		}
 	}
-	for _, c := range p.Classes {
-		for _, pr := range c.Probes {
-			for _, e := range pr.Edges {
-				add(e.Owner)
-				add(e.Name)
-				add(e.Descriptor)
-				if e.Form == FormUnnamed {
-					add(e.Sig)
-				}
-			}
-			for _, c := range pr.Converted {
-				add(c.Type)
-				add(c.Via)
+	addEdges := func(es []Edge, cs []Converted) {
+		for _, e := range es {
+			add(e.Owner)
+			add(e.Name)
+			add(e.Descriptor)
+			if e.Form == FormUnnamed {
+				add(e.Sig)
 			}
 		}
+		for _, c := range cs {
+			add(c.Type)
+			add(c.Via)
+		}
+	}
+	for _, c := range p.Classes {
+		for _, pr := range c.Probes {
+			addEdges(pr.Edges, pr.Converted)
+		}
+	}
+	for _, ref := range p.InitRefs {
+		add(ref.Var)
+		addEdges(ref.Edges, ref.Converted)
 	}
 	for _, t := range p.Types {
 		add(t.Class)
@@ -457,12 +510,7 @@ func Decode(s string) (*Package, error) {
 				pr.ParamNames = append(pr.ParamNames, r.str())
 			}
 			pr.References = r.strs()
-			for k := r.count(); k > 0; k-- {
-				pr.Edges = append(pr.Edges, r.edge(table))
-			}
-			for k := r.count(); k > 0; k-- {
-				pr.Converted = append(pr.Converted, Converted{Type: r.tstr(table), Via: r.tstr(table)})
-			}
+			pr.Edges, pr.Converted = r.edges(table), r.converted(table)
 			if r.err == nil && pr.Counter >= p.Counters {
 				return nil, fmt.Errorf("probe %s counter %d of %d", pr.Method, pr.Counter, p.Counters)
 			}
@@ -518,6 +566,15 @@ func Decode(s string) (*Package, error) {
 			i.Methods = append(i.Methods, InterfaceMethod{Name: r.tstr(table), Sig: r.tstr(table), Descriptor: r.tstr(table)})
 		}
 		p.Interfaces = append(p.Interfaces, i)
+	}
+	p.Assembly = r.bool()
+	for n := r.count(); n > 0; n-- {
+		p.Linknames = append(p.Linknames, Linkname{Local: r.str(), Target: r.str()})
+	}
+	for n := r.count(); n > 0; n-- {
+		ref := InitRef{Var: r.tstr(table)}
+		ref.Edges, ref.Converted = r.edges(table), r.converted(table)
+		p.InitRefs = append(p.InitRefs, ref)
 	}
 	if r.err == nil && r.off != len(s) {
 		r.err = errors.New("trailing bytes")
@@ -629,6 +686,22 @@ func (r *reader) kind() Kind {
 		return 0
 	}
 	return Kind(v)
+}
+
+func (r *reader) edges(table []string) []Edge {
+	var out []Edge
+	for k := r.count(); k > 0; k-- {
+		out = append(out, r.edge(table))
+	}
+	return out
+}
+
+func (r *reader) converted(table []string) []Converted {
+	var out []Converted
+	for k := r.count(); k > 0; k-- {
+		out = append(out, Converted{Type: r.tstr(table), Via: r.tstr(table)})
+	}
+	return out
 }
 
 func (r *reader) edge(table []string) Edge {

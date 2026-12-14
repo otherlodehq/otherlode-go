@@ -49,14 +49,37 @@ Code can call a method of a value without naming it, after the value has been co
 - a conversion written out, a channel send, a comparison with an interface, a `switch` case or a map index
 - a value used as a type argument of a generic function or type. The generic can sit outside your include rules, or inside them when its package converts a value of a type-parameter type to an interface.
 
-Each method is reached once per function. A conversion in a package-level initialiser has no function to carry the edge.
+Each method is reached once per function. A conversion in a package-level initialiser has no function to carry the edge, so the agent labels the methods it reaches instead. [Outside callers](#outside-callers) says how.
+
+## Outside callers
+
+Code the agent records no edge from can still call some of your functions and methods. The agent marks each one with a reason, whether or not it also has recorded callers, and Otherlode shows the reason for one that has none. Each carries at most one reason. When more than one applies, the first in this list wins.
+
+| Reason | When the agent sends it |
+|---|---|
+| Overrides a method of an interface | A method of your code implements a method of a named interface from a package not built with the agent, such as `fmt.Stringer` or `io.Writer`, or of the built-in `error`. The code of some package built with the agent must name the interface, and the method must match by name and signature. The reason names the interface. When a method implements several, the first by name wins. |
+| Set in a package variable | A function or method is named in a package-level variable's initialiser, such as `var handlers = map[string]func(){"a": handleA}`, or is reached by a conversion there, such as `var _ io.Writer = (*T)(nil)`. The reason names the first variable in initialisation order that refers to it, and names none when that variable is `_`. When variables in several packages refer to it, the package whose import path sorts first wins. A closure in an initialiser makes edges from its own body. A reference to the closure itself from the initialiser labels the closure. |
+| Named by `//go:linkname` | A function is the local name in a `//go:linkname` directive in its own package, or the target of a directive in another package built with the agent. The agent finds the target by its package path and function name. |
+| In a package with assembly | The package was compiled with assembly files. Every function and method of the package gets the reason, and it names the package. A closure does not. |
+
+A function or method named in a package-level variable's initialiser and also in a `//go:linkname` directive carries the variable reason. The reasons are for functions and methods. A branch carries none.
+
+A cgo package is not built with the agent, so a function it exports to C sends no counter and no reason.
+
+These cases get no reason:
+
+- A method that implements an interface from a package not built with the agent, when the code of no package built with the agent names the interface.
+- A call, method value or method expression in a package-level initialiser, through an anonymous interface or one that a package built with the agent declares.
+- A `//go:linkname` target written as a method, such as `pkg.(*T).M`, as a variable, or in the `main` package.
+- A method that only reflection reaches.
 
 ## What makes no edge
 
-- **A reference in a package-level variable's initialiser**, such as `var _ = register(handler)`. The reference sits in no function, so it has no caller.
+- **A reference in a package-level variable's initialiser**, such as `var _ = register(handler)`. The reference sits in no function, so it has no caller. The function it names carries the [package variable reason](#outside-callers).
 - **A reference in code the compiler drops**, such as the body of `if false` or a statement after `return`. That code is not part of your binary.
 - **A call through a variable that holds a function.** The callee is whatever the variable holds when the call runs, so the edge is the one that created the value.
 - **A method that only reflection reaches**, when no conversion of its type to an interface sits in your code.
+- **A reference to a package the agent skipped**, such as a cgo package, or a type or file whose manifest entries exceed the ingest limits. The agent leaves the edge out, except a call through an interface of a package skipped because its counters are missing. It reports the skip itself, not each edge.
 
 Because of these gaps, an empty list of callers does not mean nothing calls a Go function. The [unreached clusters](/docs/server/unreached-clusters) page says how Otherlode reads a Go function with no callers.
 

@@ -30,6 +30,12 @@ type edgeStats struct {
 	widened int
 	// converted counts the creation edges that converted types give.
 	converted int
+	// intoSkipped counts the edges that name a package or class the run
+	// skipped, so no probe of it is declared. They are not sent.
+	intoSkipped int
+	// unlabelled counts the initialiser references that name no probe, so
+	// no label reaches it.
+	unlabelled int
 }
 
 type edgeSource uint8
@@ -76,20 +82,32 @@ type calleeIndex struct {
 	methods  map[string]map[string]calleeInfo
 	funcs    map[string]map[string]string
 	bodyless map[string]bool
+	skipped  map[string]bool
 
-	dirty     bool
-	ifaces    map[string][]ifaceMethod
-	listed    map[string]map[string]bool
-	bodies    map[ifaceKey][]body
-	anyListed map[string]bool
-	declared  map[string][]declaredMethod
-	typeByCls map[string]*typeRec
-	targets   map[string][]body
+	dirty      bool
+	ifaces     map[string][]ifaceMethod
+	listed     map[string]map[string]bool
+	bodies     map[ifaceKey][]body
+	anyListed  map[string]bool
+	declared   map[string][]declaredMethod
+	typeByCls  map[string]*typeRec
+	targets    map[string][]body
+	outIfaces  map[string][]ifaceMethod
+	labels     map[bodyKey]outsideCaller
+	unlabelled int
 }
 
 func newCalleeIndex() *calleeIndex {
 	return &calleeIndex{indexed: map[*manifest.Package]bool{}, woven: map[string]bool{}, converts: map[string]bool{}, methods: map[string]map[string]calleeInfo{},
-		funcs: map[string]map[string]string{}, bodyless: map[string]bool{}}
+		funcs: map[string]map[string]string{}, bodyless: map[string]bool{}, skipped: map[string]bool{}}
+}
+
+func (x *calleeIndex) absent(path string, st *edgeStats) {
+	if x.skipped[path] {
+		st.intoSkipped++
+		return
+	}
+	st.outside++
 }
 
 func (x *calleeIndex) add(p *manifest.Package) {
@@ -133,20 +151,21 @@ func (x *calleeIndex) add(p *manifest.Package) {
 	}
 }
 
-// link works out, across every indexed package, which in-scope types
-// implement which in-scope interfaces.
 func (x *calleeIndex) link() {
 	if !x.dirty {
 		return
 	}
 	x.dirty = false
 	x.ifaces = map[string][]ifaceMethod{}
+	x.outIfaces = map[string][]ifaceMethod{}
 	x.listed = map[string]map[string]bool{}
 	x.bodies = map[ifaceKey][]body{}
 	x.anyListed = map[string]bool{}
 	x.declared = map[string][]declaredMethod{}
 	x.typeByCls = map[string]*typeRec{}
 	x.targets = map[string][]body{}
+	x.labels = map[bodyKey]outsideCaller{}
+	x.unlabelled = 0
 
 	var types []*typeRec
 	byName := map[string][]*typeRec{}
@@ -171,14 +190,21 @@ func (x *calleeIndex) link() {
 			}
 		}
 		for _, in := range p.Interfaces {
-			if _, dup := x.ifaces[in.Class]; dup || len(in.Methods) == 0 || !x.woven[ownerPackage(in.Class)] {
+			if len(in.Methods) == 0 {
+				continue
+			}
+			into := x.outIfaces
+			if x.woven[ownerPackage(in.Class)] {
+				into = x.ifaces
+			}
+			if _, dup := into[in.Class]; dup {
 				continue
 			}
 			ms := make([]ifaceMethod, len(in.Methods))
 			for i, m := range in.Methods {
 				ms[i] = ifaceMethod{m.Name, m.Sig, m.Descriptor}
 			}
-			x.ifaces[in.Class] = ms
+			into[in.Class] = ms
 		}
 	}
 	listed := map[string]map[string]bool{}
@@ -190,16 +216,26 @@ func (x *calleeIndex) link() {
 		}
 		s[iface] = true
 	}
-	hit := func(iface string, m ifaceMethod, b body) {
+	x.implementers(x.ifaces, byName, func(iface string, m ifaceMethod, b body) {
 		list(b.class, iface)
 		x.anyListed[iface] = true
 		k := ifaceKey{iface, m.name}
 		if !slices.Contains(x.bodies[k], b) {
 			x.bodies[k] = append(x.bodies[k], b)
 		}
+	})
+	x.listed = listed
+	for _, bs := range x.bodies {
+		slices.SortFunc(bs, func(a, b body) int {
+			return strings.Compare(a.class+"\x00"+a.method, b.class+"\x00"+b.method)
+		})
 	}
+	x.assignLabels(byName)
+}
+
+func (x *calleeIndex) implementers(ifaces map[string][]ifaceMethod, byName map[string][]*typeRec, hit func(iface string, m ifaceMethod, b body)) {
 	dynamic := map[ifaceKey]bool{}
-	for iface, ms := range x.ifaces {
+	for iface, ms := range ifaces {
 		rarest := ms[0]
 		for _, m := range ms[1:] {
 			if len(byName[m.name]) < len(byName[rarest.name]) {
@@ -243,12 +279,6 @@ func (x *calleeIndex) link() {
 				}
 			}
 		}
-	}
-	x.listed = listed
-	for _, bs := range x.bodies {
-		slices.SortFunc(bs, func(a, b body) int {
-			return strings.Compare(a.class+"\x00"+a.method, b.class+"\x00"+b.method)
-		})
 	}
 }
 
@@ -335,7 +365,7 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]tagged) {
 		return
 	case manifest.FormInterface:
 		if !x.woven[ownerPackage(e.Owner)] {
-			st.outside++
+			x.absent(ownerPackage(e.Owner), st)
 			return
 		}
 		ms, ok := x.ifaces[e.Owner]
@@ -366,7 +396,7 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]tagged) {
 		return
 	case manifest.FormFunction:
 		if !x.woven[e.Owner] {
-			st.outside++
+			x.absent(e.Owner, st)
 			return
 		}
 		class, ok := x.funcs[e.Owner][e.Name]
@@ -381,7 +411,7 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]tagged) {
 		edge.class = class
 	default:
 		if !x.woven[ownerPackage(e.Owner)] {
-			st.outside++
+			x.absent(ownerPackage(e.Owner), st)
 			return
 		}
 		edge.class = e.Owner
@@ -419,6 +449,39 @@ func (r *run) indexPackages(ps []*manifest.Package) {
 	for _, p := range ps {
 		if p != nil {
 			r.callees.add(p)
+		}
+	}
+}
+
+func (r *run) skipPackage(path string) {
+	if r.callees == nil {
+		r.callees = newCalleeIndex()
+	}
+	r.callees.skipped[path] = true
+}
+
+func (r *run) dropEdgesToUndeclaredClasses() {
+	declared := make(map[string]bool, len(r.classes))
+	for _, c := range r.classes {
+		declared[c.name] = true
+	}
+	for _, c := range r.classes {
+		dropped := false
+		for i, es := range c.edges {
+			kept := es[:0]
+			for _, e := range es {
+				if !e.virtual && !declared[e.class] {
+					r.edges.intoSkipped++
+					r.edges.sent--
+					dropped = true
+					continue
+				}
+				kept = append(kept, e)
+			}
+			c.edges[i] = kept
+		}
+		if dropped {
+			c.bytes, c.elements = weight(c)
 		}
 	}
 }

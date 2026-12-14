@@ -20,6 +20,7 @@ type Listed struct {
 	Dir        string
 	GoFiles    []string
 	CgoFiles   []string
+	SFiles     []string
 	Export     string
 	Standard   bool
 	ImportMap  map[string]string
@@ -51,7 +52,7 @@ func ToolchainVersion() string {
 // function bodies checked, so that Info records the instances its code
 // writes. With export set, go list also builds export data.
 func Load(dir string, env []string, export bool, bodies func(listed map[string]Listed) func(path string) bool, patterns ...string) (*Program, func(string) bool, error) {
-	fields := "ImportPath,Dir,GoFiles,CgoFiles,Standard,ImportMap"
+	fields := "ImportPath,Dir,GoFiles,CgoFiles,SFiles,Standard,ImportMap"
 	args := []string{"list", "-deps", "-json=" + fields}
 	if export {
 		args = []string{"list", "-export", "-deps", "-json=" + fields + ",Export"}

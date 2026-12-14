@@ -40,8 +40,10 @@ type Options struct {
 	ScopedRanges bool
 	// GoVersion is the language version the compile uses, such as "go1.26".
 	GoVersion string
-	Fset      *token.FileSet
-	Importer  types.Importer
+	// Assembly is set when the compile takes assembly files.
+	Assembly bool
+	Fset     *token.FileSet
+	Importer types.Importer
 	// InRules reports whether an import path is inside the include rules.
 	// Nil means no path is.
 	InRules func(path string) bool
@@ -215,6 +217,9 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 	}
 	w.references(names)
 	w.edges()
+	w.initRefs()
+	w.linknames()
+	w.m.Assembly = o.Assembly
 	w.typeTables()
 	res := &Result{Manifest: w.m}
 	for i := range files {

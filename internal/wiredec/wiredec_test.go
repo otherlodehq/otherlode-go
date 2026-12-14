@@ -89,3 +89,28 @@ func TestLastScalarWins(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+func TestDecodeReadsAnOutsideCallerOnAProbe(t *testing.T) {
+	caller := (&buf{}).varint(1, 3).str(2, "example.com/p.Reg").b
+	blank := (&buf{}).varint(1, 3).b
+	probe := (&buf{}).varint(1, 7).varint(3, 1).str(5, "Run").bytes(27, caller).b
+	probe2 := (&buf{}).varint(1, 7).varint(3, 1).str(5, "Quiet").bytes(27, blank).b
+	probe3 := (&buf{}).varint(1, 7).varint(3, 1).str(5, "Free").b
+	got, err := DecodeManifest((&buf{}).bytes(3, probe).bytes(3, probe2).bytes(3, probe3).b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := got.Msgs(3)
+	if oc := ps[0].Msg(27); oc == nil || oc.Int(1) != 3 || oc.Str(2) != "example.com/p.Reg" {
+		t.Errorf("outside caller %+v", oc)
+	}
+	if oc := ps[1].Msg(27); oc == nil || oc.Int(1) != 3 || oc.Has(2) || oc.Str(2) != "" {
+		t.Errorf("blank variable's outside caller %+v", oc)
+	}
+	if ps[2].Msg(27) != nil || ps[2].Has(27) {
+		t.Error("a probe with no outside caller reads as having one")
+	}
+	if _, err := DecodeManifest((&buf{}).bytes(3, (&buf{}).bytes(27, (&buf{}).varint(3, 1).b).b).b); err == nil {
+		t.Error("an unknown field of an outside caller was skipped")
+	}
+}
