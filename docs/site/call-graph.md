@@ -10,7 +10,7 @@ A function with zero hits may have zero hits only because its one caller has zer
 
 A call edge is one function's reference to another function, method or closure. `otherlode-go` reads it from the type-checked source when it compiles the caller's package, and the agent sends it with the caller's entry counter. The agent counts nothing per call, so edges add no cost to a request. An edge says that the caller's code can reach the callee, not that it did. The hit counts say what ran.
 
-Only your code is in the graph. The agent records an edge only when the callee's package is inside your include rules, or is the caller's own package. A call into the standard library or a dependency leaves no edge.
+Only your code is in the graph. The agent records an edge only when the callee's package is inside your include rules, or is the caller's own package. A call to a function or a concrete method in the standard library or a dependency leaves no edge. A call through such a package's interface is covered under [Calls through interfaces](#calls-through-interfaces).
 
 ## Which code shapes make an edge
 
@@ -30,7 +30,7 @@ A creation edge reaches its target the way a call does. A closure's own referenc
 
 The agent sends, for each type in your code, the interfaces declared in your include rules that the type implements. A call through such an interface reaches the method of each of those types with the same name and the same signature. A type implements an interface when its method set covers it, including the pointer receiver's methods and the methods it promotes from embedded types. The edge names the type that declares the method body.
 
-The agent lists every interface the type checker finds for a type, and some more. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
+The agent lists every interface the type checker finds for a type. It can list more, since a signature with a type parameter matches loosely, as the next paragraphs say. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
 
 A call through an interface that has no name in your include rules sends an edge to every method in your code with the same name and a matching signature. That covers an anonymous interface, a function-local interface, a generic interface, an interface from outside your include rules such as `io.Writer`, and a named interface that no type in your code implements. A promoted call, such as `w.Name()` where `w` embeds an interface that gets `Name` from an outside interface, goes through the embedded interface. It reaches that interface's implementers when your code declares it, and otherwise matches by name and signature.
 
@@ -38,13 +38,13 @@ A signature matches when its parameter types and result types are equal. When ei
 
 A method called on a value of a type-parameter type sends an edge in the same way. It reaches the implementers of a named interface in your code that declares or embeds the method. It matches by name and signature for a constraint written inline, a constraint with a type term such as `~int`, and a constraint from outside your include rules such as `fmt.Stringer` or `error`.
 
-The remaining gap is an interface in your code that some type of yours implements, when code outside your include rules also builds a value from your types that satisfies it, such as a struct embedding two of them. A call through that interface reaches the types that implement it, and the parts of the composed value get no caller from the call.
+A call through an interface can miss one case. When code outside your include rules builds a value from your types that satisfies an interface in your code, such as a struct that embeds two of them, the call reaches your types that implement the interface, and the methods the struct takes from its embedded types get no caller.
 
 ## Values converted to an interface
 
 Code can call a method of a value without naming it, after the value has been converted to an interface and passed on. Reflection, `encoding/json`, `fmt` and a handler registry do this. To keep those methods from reading as unused, a conversion of a value to an interface gives the converting function a creation edge to every exported method of the value's type, and of the types of its fields and elements, and so on through your types. These conversions count:
 
-- an assignment, a `var` declaration, a return value or a call argument
+- an assignment, including a `for ... = range` assignment, a `var` declaration, a return value or a call argument
 - a composite literal's field, element, map key or map value
 - a conversion written out, a channel send, a comparison with an interface, a `switch` case or a map index
 - a value used as a type argument of a generic function or type. The generic can sit outside your include rules, or inside them when its package converts a value of a type-parameter type to an interface.
@@ -74,4 +74,4 @@ When a type or a file's functions fit the ingest limits only without their call 
 otherlode: warning: example.com/shop/internal/store.Store is reported without its call edges: with them its manifest entries exceed the ingest limits on encoded bytes or elements
 ```
 
-The first warning means the agent named a function differently from its own counter, which is a bug in the agent. The second needs a type or file larger than any in the Go standard library. Its largest type, `go/types.Checker`, uses about a quarter of the element limit and 7% of the byte limit.
+The first warning means the agent named a function differently from its own counter, which is a bug in the agent. The second needs a type or file whose manifest entries exceed 16 MiB or 100,000 elements. In Go 1.27's standard library outside `internal/runtime`, the largest type, `go/types.Checker`, takes 7% of the byte limit, and no type or file takes more than 27% of the element limit.
