@@ -1,0 +1,82 @@
+const NotCountedEndpointModuleOff NotCountedKind = "endpoint module off"
+const NotCountedGenerated NotCountedKind = "generated"
+const NotCountedRoutine NotCountedKind = "routine"
+const NotCountedSkipped NotCountedKind = "skipped"
+const RoleCase Role = "case"
+const RoleDefault Role = "default"
+const RoleElse Role = "else"
+const RoleLoop Role = "loop"
+const RoleThen Role = "then"
+field AmbiguousProbeError.Class string
+field AmbiguousProbeError.Count int
+field AmbiguousProbeError.Method string
+field Branch.Condition string
+field Branch.Key string
+field Branch.Label string
+field Branch.Line int
+field Branch.Role Role
+field Branch.Routine string
+field DisabledModule.Module string
+field DisabledModule.Reason string
+field Endpoint.HandlerClass string
+field Endpoint.HandlerMethod string
+field Endpoint.Pattern string
+field Endpoint.Registrant string
+field Endpoint.Route string
+field Endpoint.Verb string
+field NotAttachedError.Reason string
+field NotCountedError.Kind NotCountedKind
+field NotCountedError.Reason string
+field NotCountedError.Subject string
+field RejectedPayloadError.Err error
+field RejectedPayloadError.Path string
+field SkippedClass.Class string
+field SkippedClass.Reason string
+field TimeoutError.Timeout time.Duration
+field TimeoutError.Waiting string
+field UnknownEndpointError.Reason string
+field UnknownEndpointError.Route string
+field UnknownEndpointError.Verb string
+field UnknownProbeError.Class string
+field UnknownProbeError.Method string
+field UnknownProbeError.Reason string
+field UnsettledError.Reason string
+func Attach() (*Kit, error)
+func Current(testing.TB) *Kit
+func Main(*testing.M)
+method (*AmbiguousProbeError) Error() string
+method (*Kit) AwaitEndpoint(string, string, time.Duration) error
+method (*Kit) AwaitProbe(string, string, time.Duration) error
+method (*Kit) BranchCount(string, string, int, Role, string) (int64, error)
+method (*Kit) Branches(string, string) ([]Branch, error)
+method (*Kit) CallCount(string, string) (int64, error)
+method (*Kit) DisabledEndpointModules() ([]DisabledModule, error)
+method (*Kit) Endpoints() ([]Endpoint, error)
+method (*Kit) HitCount(string, string) (int64, error)
+method (*Kit) Settle() error
+method (*Kit) SkippedClasses() ([]SkippedClass, error)
+method (*Kit) WasCalled(string, string) (bool, error)
+method (*Kit) WasHit(string, string) (bool, error)
+method (*NotAttachedError) Error() string
+method (*NotCountedError) Error() string
+method (*RejectedPayloadError) Error() string
+method (*RejectedPayloadError) Unwrap() error
+method (*TimeoutError) Error() string
+method (*UnknownEndpointError) Error() string
+method (*UnknownProbeError) Error() string
+method (*UnsettledError) Error() string
+type AmbiguousProbeError struct
+type Branch struct
+type DisabledModule struct
+type Endpoint struct
+type Kit struct
+type NotAttachedError struct
+type NotCountedError struct
+type NotCountedKind string
+type RejectedPayloadError struct
+type Role string
+type SkippedClass struct
+type TimeoutError struct
+type UnknownEndpointError struct
+type UnknownProbeError struct
+type UnsettledError struct

@@ -87,7 +87,7 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 		testPkg = table.test
 	}
 	if testPkg != "" && fuzzWorker(args) {
-		return nil, "this process is a fuzz worker, where the agent stays off"
+		return nil, attach.FuzzWorker
 	}
 	cfg := loadConfig(getenv, mainPath, testPkg, warn)
 	if !cfg.enabled {

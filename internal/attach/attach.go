@@ -10,6 +10,9 @@ const (
 	DeltaPath    = "/v1/otherlode/deltas"
 )
 
+// FuzzWorker is the reason the runtime gives for staying off in a fuzz worker.
+const FuzzWorker = "this process is a fuzz worker, where the agent stays off"
+
 // Sink receives one encoded payload and the path the runtime would send it to.
 type Sink func(path string, body []byte) error
 
