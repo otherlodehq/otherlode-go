@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"unsafe"
 
 	_ "go.otherlode.dev/go/otherlode"
 
 	"example.com/edges/gen"
+	"example.com/edges/hard"
 	"example.com/edges/shape"
 	"example.com/edges/util"
 )
@@ -25,5 +27,29 @@ func main() {
 	shape.Fanout(3)
 	area := (*shape.Square).Area
 	fmt.Println(area(shape.NewSquare(4)))
+	hardShapes()
 	select {}
+}
+
+func hardShapes() {
+	fmt.Println(hard.Count(hard.List[int]{1}))
+	fmt.Println(hard.Tags(struct {
+		A int    `json:"a"`
+		B string `json:"b,omitempty"`
+	}{A: 1}))
+	c := make(chan int, 1)
+	hard.Send(c, 1)
+	fmt.Println(hard.Recv(c))
+	n := 7
+	fmt.Println(hard.Addr(unsafe.Pointer(&n)) != 0)
+	var o hard.Outer
+	o.Inner = &hard.Inner{}
+	fmt.Println(o.Deep())
+	deep := o.Deep
+	val := hard.Inner.Val
+	fmt.Println(deep(), val(hard.Inner{}))
+	var p hard.Pair[string, int]
+	p.Set("k", 2)
+	fmt.Println(p.Swap(func(k string, v int) int { return v }))
+	fmt.Println(hard.Lined(), hard.Platform())
 }

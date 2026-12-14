@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,6 +149,79 @@ func ownerPkg(class string) string {
 	return class[:strings.LastIndex(class, ".")]
 }
 
+type mainRef struct {
+	caller, kind, owner, name, class string
+}
+
+func mainRefs() []mainRef {
+	const m = "example.com/edges/"
+	platform := "plat_other.go"
+	if runtime.GOOS == "linux" {
+		platform = "plat_linux.go"
+	}
+	return []mainRef{
+		{"main", "CALL", m + "shape", "NewSquare", m + "shape/shape.go"},
+		{"main", "CALL", m + "shape", "Describe", m + "shape/shape.go"},
+		{"main", "CALL", m + "gen", "Parse", m + "gen/parse.go"},
+		{"main", "CALL", m + "util", "Map[...]", m + "util/util.go"},
+		{"main", "CREATES", m + "main.go", "main.func1", m + "main.go"},
+		{"main", "CALL", m + "util", "Sum", m + "util/util.go"},
+		{"main", "CALL", m + "util", "AsmAdd", m + "util/util.go"},
+		{"main", "CALL", m + "util.Box", "Add", m + "util.Box"},
+		{"main", "CALL", m + "util.Box", "Each", m + "util.Box"},
+		{"main", "CALL", m + "shape.Compound", "Describe", m + "shape.Compound"},
+		{"main", "CALL", m + "shape.Square", "Area", m + "shape.Square"},
+		{"main", "CREATES", m + "shape.Square", "Area", m + "shape.Square"},
+		{"main", "CALL", m + "shape", "Apply", m + "shape/shape.go"},
+		{"main", "CALL", m + "shape", "Fanout", m + "shape/shape.go"},
+		{"main", "CALL", "example.com/edges", "hardShapes", m + "main.go"},
+		{"hardShapes", "CALL", m + "hard", "Count", m + "hard/hard.go"},
+		{"hardShapes", "CALL", m + "hard", "Tags", m + "hard/hard.go"},
+		{"hardShapes", "CALL", m + "hard", "Send", m + "hard/hard.go"},
+		{"hardShapes", "CALL", m + "hard", "Recv", m + "hard/hard.go"},
+		{"hardShapes", "CALL", m + "hard", "Addr", m + "hard/hard.go"},
+		{"hardShapes", "CALL", m + "hard.Inner", "Deep", m + "hard.Inner"},
+		{"hardShapes", "CREATES", m + "hard.Inner", "Deep", m + "hard.Inner"},
+		{"hardShapes", "CREATES", m + "hard.Inner", "Val", m + "hard.Inner"},
+		{"hardShapes", "CALL", m + "hard.Pair", "Set", m + "hard.Pair"},
+		{"hardShapes", "CALL", m + "hard.Pair", "Swap", m + "hard.Pair"},
+		{"hardShapes", "CREATES", m + "main.go", "hardShapes.func1", m + "main.go"},
+		{"hardShapes", "CALL", m + "hard", "Lined", m + "hard/lined.go"},
+		{"hardShapes", "CALL", m + "hard", "Platform", m + "hard/" + platform},
+	}
+}
+
+func checkMainEdges(t *testing.T, p *manifest.Package) {
+	t.Helper()
+	have := map[string]bool{}
+	for _, c := range p.Classes {
+		for _, pr := range c.Probes {
+			for _, e := range pr.Edges {
+				k := "CALL"
+				if e.Kind == manifest.EdgeCreates {
+					k = "CREATES"
+				}
+				have[strings.Join([]string{pr.Method, k, e.Owner, e.Name}, " ")] = true
+			}
+		}
+	}
+	for _, r := range mainRefs() {
+		if !have[strings.Join([]string{r.caller, r.kind, r.owner, r.name}, " ")] {
+			t.Errorf("%s has no %s edge to %s %s", r.caller, r.kind, r.owner, r.name)
+		}
+	}
+}
+
+func checkSentMainEdges(t *testing.T, sent map[wireKey][]string) {
+	t.Helper()
+	for _, r := range mainRefs() {
+		prefix := r.kind + " " + r.class + " " + r.name + " "
+		if !slices.ContainsFunc(sent[wireKey{"example.com/edges/main.go", r.caller}], func(s string) bool { return strings.HasPrefix(s, prefix) }) {
+			t.Errorf("%s sent no %q edge: %q", r.caller, prefix, sent[wireKey{"example.com/edges/main.go", r.caller}])
+		}
+	}
+}
+
 func TestEveryEdgeNamesAProbeTheLinkedManifestsDeclare(t *testing.T) {
 	dir := fixture(t, "edges")
 	pkgs := workManifests(t, dir, "example.com/edges")
@@ -155,7 +229,21 @@ func TestEveryEdgeNamesAProbeTheLinkedManifestsDeclare(t *testing.T) {
 		t.Fatalf("only %d manifests: %v", len(pkgs), pkgs)
 	}
 	want, misses, outside, interfaces, unnamed := declare(pkgs).expected(pkgs)
-	t.Logf("%d probes with edges; %d out of scope or bodyless, %d interface (no probe), %d unnamed, %d misses", len(want), len(outside), len(interfaces), len(unnamed), len(misses))
+	var wantOutside []string
+	if runtime.GOARCH == "amd64" {
+		wantOutside = []string{"example.com/edges/util/util.go AsmAdd -> example.com/edges/util addAsm func(int, int) int (no Go body)"}
+	}
+	if !slices.Equal(outside, wantOutside) {
+		t.Errorf("outside:\n got %q\nwant %q", outside, wantOutside)
+	}
+	wantInterfaces := []string{"example.com/edges/shape/shape.go Describe -> example.com/edges/shape.Shape Area func() float64"}
+	if !slices.Equal(interfaces, wantInterfaces) {
+		t.Errorf("interfaces:\n got %q\nwant %q", interfaces, wantInterfaces)
+	}
+	if len(unnamed) != 0 {
+		t.Errorf("unnamed: %q", unnamed)
+	}
+	checkMainEdges(t, pkgs["example.com/edges"])
 	for _, m := range misses {
 		t.Errorf("miss: %s", m)
 	}
@@ -186,6 +274,7 @@ func TestEveryEdgeNamesAProbeTheLinkedManifestsDeclare(t *testing.T) {
 			}
 		}
 	}
+	checkSentMainEdges(t, sent)
 	for k, w := range want {
 		slices.Sort(w)
 		w = slices.Compact(w)
