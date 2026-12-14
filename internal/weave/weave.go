@@ -185,7 +185,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		return nil, fmt.Errorf("type-checking %s: %w", o.Path, err)
 	}
 
-	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, probed: map[*ast.FuncLit]bool{}, lits: map[*ast.FuncLit]refTarget{}, ext: map[string]bool{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
+	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, probed: map[*ast.FuncLit]bool{}, lits: map[*ast.FuncLit]refTarget{}, ext: map[string]bool{}, dropped: map[ast.Node]bool{}, live: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
 	w.in, w.files, w.generated, w.lead = in, files, generated, lead
 	w.pkgInit = &scope{name: "init", top: true, static: true}
 	w.edits = make([][]edit, len(files))
@@ -273,6 +273,7 @@ type weaver struct {
 	fileClass string
 	fileName  string
 	dropped   map[ast.Node]bool
+	live      map[ast.Node]bool
 	in        []Input
 	files     []*ast.File
 	src       []byte
@@ -344,6 +345,7 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 		if e, ok := n.(ast.Expr); ok && w.info.Types[e].Value != nil {
 			return false
 		}
+		w.reach(n)
 		switch n := n.(type) {
 		case *ast.SwitchStmt:
 			if n.Init != nil {
@@ -455,6 +457,17 @@ func (w *weaver) walk(n ast.Node, s *scope) {
 		}
 		return true
 	})
+}
+
+func (w *weaver) reach(n ast.Node) {
+	switch n := n.(type) {
+	case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr:
+		w.live[n] = true
+	case *ast.Ident:
+		if _, ok := w.info.Uses[n].(*types.Func); ok {
+			w.live[n] = true
+		}
+	}
 }
 
 func (w *weaver) stmts(list []ast.Stmt, s *scope) {

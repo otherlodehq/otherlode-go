@@ -38,6 +38,12 @@ func (w *weaver) edgesIn(body *ast.BlockStmt) []manifest.Edge {
 		return manifest.EdgeCreates
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit, *ast.CallExpr, *ast.SelectorExpr, *ast.Ident:
+			if !w.live[n] {
+				return false
+			}
+		}
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			if t, ok := w.lits[n]; ok {

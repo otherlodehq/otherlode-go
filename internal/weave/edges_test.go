@@ -120,25 +120,6 @@ func stdlib() {
 
 func throughVar(f func()) { f() }
 
-func dead() {
-	return
-	target()
-}
-
-func constantFalse() {
-	if false {
-		other(4)
-	}
-}
-
-func switchDead() {
-	switch 1 {
-	case 1:
-	case 2:
-		target()
-	}
-}
-
 func inRange(seq func(func(int) bool)) {
 	for range seq {
 		target()
@@ -249,9 +230,6 @@ func TestEveryShapeOfReferenceGetsItsEdge(t *testing.T) {
 			"CALL method strings.Builder WriteString func(string) (int, error)/1",
 		}},
 		{file, "throughVar", nil},
-		{file, "dead", []string{"CALL func example.com/p target func()/0"}},
-		{file, "constantFalse", []string{"CALL func example.com/p other func(int) int/1"}},
-		{file, "switchDead", []string{"CALL func example.com/p target func()/0"}},
 		{file, "inRange", []string{
 			"CALL func example.com/p target func()/0",
 			"CREATES method example.com/p/p.go inRange.func1 func()/0",
@@ -263,6 +241,94 @@ func TestEveryShapeOfReferenceGetsItsEdge(t *testing.T) {
 		{file, "init.func1", []string{"CALL func example.com/p target func()/0"}},
 	} {
 		if got := edgeLines(probe(t, m, tc.class, tc.method)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tc.method, got, tc.want)
+		}
+	}
+}
+
+const droppedSrc = `package p
+
+import "unsafe"
+
+const debug = false
+
+func target()         {}
+func other(x int) int { return x }
+
+func afterReturn() {
+	return
+	target()
+}
+
+func afterPanic() {
+	panic("x")
+	target()
+}
+
+func constantFalse() {
+	if false {
+		other(4)
+	}
+}
+
+func namedConstant() {
+	if debug {
+		target()
+	} else {
+		other(1)
+	}
+}
+
+func shortCircuit() {
+	if false && other(1) == 0 {
+		target()
+	}
+}
+
+func switchDead() {
+	switch 1 {
+	case 1:
+	case 2:
+		target()
+	}
+}
+
+func loopNever() {
+	for false {
+		target()
+	}
+}
+
+func sizeof() uintptr {
+	return unsafe.Sizeof(func() { target() })
+}
+
+func live() {
+	if true {
+		target()
+	}
+	_ = unsafe.Sizeof(0)
+}
+`
+
+func TestNoEdgeFromCodeTheCompilerDrops(t *testing.T) {
+	m := edgesOf(t, droppedSrc, Options{})
+	file := edgesPath + "/p.go"
+	for _, tc := range []struct {
+		method string
+		want   []string
+	}{
+		{"afterReturn", nil},
+		{"afterPanic", nil},
+		{"constantFalse", nil},
+		{"namedConstant", []string{"CALL func example.com/p other func(int) int/1"}},
+		{"shortCircuit", nil},
+		{"switchDead", nil},
+		{"loopNever", nil},
+		{"sizeof", nil},
+		{"live", []string{"CALL func example.com/p target func()/0"}},
+	} {
+		if got := edgeLines(probe(t, m, file, tc.method)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tc.method, got, tc.want)
 		}
 	}
