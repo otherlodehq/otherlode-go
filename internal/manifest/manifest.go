@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 6
+const Version = 7
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -77,7 +77,53 @@ type Probe struct {
 	// References lists, sorted, the import paths outside the include rules
 	// and the standard library that the function's signature and body name.
 	References []string
-	Sites      []Site
+	// Edges lists the functions, methods and closures the function's body
+	// refers to, once each, in source order.
+	Edges []Edge
+	Sites []Site
+}
+
+// EdgeKind says how a function refers to another.
+type EdgeKind uint8
+
+const (
+	// EdgeCall is a call, including one made with go or defer.
+	EdgeCall EdgeKind = 1
+	// EdgeCreates is a closure, a function value, a method value or a method
+	// expression that is not called where it is written.
+	EdgeCreates EdgeKind = 2
+)
+
+// Form says how an Edge names its callee.
+type Form uint8
+
+const (
+	// FormMethod names a method of a concrete type. Owner is the type's class.
+	FormMethod Form = 1
+	// FormFunction names a function that has no receiver. Owner is the import
+	// path of its package, and the runtime finds the file class.
+	FormFunction Form = 2
+	// FormInterface names a method of a named interface. Owner is the
+	// interface's class, and the call is virtual.
+	FormInterface Form = 3
+	// FormUnnamed names a method of an interface that has no name, such as a
+	// constraint written in place. Owner is the type as written, and the
+	// call is virtual.
+	FormUnnamed Form = 4
+)
+
+// Edge is one reference from a function to another.
+type Edge struct {
+	Kind EdgeKind
+	Form Form
+	// Generic is set when the callee's descriptor has type parameters, so it
+	// cannot be compared with the callee's own descriptor as a string.
+	Generic bool
+	// Arity is the number of parameters of the callee.
+	Arity      int
+	Owner      string
+	Name       string
+	Descriptor string
 }
 
 // Role says which side of a branch site an outcome counts.
@@ -173,6 +219,8 @@ func Encode(p *Package) string {
 	w.str(p.Name)
 	w.str(p.Skip)
 	w.uint(uint64(p.Counters))
+	table, index := edgeStrings(p)
+	w.strs(table)
 	w.uint(uint64(len(p.Classes)))
 	for _, c := range p.Classes {
 		w.str(c.Name)
@@ -198,6 +246,16 @@ func Encode(p *Package) string {
 				w.str(n)
 			}
 			w.strs(pr.References)
+			w.uint(uint64(len(pr.Edges)))
+			for _, e := range pr.Edges {
+				w.uint(uint64(e.Kind))
+				w.uint(uint64(e.Form))
+				w.bool(e.Generic)
+				w.uint(uint64(e.Arity))
+				w.uint(uint64(index[e.Owner]))
+				w.uint(uint64(index[e.Name]))
+				w.uint(uint64(index[e.Descriptor]))
+			}
 			w.uint(uint64(len(pr.Sites)))
 			for _, st := range pr.Sites {
 				w.site(st)
@@ -217,6 +275,29 @@ func Encode(p *Package) string {
 	return string(w.b)
 }
 
+// edgeStrings returns the strings of p's edges, each once, and the index of
+// each in the list.
+func edgeStrings(p *Package) ([]string, map[string]int) {
+	index := map[string]int{}
+	var table []string
+	add := func(s string) {
+		if _, ok := index[s]; !ok {
+			index[s] = len(table)
+			table = append(table, s)
+		}
+	}
+	for _, c := range p.Classes {
+		for _, pr := range c.Probes {
+			for _, e := range pr.Edges {
+				add(e.Owner)
+				add(e.Name)
+				add(e.Descriptor)
+			}
+		}
+	}
+	return table, index
+}
+
 // Decode reads a package that Encode wrote from a valid Package. It returns
 // an error when the string is damaged or holds a value out of range.
 func Decode(s string) (*Package, error) {
@@ -225,6 +306,7 @@ func Decode(s string) (*Package, error) {
 		return nil, fmt.Errorf("manifest format %d, want %d", v, Version)
 	}
 	p := &Package{Path: r.str(), Name: r.str(), Skip: r.str(), Counters: r.int()}
+	table := r.strs()
 	for n := r.count(); n > 0; n-- {
 		c := Class{Name: r.str(), SourceFile: r.str(), Kind: r.kind()}
 		for k := r.count(); k > 0; k-- {
@@ -244,6 +326,9 @@ func Decode(s string) (*Package, error) {
 				pr.ParamNames = append(pr.ParamNames, r.str())
 			}
 			pr.References = r.strs()
+			for k := r.count(); k > 0; k-- {
+				pr.Edges = append(pr.Edges, r.edge(table))
+			}
 			if r.err == nil && pr.Counter >= p.Counters {
 				return nil, fmt.Errorf("probe %s counter %d of %d", pr.Method, pr.Counter, p.Counters)
 			}
@@ -392,6 +477,28 @@ func (r *reader) kind() Kind {
 		return 0
 	}
 	return Kind(v)
+}
+
+func (r *reader) edge(table []string) Edge {
+	e := Edge{Kind: EdgeKind(r.uint()), Form: Form(r.uint()), Generic: r.bool(), Arity: r.int()}
+	if r.err == nil && (e.Kind < EdgeCall || e.Kind > EdgeCreates) {
+		r.err = errors.New("bad edge kind")
+	}
+	if r.err == nil && (e.Form < FormMethod || e.Form > FormUnnamed) {
+		r.err = errors.New("bad edge form")
+	}
+	str := func() string {
+		i := r.uint()
+		if r.err == nil && i >= uint64(len(table)) {
+			r.err = errors.New("edge string out of range")
+		}
+		if r.err != nil {
+			return ""
+		}
+		return table[i]
+	}
+	e.Owner, e.Name, e.Descriptor = str(), str(), str()
+	return e
 }
 
 func (r *reader) site() Site {
