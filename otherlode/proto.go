@@ -18,6 +18,8 @@ const (
 
 	goGeneratedFile = 14
 
+	callCreates = 1
+
 	identityGoModule   = 4
 	discoveryBuildInfo = 3
 
@@ -78,6 +80,7 @@ type probeLocation struct {
 	siteIndex   int32
 	generated   bool
 	references  []string
+	calls       []wireEdge
 }
 
 type classLocation struct {
@@ -249,6 +252,17 @@ func (m *probeManifest) marshal() []byte {
 			e.bool(22, p.static)
 			for _, n := range p.paramNames {
 				e.always(23, n)
+			}
+			for _, c := range p.calls {
+				e.msg(14, func(e *enc) {
+					e.str(1, c.class)
+					e.str(2, c.method)
+					e.str(3, c.descriptor)
+					e.bool(4, c.virtual)
+					if c.creates {
+						e.varint(5, callCreates)
+					}
+				})
 			}
 		})
 	}

@@ -1,0 +1,240 @@
+package otherlode
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"unsafe"
+
+	"go.otherlode.dev/go/internal/manifest"
+)
+
+func method(name, descriptor string, edges ...manifest.Edge) manifest.Probe {
+	return manifest.Probe{Method: name, Descriptor: descriptor, Edges: edges}
+}
+
+func fileClass(name string, probes ...manifest.Probe) manifest.Class {
+	return manifest.Class{Name: name, SourceFile: "f.go", Kind: manifest.KindFile, Probes: probes}
+}
+
+func typeClass(name string, probes ...manifest.Probe) manifest.Class {
+	return manifest.Class{Name: name, SourceFile: "f.go", Kind: manifest.KindType, Probes: probes}
+}
+
+func call(form manifest.Form, owner, name, descriptor string, arity int) manifest.Edge {
+	return manifest.Edge{Kind: manifest.EdgeCall, Form: form, Owner: owner, Name: name, Descriptor: descriptor, Arity: arity}
+}
+
+func creates(e manifest.Edge) manifest.Edge {
+	e.Kind = manifest.EdgeCreates
+	return e
+}
+
+// linked indexes every package, then adds each to a run, as newRun does.
+func linked(t *testing.T, pkgs ...*manifest.Package) (*run, *fakeSink) {
+	t.Helper()
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	r.indexPackages(pkgs)
+	for _, p := range pkgs {
+		r.addPackage(p, make([]uint64, p.Counters), clock)
+	}
+	return r, sink
+}
+
+// sentEdges returns the edges the first manifest carries, per method.
+func sentEdges(t *testing.T, r *run, sink *fakeSink) map[string][]string {
+	t.Helper()
+	r.flush()
+	out := map[string][]string{}
+	for _, s := range sink.take() {
+		if s.path != manifestPath {
+			continue
+		}
+		for _, l := range s.msg.Msgs(3) {
+			if l.Uint(3) != 1 {
+				continue
+			}
+			for _, e := range l.Msgs(14) {
+				k := "CALL"
+				if e.Uint(5) == 1 {
+					k = "CREATES"
+				}
+				v := ""
+				if e.Uint(4) == 1 {
+					v = " virtual"
+				}
+				out[l.Str(5)] = append(out[l.Str(5)], fmt.Sprintf("%s %s %s %s%s", k, e.Str(1), e.Str(2), e.Str(3), v))
+			}
+		}
+	}
+	return out
+}
+
+func TestAnEdgeToAMethodNamesTheCalleesProbe(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormMethod, "example.com/b.T", "Do", "func(int) error", 1))))
+	b := pkg("example.com/b", typeClass("example.com/b.T", method("Do", "func(int) error")))
+	r, sink := linked(t, a, b)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CALL example.com/b.T Do func(int) error"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+}
+
+func TestAnEdgeToAFunctionIsGivenTheFileClassThePackageDeclares(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "Gen", "func()", 0))))
+	b := pkg("example.com/b",
+		fileClass("example.com/b/b1.go", method("Other", "func()")),
+		fileClass("example.com/b/b2.go", method("Gen", "func()")))
+	r, sink := linked(t, a, b)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CALL example.com/b/b2.go Gen func()"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+}
+
+func TestAClosureIsNotTakenForAFunctionOfThatName(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "f.func1", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", manifest.Probe{Method: "f.func1", Descriptor: "func()", Lambda: true}))
+	r, sink := linked(t, a, b)
+	if got := sentEdges(t, r, sink); len(got["run"]) != 0 || r.edges.unresolved != 1 {
+		t.Fatalf("got %q, unresolved %d", got["run"], r.edges.unresolved)
+	}
+}
+
+func TestACreatesEdgeKeepsItsKind(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go",
+		method("run", "func()", creates(call(manifest.FormMethod, "example.com/a/a.go", "run.func1", "func()", 0))),
+		manifest.Probe{Method: "run.func1", Descriptor: "func()", Lambda: true}))
+	r, sink := linked(t, a)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CREATES example.com/a/a.go run.func1 func()"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+}
+
+func TestAGenericCalleeIsMatchedByNameAndArity(t *testing.T) {
+	gen := call(manifest.FormFunction, "example.com/b", "Map[...]", "func[A any](A)", 1)
+	gen.Generic = true
+	wrong := gen
+	wrong.Arity = 2
+	a := pkg("example.com/a", fileClass("example.com/a/a.go",
+		method("run", "func()", gen), method("bad", "func()", wrong)))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", manifest.Probe{Method: "Map[...]", Descriptor: "func[T any](T)", ParamNames: []string{"x"}}))
+	r, sink := linked(t, a, b)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CALL example.com/b/b.go Map[...] func[T any](T)"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+	if len(got["bad"]) != 0 || r.edges.unresolved != 1 {
+		t.Fatalf("arity mismatch: got %q, unresolved %d", got["bad"], r.edges.unresolved)
+	}
+}
+
+func TestAnEdgeWhoseDescriptorDiffersIsNotSent(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormMethod, "example.com/b.T", "Do", "func(string)", 1))))
+	b := pkg("example.com/b", typeClass("example.com/b.T", method("Do", "func(int)")))
+	r, sink := linked(t, a, b)
+	if got := sentEdges(t, r, sink); len(got["run"]) != 0 || r.edges.unresolved != 1 {
+		t.Fatalf("got %q, unresolved %d", got["run"], r.edges.unresolved)
+	}
+}
+
+func TestAnInterfaceEdgeIsVirtualAndNeedsNoProbe(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormInterface, "example.com/b.I", "Do", "func() error", 0),
+		call(manifest.FormInterface, "io.Reader", "Read", "func([]byte) (int, error)", 1))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	r, sink := linked(t, a, b)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CALL example.com/b.I Do func() error virtual"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+	if r.edges.outside != 1 {
+		t.Fatalf("outside %d", r.edges.outside)
+	}
+}
+
+func TestEdgesToCodeNoProbeCoversAreCountedNotSent(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "fmt", "Println", "func()", 0),
+		call(manifest.FormFunction, "example.com/cgo", "C", "func()", 0),
+		call(manifest.FormFunction, "example.com/b", "asm", "func()", 0),
+		call(manifest.FormUnnamed, "interface{M()}", "M", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	b.Skipped = []manifest.Skipped{{Class: "example.com/b/asm.go", Reason: manifest.BodylessReason("asm")}}
+	cgo := &manifest.Package{Path: "example.com/cgo", Skip: "cgo package, not woven"}
+	r, sink := linked(t, a, b, cgo)
+	if got := sentEdges(t, r, sink); len(got["run"]) != 0 {
+		t.Fatalf("got %q", got["run"])
+	}
+	if e := r.edges; e.outside != 3 || e.unnamed != 1 || e.unresolved != 0 {
+		t.Fatalf("stats %+v", e)
+	}
+}
+
+func TestAnEdgeToAnUnprobedFunctionOfAWovenPackageIsUnresolved(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "Gone", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	r, _ := linked(t, a, b)
+	if r.edges.unresolved != 1 {
+		t.Fatalf("stats %+v", r.edges)
+	}
+}
+
+func TestRepeatedEdgesAreSentOnce(t *testing.T) {
+	e := call(manifest.FormFunction, "example.com/b", "F", "func()", 0)
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()", e, e)))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	r, sink := linked(t, a, b)
+	if got := sentEdges(t, r, sink); len(got["run"]) != 1 {
+		t.Fatalf("got %q", got["run"])
+	}
+}
+
+func TestEdgesCountTowardTheManifestLimits(t *testing.T) {
+	e := call(manifest.FormFunction, "example.com/b", "F", "func()", 0)
+	c := fileClass("example.com/a/a.go", method("run", "func()", e, creates(e)))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	a := pkg("example.com/a", c)
+	r, _ := linked(t, a, b)
+	_, elements := weight(r.classes[0])
+	if want := 1 + 1 + 2; elements != want {
+		t.Fatalf("elements %d, want %d (class, probe, two edges)", elements, want)
+	}
+}
+
+func TestNewRunResolvesEdgesAcrossPackagesInEitherOrder(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "F", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	for _, order := range [][]*manifest.Package{{a, b}, {b, a}} {
+		r, sink := linked(t, order...)
+		if got := sentEdges(t, r, sink); len(got["run"]) != 1 {
+			t.Fatalf("got %q", got["run"])
+		}
+	}
+}
+
+func TestNewRunSendsEdgesBetweenTheTablesPackages(t *testing.T) {
+	ca, cb := [1]uint64{}, [1]uint64{}
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "F", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	ma, mb := manifest.Encode(a), manifest.Encode(b)
+	tbl := &linkedTable{format: tableFormat, entries: []tableEntry{
+		{path: "example.com/a", counters: unsafe.Pointer(&ca), manifest: &ma},
+		{path: "example.com/b", counters: unsafe.Pointer(&cb), manifest: &mb},
+	}}
+	sink := &fakeSink{}
+	r := newRun(tbl, resource{}, sink.send, func() int64 { return 7 }, func(string) {}, nil)
+	got := sentEdges(t, r, sink)
+	if want := []string{"CALL example.com/b/b.go F func()"}; !slices.Equal(got["run"], want) {
+		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+}

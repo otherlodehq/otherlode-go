@@ -310,7 +310,7 @@ func (w *weaver) funcDecl(d *ast.FuncDecl) {
 		name += "[...]"
 	}
 	if d.Body == nil {
-		w.m.Skipped = append(w.m.Skipped, manifest.Skipped{Class: class, Reason: "function " + d.Name.Name + " has no Go body"})
+		w.m.Skipped = append(w.m.Skipped, manifest.Skipped{Class: class, Reason: manifest.BodylessReason(d.Name.Name)})
 		return
 	}
 	sig, _ := w.info.Defs[d.Name].Type().(*types.Signature)

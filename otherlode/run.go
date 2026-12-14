@@ -28,6 +28,7 @@ type classState struct {
 	kind       manifest.Kind
 	packages   []manifest.GoPackage
 	probes     []manifest.Probe
+	edges      [][]wireEdge
 	references []string
 	slots      []slot
 	counters   []uint64
@@ -55,6 +56,8 @@ type run struct {
 	now         func() int64
 	warn        func(string)
 	classes     []*classState
+	callees     *calleeIndex
+	edges       edgeStats
 	skipped     []skippedClass
 	skipDone    bool
 
@@ -90,12 +93,20 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
 	r.include, r.exclude = splitRules(t.include), splitRules(t.exclude)
-	for _, e := range t.entries {
+	decoded := make([]*manifest.Package, len(t.entries))
+	decodeErr := make([]error, len(t.entries))
+	for i, e := range t.entries {
+		if e.manifest != nil && *e.manifest != "" {
+			decoded[i], decodeErr[i] = manifest.Decode(*e.manifest)
+		}
+	}
+	r.indexPackages(decoded)
+	for i, e := range t.entries {
 		if e.manifest == nil || *e.manifest == "" {
 			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package was not woven", skippedAt: started})
 			continue
 		}
-		p, err := manifest.Decode(*e.manifest)
+		p, err := decoded[i], decodeErr[i]
 		if err != nil {
 			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package manifest unreadable: " + err.Error(), skippedAt: started})
 			continue
@@ -151,6 +162,7 @@ func (r *run) classIndex() map[string]map[string]string {
 }
 
 func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
+	r.indexPackages([]*manifest.Package{p})
 	for _, c := range p.Classes {
 		cs := &classState{
 			id:         int32(len(r.classes) + 1),
@@ -162,6 +174,9 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			probes:     c.Probes,
 			slots:      layout(c.Probes),
 			counters:   counters,
+		}
+		for _, pr := range c.Probes {
+			cs.edges = append(cs.edges, r.resolveEdges(pr))
 		}
 		cs.baseline = make([]uint64, len(cs.slots))
 		cs.firstSeen = make([]int64, len(cs.slots))
@@ -231,6 +246,9 @@ func locations(c *classState) []probeLocation {
 			l.kind, l.line, l.branchIndex, l.branchKey, l.siteIndex = kindBranch, int32(st.Line), int32(o.Branch), o.Key, int32(st.Index)
 		} else {
 			l.lambda, l.static, l.paramNames, l.sites, l.references = p.Lambda, p.Static, p.ParamNames, p.Sites, p.References
+			if s.probe < len(c.edges) {
+				l.calls = c.edges[s.probe]
+			}
 		}
 		out[i] = l
 	}
@@ -246,8 +264,11 @@ func weight(c *classState) (bytes, elements int) {
 		m.classRefs = []classRefs{c.classReferences()}
 		elements += 1 + len(c.references)
 	}
-	for _, p := range c.probes {
+	for i, p := range c.probes {
 		elements += 1 + len(p.ParamNames) + len(p.References)
+		if i < len(c.edges) {
+			elements += len(c.edges[i])
+		}
 		for _, st := range p.Sites {
 			elements += 1 + len(st.Condition)
 			for _, o := range st.Outcomes {

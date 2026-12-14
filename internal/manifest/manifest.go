@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Version is the format version that Encode writes and Decode accepts.
@@ -602,4 +603,22 @@ func (r *reader) bool() bool {
 	}
 	r.off++
 	return r.s[r.off-1] == 1
+}
+
+const (
+	bodylessPrefix = "function "
+	bodylessSuffix = " has no Go body"
+)
+
+// BodylessReason is the reason a Skipped entry gives for the function name
+// that has no Go body.
+func BodylessReason(name string) string { return bodylessPrefix + name + bodylessSuffix }
+
+// Bodyless returns the function name that reason says has no Go body.
+func Bodyless(reason string) (name string, ok bool) {
+	name, ok = strings.CutPrefix(reason, bodylessPrefix)
+	if !ok {
+		return "", false
+	}
+	return strings.CutSuffix(name, bodylessSuffix)
 }
