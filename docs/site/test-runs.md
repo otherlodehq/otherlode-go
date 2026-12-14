@@ -21,7 +21,7 @@ Your module must require `go.otherlode.dev/go`, as it does for a production buil
 Without the import, `otherlode-go` warns when it links the test binary and the binary reports nothing:
 
 ```text
-otherlode-go: warning: example.com/shop/shop.test links packages inside the include rules but does not import go.otherlode.dev/go/otherlode, so it reports nothing
+otherlode-go: warning: example.com/shop.test links packages inside the include rules but does not import go.otherlode.dev/go/otherlode, so it reports nothing
 ```
 
 Run the tests with `otherlode-go test` and your include rules:
@@ -46,7 +46,7 @@ A cached result sends nothing, because the go command doesn't run the binary. A 
 | Setting | In a test binary |
 |---|---|
 | Test run | Always on. `OTHERLODE_TEST_RUN=false` is ignored. |
-| Environment | `test`, unless you set `OTHERLODE_ENVIRONMENT`. |
+| Environment | `test`, unless you set an environment with `OTHERLODE_ENVIRONMENT` or in `OTEL_RESOURCE_ATTRIBUTES`. |
 | Service name | The name a production binary gets, which for a test binary is the package's last path element plus `.test`, such as `shop.test`. Set `OTHERLODE_SERVICE_NAME` to name it yourself. |
 | Instance ID | The tested package's import path, such as `example.com/shop`. |
 
@@ -61,19 +61,19 @@ A test usually ends before the first flush, which happens within the flush inter
 The final report is the manifest if it hasn't gone yet, then the counts that changed, then an empty batch marked `final_flush`. That batch carries `flush_complete` when every earlier payload was confirmed. The agent tries each payload once and stops at the first failure.
 
 - The exit waits at most 10 seconds for the whole report.
-- With nothing listening on the export URL, the connection is refused and the exit adds no time.
+- With nothing listening on the export URL, the connection is refused and the exit adds no time, even when a scheduled flush is retrying at that moment. The exit stops that flush and sends the report once.
 - With an endpoint that accepts connections and never answers, the exit takes 10 seconds longer.
 - The agent prints nothing at exit and never changes the exit code.
 
 A panic and a `-timeout` expiry don't run the exit report. Their counts since the last flush are lost.
 
-The final report needs `otherlode-go` to read the Go release's `internal/runtime/exithook` package, which it does for Go 1.26 and Go 1.27. On another release the binary links and runs without the final report, and the link prints a warning that starts like this:
+The exit report needs `otherlode-go` to read the Go release's `internal/runtime/exithook` package, which it does for Go 1.26 and Go 1.27. It also needs that package to reach the compiler unchanged. A build that covers every package, such as `go test -coverpkg=all`, rewrites it, and so does a changed Go release. The binary then links and runs without the exit report, and the link prints a warning that starts like this:
 
 ```text
-otherlode-go: warning: example.com/shop/shop.test sends no final flush when it exits, so a test run shorter than the flush interval reports nothing
+otherlode-go: warning: example.com/shop.test sends no final flush when it exits, so a test run shorter than the flush interval reports nothing
 ```
 
-The periodic flush still runs. Update `otherlode-go` to a release that reads your Go release.
+The scheduled flush still runs. For a release `otherlode-go` doesn't read, update `otherlode-go`.
 
 ## Fuzz workers
 
@@ -81,4 +81,6 @@ The periodic flush still runs. Update `otherlode-go` to a release that reads you
 
 ## Output
 
-Under the default settings the agent adds nothing to a test process's output. A test that compares the output of a child process byte for byte sees the same bytes with and without the agent.
+A test process prints nothing from the agent when `OTHERLODE_EXPORT_URL` is unset. A test that compares the output of a child process byte for byte sees the same bytes with and without the agent. With the variable set, a scheduled flush that can't deliver prints a warning, as it does in a production binary. The exit report never prints.
+
+A test binary built with plain `go test`, without `otherlode-go`, stays off and prints nothing, even with the blank import.
