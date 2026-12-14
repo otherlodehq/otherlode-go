@@ -11,3 +11,7 @@ Decided on 2026-12-10 with Luke, in the chunk 2 grilling.
 ## Consequences
 
 - A cached test result skips the link, so a cached run prints no warning.
+
+## Amended on 2026-12-14: the warning stays
+
+Linking the runtime into a test binary that does not import it was spiked and rejected (ADR 0021). The warning stays, and the docs show the fix: a blank import of `go.otherlode.dev/go/otherlode` in one of the package's `_test.go` files. A test that imports the testkit links the runtime already.
