@@ -87,9 +87,6 @@ func TestStoredBodiesMatchEveryInstalledRelease(t *testing.T) {
 		if !slices.Equal(added, []string{"otherlode_exithook_add.go"}) {
 			t.Errorf("%s: added files %v", version, added)
 		}
-		if reason := Match(filepath.Dir(in.Args[2]), line(version)); reason != "" {
-			t.Errorf("%s: Match says %s", version, reason)
-		}
 	}
 	if len(roots) == 0 {
 		t.Skip("no Go installation to read")
@@ -125,20 +122,26 @@ func unwoven(t *testing.T, in Input, wantReason string) {
 	if !strings.Contains(res.Reason, wantReason) {
 		t.Fatalf("reason %q, want it to hold %q", res.Reason, wantReason)
 	}
-	if !slices.Equal(res.Args, in.Args) {
-		t.Errorf("arguments %v, want %v", res.Args, in.Args)
+	if !slices.Equal(res.Args[:len(in.Args)], in.Args) || len(res.Args) != len(in.Args)+1 {
+		t.Fatalf("arguments %v, want %v and one added file", res.Args, in.Args)
 	}
-	if entries, _ := os.ReadDir(in.Dir); len(entries) != 0 {
-		t.Errorf("an unwoven package got %d added files", len(entries))
+	b, err := os.ReadFile(res.Args[len(res.Args)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "stamp.go", b, parser.AllErrors); err != nil {
+		t.Fatalf("the stamp does not parse: %v\n%s", err, b)
+	}
+	if !strings.Contains(string(b), "//go:linkname "+Seam+"\n") || strings.Contains(string(b), "Add(Hook") {
+		t.Errorf("stamp:\n%s", b)
+	}
+	if got := Note(b); got != res.Reason {
+		t.Errorf("the stamp's note is %q, want %q", got, res.Reason)
 	}
 }
 
 func TestAReleaseWithNoStoredBodiesLeavesExithookUnwoven(t *testing.T) {
-	in := input(t, runtime.GOROOT(), "go1.99")
-	unwoven(t, in, "no internal/runtime/exithook source for go1.99")
-	if r := Match(filepath.Dir(in.Args[2]), "go1.99"); !strings.Contains(r, "go1.99") {
-		t.Errorf("Match reason %q", r)
-	}
+	unwoven(t, input(t, runtime.GOROOT(), "go1.99"), "no internal/runtime/exithook source for go1.99")
 }
 
 func TestAChangedBodyOfAnyReadDeclarationLeavesExithookUnwoven(t *testing.T) {
@@ -152,9 +155,6 @@ func TestAChangedBodyOfAnyReadDeclarationLeavesExithookUnwoven(t *testing.T) {
 		t.Run(c.decl+" "+c.from, func(t *testing.T) {
 			in := changedHooks(t, input(t, runtime.GOROOT(), ln), c.from, c.to)
 			unwoven(t, in, "the body of "+c.decl+" in internal/runtime/exithook hooks.go does not match")
-			if r := Match(filepath.Dir(in.Args[2]), ln); !strings.Contains(r, c.decl) {
-				t.Errorf("Match reason %q", r)
-			}
 		})
 	}
 }
@@ -167,16 +167,34 @@ func TestADeclarationThatMovedStillMatches(t *testing.T) {
 	}
 }
 
+func TestAFileUnderAnotherNameLeavesExithookUnwoven(t *testing.T) {
+	in := input(t, runtime.GOROOT(), line(runtime.Version()))
+	dir := filepath.Join(t.TempDir(), "exithook")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := os.ReadFile(in.Args[2])
+	in.Args = slices.Clone(in.Args)
+	in.Args[2] = filepath.Join(dir, "hooks.cover.go")
+	os.WriteFile(in.Args[2], src, 0o644)
+	unwoven(t, in, "hooks.go is not among the files the compiler received")
+}
+
 func TestMissingHooksFileLeavesExithookUnwoven(t *testing.T) {
 	in := input(t, runtime.GOROOT(), line(runtime.Version()))
 	in.Files = nil
 	unwoven(t, in, "hooks.go is not among the files the compiler received")
-	if r := Match(t.TempDir(), line(runtime.Version())); r == "" {
-		t.Error("Match found hooks.go in an empty directory")
-	}
 }
 
 func TestSourceThatDoesNotParseLeavesExithookUnwoven(t *testing.T) {
 	in := changedHooks(t, input(t, runtime.GOROOT(), line(runtime.Version())), "package exithook", "package exithook }")
 	unwoven(t, in, "does not parse")
+}
+
+func TestAMatchedPackageHasNoNote(t *testing.T) {
+	res, _ := Weave(input(t, runtime.GOROOT(), line(runtime.Version())))
+	b, _ := os.ReadFile(res.Args[len(res.Args)-1])
+	if Note(b) != "" {
+		t.Errorf("note %q", Note(b))
+	}
 }

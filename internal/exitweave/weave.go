@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Path is the package the weave adds its file to.
@@ -33,6 +35,23 @@ import _ "unsafe"
 func otherlodeExitAdd(f func()) { Add(Hook{F: f, RunOnFailure: true}) }
 `
 
+const stamp = `package exithook
+
+import _ "unsafe"
+
+var otherlodeExitNote = %s
+
+//go:linkname otherlodeExitAdd
+func otherlodeExitAdd(f func()) {}
+`
+
+// NoteOpen and NoteClose enclose the reason a package was left unwoven in
+// the stamp file's string, which the compiled package's archive holds.
+const (
+	NoteOpen  = "otherlode-exit-v1{"
+	NoteClose = "}"
+)
+
 var read = []string{"type Hook", "func Add", "func Run"}
 
 // Input is one compile of the package.
@@ -48,47 +67,60 @@ type Input struct {
 }
 
 // Result is the compile's arguments after the weave. Reason says why the
-// package was left unwoven, and is empty when it was woven.
+// seam adds no hook, and is empty when it adds one.
 type Result struct {
 	Args   []string
 	Reason string
 }
 
-// Weave returns the compile's arguments with the added file, or unchanged
-// when a stored body does not match what the compiler received.
+// Weave returns the compile's arguments with one added file that defines the
+// seam. The seam adds the hook when the stored bodies match what the
+// compiler received. Otherwise it adds nothing, and the file holds the
+// reason, which Note reads back from the archive.
 func Weave(in Input) (Result, error) {
-	var src []byte
+	reason, err := plan(in)
+	if err != nil {
+		return Result{}, err
+	}
+	src := added
+	if reason != "" {
+		note := NoteOpen + strings.ReplaceAll(reason, NoteClose, ")") + NoteClose
+		src = fmt.Sprintf(stamp, strconv.Quote(note))
+	}
+	p := filepath.Join(in.Dir, "otherlode_exithook_add.go")
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		return Result{}, err
+	}
+	return Result{Args: append(slices.Clone(in.Args), p), Reason: reason}, nil
+}
+
+func plan(in Input) (string, error) {
 	for _, i := range in.Files {
 		if filepath.Base(in.Args[i]) != "hooks.go" {
 			continue
 		}
-		b, err := os.ReadFile(in.Args[i])
+		src, err := os.ReadFile(in.Args[i])
 		if err != nil {
-			return Result{}, err
+			return "", err
 		}
-		src = b
+		return check("hooks.go", src, in.Line), nil
 	}
-	if src == nil {
-		return Result{Args: in.Args, Reason: Path + " hooks.go is not among the files the compiler received"}, nil
-	}
-	if reason := check("hooks.go", src, in.Line); reason != "" {
-		return Result{Args: in.Args, Reason: reason}, nil
-	}
-	p := filepath.Join(in.Dir, "otherlode_exithook_add.go")
-	if err := os.WriteFile(p, []byte(added), 0o644); err != nil {
-		return Result{}, err
-	}
-	return Result{Args: append(slices.Clone(in.Args), p)}, nil
+	return Path + " hooks.go is not among the files the compiler received", nil
 }
 
-// Match reports why the package in dir would be left unwoven, or "" when
-// Weave would add its file.
-func Match(dir, line string) string {
-	src, err := os.ReadFile(filepath.Join(dir, "hooks.go"))
-	if err != nil {
-		return Path + " hooks.go cannot be read: " + err.Error()
+// Note returns the reason a compiled package's archive says it was left
+// unwoven, or "" when it says nothing.
+func Note(archive []byte) string {
+	i := bytes.Index(archive, []byte(NoteOpen))
+	if i < 0 {
+		return ""
 	}
-	return check("hooks.go", src, line)
+	rest := archive[i+len(NoteOpen):]
+	j := bytes.Index(rest, []byte(NoteClose))
+	if j < 0 {
+		return ""
+	}
+	return string(rest[:j])
 }
 
 func check(name string, src []byte, line string) string {

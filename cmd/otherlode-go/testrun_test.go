@@ -478,9 +478,6 @@ func TestExithookThatDoesNotMatchLinksWithoutAHookAndTheLinkSaysSo(t *testing.T)
 	if got := col.snapshot(); len(got) != 0 {
 		t.Errorf("a binary with no hook sent %d payloads at exit", len(got))
 	}
-	if syms, _ := exec.Command("go", "tool", "nm", bin).Output(); bytes.Contains(syms, []byte("otherlodeExitAdd")) {
-		t.Error("the unmatched exithook was woven")
-	}
 	_, appOut := trBuild(t, tool, "build", "./cmd/app")
 	if strings.Contains(appOut, "final flush") {
 		t.Errorf("a main that is no test binary got the warning:\n%s", appOut)
@@ -492,4 +489,62 @@ func TestMatchedExithookLinksWithoutAWarning(t *testing.T) {
 	if strings.Contains(out, "warning") {
 		t.Errorf("the build printed:\n%s", out)
 	}
+}
+
+func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...string) {
+	t.Helper()
+	bin, out := trBuild(t, toolBin, sub, args...)
+	if sub == "build" {
+		if strings.Contains(out, "final flush") {
+			t.Errorf("%s: a main that is no test binary got the warning:\n%s", name, out)
+		}
+		col, url := newCollector(t)
+		if res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1"), "exit"); res.code != 0 || res.out != "3\n" {
+			t.Fatalf("%s: run %+v", name, res)
+		}
+		_ = col
+		return
+	}
+	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test sends no final flush", reason} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: the link did not print %q:\n%s", name, want, out)
+		}
+	}
+	col, url := newCollector(t)
+	res := runBin(t, bin, trEnv(url, "TR_CASE=pass"))
+	plain := runBin(t, bin, disabled(trEnv(url, "TR_CASE=pass")))
+	if res.code != 0 || res.out != plain.out || !strings.Contains(res.out, "PASS") {
+		t.Fatalf("%s: with the agent %q, without %q", name, res.out, plain.out)
+	}
+	if got := col.snapshot(); len(got) != 0 {
+		t.Errorf("%s: a binary with no hook sent %d payloads at exit", name, len(got))
+	}
+}
+
+func TestCoverageOfEveryPackageLinksAndLeavesExithookWithoutAHook(t *testing.T) {
+	const reason = "hooks.go is not among the files the compiler received"
+	linksWithoutAHook(t, "test -coverpkg=all", reason, "test", "-c", "-coverpkg=all", ".")
+	linksWithoutAHook(t, "test -race -coverpkg=all", reason, "test", "-c", "-race", "-coverpkg=all", ".")
+	linksWithoutAHook(t, "build -cover -coverpkg=all", reason, "build", "-cover", "-coverpkg=all", "./cmd/app")
+}
+
+func TestAnOverlayOfHooksLinksAndLeavesExithookWithoutAHook(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(strings.TrimSpace(string(out)), "src", "internal", "runtime", "exithook", "hooks.go")
+	src, err := os.ReadFile(hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patched := filepath.Join(workDir, "hooks_patched.go")
+	if err := os.WriteFile(patched, bytes.Replace(src, []byte("\th.F()\n"), []byte("\th.F()\n\t_ = 0\n"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(workDir, "overlay.json")
+	if err := os.WriteFile(overlay, []byte(fmt.Sprintf(`{"Replace":{%q:%q}}`, hooks, patched)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linksWithoutAHook(t, "overlay", "the body of func Run in internal/runtime/exithook hooks.go does not match", "test", "-c", "-overlay="+overlay, ".")
 }

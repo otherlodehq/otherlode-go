@@ -18,7 +18,7 @@ const (
 	tableFormat = 3
 	scopeOpen   = "otherlode-scope-v1{"
 	scopeClose  = "}"
-	exitOpen    = "otherlode-exit-v1{"
+	testOpen    = "otherlode-test-v1{"
 )
 
 type listed struct {
@@ -157,23 +157,14 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 		fmt.Fprintf(&b, "//go:linkname otherlode_http net/http.%s\nfunc otherlode_http() unsafe.Pointer\n\n", httpweave.Seam)
 		seam = "otherlode_http"
 	}
-	exit, tested, note := "nil", "", ""
+	exit, tested := "nil", ""
 	if testMain {
 		tested = strings.TrimSuffix(path, ".test")
+		fmt.Fprintf(&b, "var otherlode_test_flag = %q\n\n", testOpen+scopeClose)
 	}
-	if i := slices.IndexFunc(pkgs, func(p listed) bool { return p.path == exitweave.Path }); i >= 0 {
-		line := releaseLine(toolPath, exitLine)
-		if reason := exitweave.Match(pkgs[i].dir, line); reason == "" {
-			fmt.Fprintf(&b, "//go:linkname otherlode_exit %s.%s\nfunc otherlode_exit(func())\n\n", exitweave.Path, exitweave.Seam)
-			exit = "otherlode_exit"
-		} else {
-			note = reason
-		}
-	} else {
-		note = exitweave.Path + " is not among the packages the binary links"
-	}
-	if testMain && note != "" {
-		fmt.Fprintf(&b, "var otherlode_exit_note = %q\n\n", exitOpen+strings.ReplaceAll(note, "}", ")")+scopeClose)
+	if slices.ContainsFunc(pkgs, func(p listed) bool { return p.path == exitweave.Path }) {
+		fmt.Fprintf(&b, "//go:linkname otherlode_exit %s.%s\nfunc otherlode_exit(func())\n\n", exitweave.Path, exitweave.Seam)
+		exit = "otherlode_exit"
 	}
 	var entries []string
 	for i, p := range scope {
@@ -237,23 +228,21 @@ func checkLink(raw []string) error {
 	}
 	if _, ok := files[runtimePath]; !ok && strings.HasSuffix(linked, ".test") && len(scope) > 0 {
 		fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s links packages inside the include rules but does not import %s, so it reports nothing\n", linked, runtimePath)
-	} else if ok {
-		if reason := exitNote(data); reason != "" {
+	} else if ok && bytes.Contains(data, []byte(testOpen)) {
+		if reason := exitNote(files[exitweave.Path]); reason != "" {
 			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final flush when it exits, so a test run shorter than the flush interval reports nothing: %s\n", linked, reason)
 		}
 	}
 	return nil
 }
 
-func exitNote(archive []byte) string {
-	i := bytes.Index(archive, []byte(exitOpen))
-	if i < 0 {
+func exitNote(archive string) string {
+	if archive == "" {
 		return ""
 	}
-	rest := archive[i+len(exitOpen):]
-	j := bytes.Index(rest, []byte(scopeClose))
-	if j < 0 {
+	data, err := os.ReadFile(archive)
+	if err != nil {
 		return ""
 	}
-	return string(rest[:j])
+	return exitweave.Note(data)
 }
