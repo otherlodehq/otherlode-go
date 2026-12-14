@@ -1,0 +1,137 @@
+package main
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.otherlode.dev/go/internal/implcheck"
+)
+
+type wireRun struct {
+	probes  map[probeKey]string
+	listed  map[[2]string]bool
+	callers map[[2]string][]implcheck.Caller
+	edges   map[probeKey][]string
+}
+
+func (w *wireRun) Listed(class, iface string) bool { return w.listed[[2]string{class, iface}] }
+
+func (w *wireRun) ProbeDescriptor(class, method string) (string, bool) {
+	d, ok := w.probes[probeKey{class, method}]
+	return d, ok
+}
+
+func (w *wireRun) Callers(iface, method string) []implcheck.Caller {
+	return w.callers[[2]string{iface, method}]
+}
+
+func readWire(t *testing.T, got []payload) *wireRun {
+	t.Helper()
+	w := &wireRun{probes: map[probeKey]string{}, listed: map[[2]string]bool{}, callers: map[[2]string][]implcheck.Caller{}, edges: map[probeKey][]string{}}
+	names := map[uint64]string{}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			names[l.Uint(1)] = l.Str(4)
+			w.probes[probeKey{l.Str(4), l.Str(5)}] = l.Str(6)
+		}
+		for _, c := range p.msg.Msgs(8) {
+			for _, n := range c.Strs(3) {
+				w.listed[[2]string{names[c.Uint(1)], n}] = true
+			}
+		}
+	}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			caller := probeKey{l.Str(4), l.Str(5)}
+			for _, e := range l.Msgs(14) {
+				w.edges[caller] = append(w.edges[caller], strings.Join([]string{e.Str(1), e.Str(2), e.Str(3), string(rune('0' + e.Uint(4))), string(rune('0' + e.Uint(5)))}, " "))
+			}
+		}
+	}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, l := range p.msg.Msgs(3) {
+			caller := probeKey{l.Str(4), l.Str(5)}
+			for _, e := range l.Msgs(14) {
+				if e.Uint(4) != 1 {
+					continue
+				}
+				creates := e.Uint(5) == 1
+				w.callers[[2]string{e.Str(1), e.Str(2)}] = append(w.callers[[2]string{e.Str(1), e.Str(2)}], implcheck.Caller{
+					Class: caller.class, Method: caller.method, Creates: creates, Descriptor: e.Str(3),
+					Direct: func(class, method, descriptor string) bool {
+						return slices.Contains(w.edges[caller], strings.Join([]string{class, method, descriptor, "0", string(rune('0' + b2u(creates)))}, " "))
+					}})
+			}
+		}
+	}
+	return w
+}
+
+func b2u(b bool) uint64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFinds(t *testing.T) {
+	dir := fixture(t, "edges")
+	col, url := newCollector(t)
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/edges"}, "build", "-o", "app", ".")
+	startApp(t, filepath.Join(dir, "app"), appEnv(url))
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	obs := readWire(t, got)
+
+	rules := func(map[string]implcheck.Listed) func(string) bool {
+		return func(p string) bool { return p == "example.com/edges" || strings.HasPrefix(p, "example.com/edges/") }
+	}
+	prog, inScope, err := implcheck.Load(dir, goEnv(), false, rules, "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkgs []implcheck.Package
+	for path, sp := range prog.Source {
+		if !inScope(path) {
+			continue
+		}
+		ip := implcheck.Package{Path: path, Pkg: sp.Pkg}
+		for _, inst := range sp.Info.Instances {
+			ip.Instances = append(ip.Instances, inst)
+		}
+		pkgs = append(pkgs, ip)
+	}
+	concrete, ifaces := implcheck.Collect(pkgs, inScope)
+	rep := implcheck.Check(concrete, ifaces, inScope, obs)
+	for _, m := range rep.Misses {
+		t.Errorf("miss: %s", m)
+	}
+	t.Logf("%d pairs, %d bodies, %d fallback checks", rep.Pairs, rep.Bodies, rep.Fallback)
+	if rep.Pairs < 8 || rep.Bodies < 8 {
+		t.Errorf("only %d pairs and %d bodies", rep.Pairs, rep.Bodies)
+	}
+	if rep.Fallback == 0 {
+		t.Error("no interface method needed a direct edge: the fixture lost its mismatched spellings")
+	}
+	for _, want := range [][2]string{
+		{"example.com/edges/iface.Spelled", "example.com/edges/iface.Sink"},
+		{"example.com/edges/iface.NamedResults", "example.com/edges/iface.Named"},
+		{"example.com/edges/iface.Applier", "example.com/edges/iface.Apply"},
+		{"example.com/edges/iface.Counter", "example.com/edges/iface.IntSource"},
+		{"example.com/edges/iface.Base", "example.com/edges/iface.Pinger"},
+	} {
+		if !obs.listed[want] {
+			t.Errorf("%s does not list %s", want[0], want[1])
+		}
+	}
+}
