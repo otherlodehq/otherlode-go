@@ -30,3 +30,8 @@ An endpoint is declared when a `ServeMux` accepts a pattern and counted when a r
 - An endpoint hit is a field load, a bounds check and an increment, not ADR 0001's one instruction. It takes no lock, map, allocation or atomic.
 - `pattern` gains an unexported field. Only reflection on the unexported `Request.pat` can see it.
 - A patch release that changes a matched body turns endpoints off with `HOOK_UNMATCHED` until a release of the tool reads it. So does each new release line.
+
+## Amended on 2026-12-14: the bodies it reads
+
+- **The tool also holds the bodies whose calls decide a registration's owner:** `ServeMux.register`, `ServeMux.Handle`, `ServeMux.HandleFunc`, the package-level `Handle` and `HandleFunc`, and `CrossOriginProtection.AddInsecureBypassPattern`. A mux `net/http` builds for itself declares nothing (ADR 0020), and the tool tells it apart by who called into `ServeMux`. A changed body of any of these leaves `net/http` unwoven with `HOOK_UNMATCHED`.
+- **A limit.** A new caller of `ServeMux.Handle` elsewhere in `net/http`, in a release whose read bodies are unchanged, would declare nothing. The bodies are compared per release line, and a new line needs its bodies read before the tool weaves it.
