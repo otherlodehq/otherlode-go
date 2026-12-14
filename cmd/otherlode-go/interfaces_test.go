@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/types"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,13 +118,17 @@ func checkFixtureEdges(t *testing.T, w *wireRun) {
 	has(file, "Anon", sentEdge{loud, "Loud", "func() string", false, false})
 	has(file, "Constrained[...]", sentEdge{quiet, "Quiet", "func() string", false, false})
 	has(file, "Constrained[...]", sentEdge{m + ".Twin", "Quiet", "func() string", false, false})
+	has(file, "CallSrc", sentEdge{m + ".IntSrc", "Next", "func() int", true, false})
+	has(file, "CallPair", sentEdge{m + ".StrPair", "Put", "func(string, []byte) bool", true, false})
+	has(file, "CallAB", sentEdge{m + ".PartA", "A", "func() string", false, false})
+	has(file, "CallAB", sentEdge{m + ".PartB", "B", "func() string", false, false})
 	has(file, "Run", sentEdge{m + ".Spelled", "Put", "func(example.com/edges/iface.Bytes, int32) interface{}", false, false})
 }
 
 func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFinds(t *testing.T) {
 	dir := fixture(t, "edges")
 	col, url := newCollector(t)
-	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/edges"}, "build", "-o", "app", ".")
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/edges", "OTHERLODE_EXCLUDE_PACKAGES=example.com/edges/out"}, "build", "-o", "app", ".")
 	startApp(t, filepath.Join(dir, "app"), appEnv(url))
 	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
 	obs := readWire(t, got)
@@ -131,7 +136,9 @@ func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFi
 	checkFixtureEdges(t, obs)
 
 	rules := func(map[string]implcheck.Listed) func(string) bool {
-		return func(p string) bool { return p == "example.com/edges" || strings.HasPrefix(p, "example.com/edges/") }
+		return func(p string) bool {
+			return p == "example.com/edges" || strings.HasPrefix(p, "example.com/edges/") && !strings.HasPrefix(p, "example.com/edges/out")
+		}
 	}
 	prog, inScope, err := implcheck.Load(dir, goEnv(), false, rules, "./...")
 	if err != nil {
@@ -150,6 +157,7 @@ func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFi
 	}
 	concrete, ifaces := implcheck.Collect(pkgs, inScope)
 	rep := implcheck.Check(concrete, ifaces, inScope, obs)
+	checkCallsOnTypeParameters(t, obs, prog, concrete)
 	for _, m := range rep.Misses {
 		t.Errorf("miss: %s", m)
 	}
@@ -169,6 +177,47 @@ func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFi
 	} {
 		if !obs.listed[want] {
 			t.Errorf("%s does not list %s", want[0], want[1])
+		}
+	}
+}
+
+// checkCallsOnTypeParameters asks types.Implements which fixture types a
+// call on a type parameter can reach, and looks for an edge to each body.
+func checkCallsOnTypeParameters(t *testing.T, w *wireRun, prog *implcheck.Program, concrete []types.Type) {
+	t.Helper()
+	const m = "example.com/edges/iface"
+	stringer := prog.Source["fmt"].Pkg.Scope().Lookup("Stringer").Type().Underlying().(*types.Interface)
+	errorI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	num := prog.Source[m].Pkg.Scope().Lookup("Num").Type().Underlying().(*types.Interface)
+	file := m + "/iface.go"
+	for _, c := range []struct {
+		caller probeKey
+		method string
+		in     *types.Interface
+		want   int
+	}{
+		{probeKey{file, "Show[...]"}, "String", stringer, 4},
+		{probeKey{file, "Show3[...]"}, "String", stringer, 4},
+		{probeKey{file, "ShowErr[...]"}, "Error", errorI, 1},
+		{probeKey{m + ".Box", "Show"}, "String", stringer, 4},
+		{probeKey{file, "Show2[...]"}, "String", num, 1},
+	} {
+		found := 0
+		for _, T := range concrete {
+			n, ok := T.(*types.Named)
+			if !ok || n.Obj().Pkg().Path() != m || !(types.Implements(T, c.in) || types.Implements(types.NewPointer(T), c.in)) {
+				continue
+			}
+			found++
+			class := m + "." + n.Obj().Name()
+			if !slices.ContainsFunc(w.edges[c.caller], func(e sentEdge) bool {
+				return !e.virtual && e.class == class && e.method == c.method
+			}) {
+				t.Errorf("%v sends no edge to %s %s, which types.Implements says its type parameter can hold: %+v", c.caller, class, c.method, w.edges[c.caller])
+			}
+		}
+		if found != c.want {
+			t.Errorf("%v: types.Implements found %d fixture types, want %d", c.caller, found, c.want)
 		}
 	}
 }

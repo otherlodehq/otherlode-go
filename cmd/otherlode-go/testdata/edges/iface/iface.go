@@ -3,6 +3,8 @@ package iface
 import (
 	"fmt"
 	"io"
+
+	"example.com/edges/out/gensrc"
 )
 
 type Bytes = []byte
@@ -74,6 +76,87 @@ func Generic[T Source[int]](x T) int { return x.Next() }
 func Sprint(v any) string { return fmt.Sprint(v) }
 
 type Holder struct{ P Plain }
+
+func Show[T fmt.Stringer](x T) string               { return x.String() }
+func Show3[T interface{ fmt.Stringer }](x T) string { return x.String() }
+func ShowErr[T error](x T) string                   { return x.Error() }
+
+type Box[T fmt.Stringer] struct{ v T }
+
+func (b Box[T]) Show() string { return b.v.String() }
+
+type S1 struct{}
+
+func (S1) String() string { return "s1" }
+
+type S3 struct{}
+
+func (S3) String() string { return "s3" }
+
+type S5 struct{}
+
+func (S5) String() string { return "s5" }
+
+type SE struct{}
+
+func (SE) Error() string { return "se" }
+
+type Num interface {
+	~int
+	String() string
+}
+
+func Show2[T Num](x T) string { return x.String() }
+
+type S2 int
+
+func (S2) String() string { return "s2" }
+
+type IntSrc interface{ gensrc.Src[int] }
+
+type StrPair interface {
+	gensrc.Pair[string, []byte]
+	Close() error
+}
+
+func CallSrc(s IntSrc) int    { return s.Next() }
+func CallPair(p StrPair) bool { return p.Put("", nil) }
+
+type Ints struct{}
+
+func (Ints) Next() int { return 1 }
+
+type Puts struct{}
+
+func (*Puts) Put(k string, v []byte) bool { return true }
+func (*Puts) Close() error                { return nil }
+
+type AB interface {
+	A() string
+	B() string
+}
+
+type PartA struct{}
+
+func (PartA) A() string { return "a" }
+
+type PartB struct{}
+
+func (PartB) B() string { return "b" }
+
+func CallAB(x AB) string { return x.A() + x.B() }
+
+func Run2(ab AB) {
+	var bx Box[S5]
+	bx.Show()
+	Show(S1{})
+	Show3(S3{})
+	ShowErr(SE{})
+	Show2(S2(1))
+	CallSrc(Ints{})
+	CallPair(&Puts{})
+	CallAB(ab)
+}
 
 func Run() {
 	var s Sink = Spelled{}

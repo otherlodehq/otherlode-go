@@ -9,6 +9,7 @@ import (
 	"example.com/edges/gen"
 	"example.com/edges/hard"
 	"example.com/edges/iface"
+	"example.com/edges/out/mk"
 	"example.com/edges/shape"
 	"example.com/edges/util"
 )
@@ -30,6 +31,7 @@ func main() {
 	fmt.Println(area(shape.NewSquare(4)))
 	hardShapes()
 	iface.Run()
+	iface.Run2(mk.Make())
 	select {}
 }
 
