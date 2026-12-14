@@ -257,7 +257,7 @@ func TestACallOnATypeParameterThatNamesNoListableInterfaceIsAnUnnamedEdge(t *tes
 	if len(box.Edges) != 1 || box.Edges[0].Form != manifest.FormUnnamed {
 		t.Errorf("Box.Show: %+v, want an unnamed edge", box.Edges)
 	}
-	if pr := probe(t, m, file, "plain"); len(pr.Edges) != 0 {
-		t.Errorf("a call on an out-of-scope interface value sends %+v", pr.Edges)
+	if pr := probe(t, m, file, "plain"); len(pr.Edges) != 1 || pr.Edges[0].Form != manifest.FormUnnamed {
+		t.Errorf("a call on an out-of-scope interface value sends %+v, want an unnamed edge", pr.Edges)
 	}
 }

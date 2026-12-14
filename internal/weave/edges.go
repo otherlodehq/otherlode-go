@@ -71,7 +71,7 @@ func (w *weaver) edgesIn(body *ast.BlockStmt, sig *types.Signature) ([]manifest.
 			selector[n.Sel] = true
 			if sel := w.info.Selections[n]; sel != nil {
 				if f, ok := sel.Obj().(*types.Func); ok {
-					add(w.callee(f, kind(n), sel.Recv()))
+					add(w.callee(f, kind(n), sel))
 				}
 			} else if x, ok := ast.Unparen(n.X).(*ast.Ident); ok {
 				if _, ok := w.info.Uses[x].(*types.PkgName); ok {
@@ -90,15 +90,12 @@ func (w *weaver) edgesIn(body *ast.BlockStmt, sig *types.Signature) ([]manifest.
 	return out, conv.out
 }
 
-func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind, static types.Type) (manifest.Edge, bool) {
+func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind, sel *types.Selection) (manifest.Edge, bool) {
 	inst := f
 	f = f.Origin()
 	pkg := f.Pkg()
 	if pkg == nil || !w.inScope(pkg.Path()) {
-		if e, ok := w.staticInterfaceEdge(inst, kind, static); ok {
-			return e, true
-		}
-		return w.typeParamEdge(inst, kind, static)
+		return w.abstractEdge(inst, kind, sel)
 	}
 	sig := f.Type().(*types.Signature)
 	e := manifest.Edge{
@@ -153,54 +150,60 @@ func isInterfaceMethod(f *types.Func) bool {
 	return ok
 }
 
-// typeParamEdge gives an unnamed edge for a method called on a value of
-// type-parameter type, whatever its constraint.
-func (w *weaver) typeParamEdge(f *types.Func, kind manifest.EdgeKind, static types.Type) (manifest.Edge, bool) {
-	if static == nil || !isInterfaceMethod(f) {
-		return manifest.Edge{}, false
+// through returns the type a selection's method is reached through: the
+// last embedded field on its path, or the operand when there is none.
+func through(sel *types.Selection) types.Type {
+	t := sel.Recv()
+	idx := sel.Index()
+	for _, i := range idx[:len(idx)-1] {
+		t = types.Unalias(t)
+		if p, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(p.Elem())
+		}
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return t
+		}
+		t = st.Field(i).Type()
 	}
-	tp, ok := types.Unalias(static).(*types.TypeParam)
-	if !ok {
-		return manifest.Edge{}, false
-	}
-	sig := f.Type().(*types.Signature)
-	return manifest.Edge{
-		Kind: kind, Form: manifest.FormUnnamed, Name: f.Name(), Arity: sig.Params().Len(),
-		Owner:      types.TypeString(tp.Constraint(), func(p *types.Package) string { return p.Path() }),
-		Descriptor: descriptor(sig, map[string]string{}),
-		Sig:        canonSig(f.Name(), f.Pkg(), sig),
-	}, true
+	return t
 }
 
-func (w *weaver) staticInterfaceEdge(f *types.Func, kind manifest.EdgeKind, static types.Type) (manifest.Edge, bool) {
+// abstractEdge gives the edge for a call of an abstract method whose
+// declaring interface is outside the include rules. It is an interface edge
+// when the interface the call goes through is a listable named one in scope,
+// and an unnamed edge otherwise.
+func (w *weaver) abstractEdge(f *types.Func, kind manifest.EdgeKind, sel *types.Selection) (manifest.Edge, bool) {
+	if sel == nil || !isInterfaceMethod(f) {
+		return manifest.Edge{}, false
+	}
 	sig := f.Type().(*types.Signature)
-	if static == nil || !isInterfaceMethod(f) {
-		return manifest.Edge{}, false
+	via := types.Unalias(through(sel))
+	if p, ok := via.(*types.Pointer); ok {
+		via = types.Unalias(p.Elem())
 	}
-	if tp, ok := types.Unalias(static).(*types.TypeParam); ok {
-		static = tp.Constraint()
+	if tp, ok := via.(*types.TypeParam); ok {
+		via = types.Unalias(tp.Constraint())
 	}
-	static = types.Unalias(static)
-	if p, ok := static.(*types.Pointer); ok {
-		static = types.Unalias(p.Elem())
-	}
-	n, ok := static.(*types.Named)
-	if !ok || n.TypeParams().Len() > 0 || n.TypeArgs().Len() > 0 {
-		return manifest.Edge{}, false
-	}
-	obj := n.Obj()
-	u, ok := n.Underlying().(*types.Interface)
-	if !ok || !u.IsMethodSet() || obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() || !w.inScope(obj.Pkg().Path()) {
-		return manifest.Edge{}, false
-	}
-	for i := 0; i < u.NumMethods(); i++ {
-		if m := u.Method(i); m.Name() == f.Name() && (m.Exported() || m.Pkg() == f.Pkg()) {
-			sig = m.Type().(*types.Signature)
-			break
+	if n, ok := via.(*types.Named); ok && n.TypeParams().Len() == 0 && n.TypeArgs().Len() == 0 {
+		obj := n.Obj()
+		if u, ok := n.Underlying().(*types.Interface); ok && u.IsMethodSet() && obj.Pkg() != nil && obj.Parent() == obj.Pkg().Scope() && w.inScope(obj.Pkg().Path()) {
+			for i := 0; i < u.NumMethods(); i++ {
+				if m := u.Method(i); m.Name() == f.Name() && (m.Exported() || m.Pkg() == f.Pkg()) {
+					sig = m.Type().(*types.Signature)
+					break
+				}
+			}
+			return manifest.Edge{
+				Kind: kind, Form: manifest.FormInterface, Name: f.Name(), Arity: sig.Params().Len(),
+				Owner: w.className(obj), Descriptor: descriptor(sig, map[string]string{}),
+			}, true
 		}
 	}
 	return manifest.Edge{
-		Kind: kind, Form: manifest.FormInterface, Name: f.Name(), Arity: sig.Params().Len(),
-		Owner: w.className(obj), Descriptor: descriptor(sig, map[string]string{}),
+		Kind: kind, Form: manifest.FormUnnamed, Name: f.Name(), Arity: sig.Params().Len(),
+		Owner:      types.TypeString(via, func(p *types.Package) string { return p.Path() }),
+		Descriptor: descriptor(sig, map[string]string{}),
+		Sig:        canonSig(f.Name(), f.Pkg(), sig),
 	}, true
 }
