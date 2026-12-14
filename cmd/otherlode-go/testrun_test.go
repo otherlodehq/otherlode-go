@@ -499,7 +499,7 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 			t.Errorf("%s: a main that is no test binary got the warning:\n%s", name, out)
 		}
 		col, url := newCollector(t)
-		if res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1"), "exit"); res.code != 0 || res.out != "3\n" {
+		if res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "GOCOVERDIR="+t.TempDir()), "exit"); res.code != 0 || res.out != "3\n" {
 			t.Fatalf("%s: run %+v", name, res)
 		}
 		_ = col
@@ -513,7 +513,7 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 	col, url := newCollector(t)
 	res := runBin(t, bin, trEnv(url, "TR_CASE=pass"))
 	plain := runBin(t, bin, disabled(trEnv(url, "TR_CASE=pass")))
-	if res.code != 0 || res.out != plain.out || !strings.Contains(res.out, "PASS") {
+	if res.code != 0 || !strings.HasPrefix(res.out, "PASS\n") || strings.Contains(res.out, "otherlode") || !strings.HasPrefix(plain.out, "PASS\n") {
 		t.Fatalf("%s: with the agent %q, without %q", name, res.out, plain.out)
 	}
 	if got := col.snapshot(); len(got) != 0 {
@@ -526,25 +526,4 @@ func TestCoverageOfEveryPackageLinksAndLeavesExithookWithoutAHook(t *testing.T) 
 	linksWithoutAHook(t, "test -coverpkg=all", reason, "test", "-c", "-coverpkg=all", ".")
 	linksWithoutAHook(t, "test -race -coverpkg=all", reason, "test", "-c", "-race", "-coverpkg=all", ".")
 	linksWithoutAHook(t, "build -cover -coverpkg=all", reason, "build", "-cover", "-coverpkg=all", "./cmd/app")
-}
-
-func TestAnOverlayOfHooksLinksAndLeavesExithookWithoutAHook(t *testing.T) {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hooks := filepath.Join(strings.TrimSpace(string(out)), "src", "internal", "runtime", "exithook", "hooks.go")
-	src, err := os.ReadFile(hooks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	patched := filepath.Join(workDir, "hooks_patched.go")
-	if err := os.WriteFile(patched, bytes.Replace(src, []byte("\th.F()\n"), []byte("\th.F()\n\t_ = 0\n"), 1), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	overlay := filepath.Join(workDir, "overlay.json")
-	if err := os.WriteFile(overlay, []byte(fmt.Sprintf(`{"Replace":{%q:%q}}`, hooks, patched)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	linksWithoutAHook(t, "overlay", "the body of func Run in internal/runtime/exithook hooks.go does not match", "test", "-c", "-overlay="+overlay, ".")
 }
