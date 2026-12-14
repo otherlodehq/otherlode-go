@@ -11,7 +11,7 @@ import (
 )
 
 // Version is the format version that Encode writes and Decode accepts.
-const Version = 7
+const Version = 8
 
 // Package is one compiled package inside the include rules.
 type Package struct {
@@ -27,6 +27,68 @@ type Package struct {
 	// FileReferences holds the references of source files that have no
 	// file class.
 	FileReferences []ClassReferences
+	// ConvertsTypeParams is set when a function of the package makes a
+	// value whose type names a type parameter reachable through an
+	// interface, or passes a type parameter as a type argument.
+	ConvertsTypeParams bool
+	// Types lists the method sets of the concrete types the package
+	// declares, and of the local and unnamed struct types its code writes.
+	Types []Type
+	// Interfaces lists the method sets of the named interfaces the package
+	// declares or its code names.
+	Interfaces []Interface
+}
+
+// DynamicDecl is the Decl of a method that a type has through an embedded
+// interface, so that whatever the field holds supplies its body.
+const DynamicDecl = "*"
+
+// Type is the method set of *T for one concrete type.
+type Type struct {
+	// Class is the class of a package-level type. A local or unnamed type
+	// has none.
+	Class   string
+	Methods []Method
+	// Reach lists the classes of the named types in the include rules that
+	// a value of the type holds in its fields and elements, without those
+	// types' own fields.
+	Reach []string
+}
+
+// Method is one entry of a method set.
+type Method struct {
+	Name string
+	// Sig is the canonical form of the signature that interface satisfaction
+	// compares.
+	Sig string
+	// Decl is the class of the type that declares the body. It is empty when
+	// no body is inside the include rules, and DynamicDecl when the method
+	// comes from an embedded interface.
+	Decl string
+}
+
+// Interface is the method set of a named interface, embedded interfaces
+// flattened.
+type Interface struct {
+	Class   string
+	Methods []InterfaceMethod
+}
+
+// InterfaceMethod is one method of an interface. Descriptor is the string a
+// call edge through the interface carries.
+type InterfaceMethod struct {
+	Name       string
+	Sig        string
+	Descriptor string
+}
+
+// Converted is a type that a function turns into an interface value or
+// passes as a type argument. Type is the class of a named type inside the
+// include rules. Via is the import path of the generic that took it as a
+// type argument and is empty for a conversion.
+type Converted struct {
+	Type string
+	Via  string
 }
 
 // ClassReferences is the import paths that the package-level code of one
@@ -83,7 +145,10 @@ type Probe struct {
 	// a package outside the include rules, other than the package itself, is
 	// absent, and so is a reference in code the weave drops.
 	Edges []Edge
-	Sites []Site
+	// Converted lists, in source order, the types the function converts to an
+	// interface or passes as a type argument, other than in dropped code.
+	Converted []Converted
+	Sites     []Site
 }
 
 // EdgeKind says how a function refers to another.
@@ -129,6 +194,9 @@ type Edge struct {
 	Owner      string
 	Name       string
 	Descriptor string
+	// Sig is the canonical signature of an unnamed form's callee, and
+	// empty for any other form.
+	Sig string
 }
 
 // Role says which side of a branch site an outcome counts.
@@ -224,7 +292,7 @@ func Encode(p *Package) string {
 	w.str(p.Name)
 	w.str(p.Skip)
 	w.uint(uint64(p.Counters))
-	table, index := edgeStrings(p)
+	table, index := stringTable(p)
 	w.strs(table)
 	w.uint(uint64(len(p.Classes)))
 	for _, c := range p.Classes {
@@ -260,6 +328,14 @@ func Encode(p *Package) string {
 				w.uint(uint64(index[e.Owner]))
 				w.uint(uint64(index[e.Name]))
 				w.uint(uint64(index[e.Descriptor]))
+				if e.Form == FormUnnamed {
+					w.uint(uint64(index[e.Sig]))
+				}
+			}
+			w.uint(uint64(len(pr.Converted)))
+			for _, c := range pr.Converted {
+				w.uint(uint64(index[c.Type]))
+				w.uint(uint64(index[c.Via]))
 			}
 			w.uint(uint64(len(pr.Sites)))
 			for _, st := range pr.Sites {
@@ -277,10 +353,35 @@ func Encode(p *Package) string {
 		w.str(f.Class)
 		w.strs(f.References)
 	}
+	w.bool(p.ConvertsTypeParams)
+	w.uint(uint64(len(p.Types)))
+	for _, t := range p.Types {
+		w.uint(uint64(index[t.Class]))
+		w.uint(uint64(len(t.Methods)))
+		for _, m := range t.Methods {
+			w.uint(uint64(index[m.Name]))
+			w.uint(uint64(index[m.Sig]))
+			w.uint(uint64(index[m.Decl]))
+		}
+		w.uint(uint64(len(t.Reach)))
+		for _, c := range t.Reach {
+			w.uint(uint64(index[c]))
+		}
+	}
+	w.uint(uint64(len(p.Interfaces)))
+	for _, i := range p.Interfaces {
+		w.uint(uint64(index[i.Class]))
+		w.uint(uint64(len(i.Methods)))
+		for _, m := range i.Methods {
+			w.uint(uint64(index[m.Name]))
+			w.uint(uint64(index[m.Sig]))
+			w.uint(uint64(index[m.Descriptor]))
+		}
+	}
 	return string(w.b)
 }
 
-func edgeStrings(p *Package) ([]string, map[string]int) {
+func stringTable(p *Package) ([]string, map[string]int) {
 	index := map[string]int{}
 	var table []string
 	add := func(s string) {
@@ -295,7 +396,33 @@ func edgeStrings(p *Package) ([]string, map[string]int) {
 				add(e.Owner)
 				add(e.Name)
 				add(e.Descriptor)
+				if e.Form == FormUnnamed {
+					add(e.Sig)
+				}
 			}
+			for _, c := range pr.Converted {
+				add(c.Type)
+				add(c.Via)
+			}
+		}
+	}
+	for _, t := range p.Types {
+		add(t.Class)
+		for _, m := range t.Methods {
+			add(m.Name)
+			add(m.Sig)
+			add(m.Decl)
+		}
+		for _, c := range t.Reach {
+			add(c)
+		}
+	}
+	for _, i := range p.Interfaces {
+		add(i.Class)
+		for _, m := range i.Methods {
+			add(m.Name)
+			add(m.Sig)
+			add(m.Descriptor)
 		}
 	}
 	return table, index
@@ -331,6 +458,9 @@ func Decode(s string) (*Package, error) {
 			pr.References = r.strs()
 			for k := r.count(); k > 0; k-- {
 				pr.Edges = append(pr.Edges, r.edge(table))
+			}
+			for k := r.count(); k > 0; k-- {
+				pr.Converted = append(pr.Converted, Converted{Type: r.tstr(table), Via: r.tstr(table)})
 			}
 			if r.err == nil && pr.Counter >= p.Counters {
 				return nil, fmt.Errorf("probe %s counter %d of %d", pr.Method, pr.Counter, p.Counters)
@@ -369,6 +499,24 @@ func Decode(s string) (*Package, error) {
 	}
 	for n := r.count(); n > 0; n-- {
 		p.FileReferences = append(p.FileReferences, ClassReferences{Class: r.str(), References: r.strs()})
+	}
+	p.ConvertsTypeParams = r.bool()
+	for n := r.count(); n > 0; n-- {
+		t := Type{Class: r.tstr(table)}
+		for k := r.count(); k > 0; k-- {
+			t.Methods = append(t.Methods, Method{Name: r.tstr(table), Sig: r.tstr(table), Decl: r.tstr(table)})
+		}
+		for k := r.count(); k > 0; k-- {
+			t.Reach = append(t.Reach, r.tstr(table))
+		}
+		p.Types = append(p.Types, t)
+	}
+	for n := r.count(); n > 0; n-- {
+		i := Interface{Class: r.tstr(table)}
+		for k := r.count(); k > 0; k-- {
+			i.Methods = append(i.Methods, InterfaceMethod{Name: r.tstr(table), Sig: r.tstr(table), Descriptor: r.tstr(table)})
+		}
+		p.Interfaces = append(p.Interfaces, i)
 	}
 	if r.err == nil && r.off != len(s) {
 		r.err = errors.New("trailing bytes")
@@ -490,18 +638,22 @@ func (r *reader) edge(table []string) Edge {
 	if r.err == nil && (e.Form < FormMethod || e.Form > FormUnnamed) {
 		r.err = errors.New("bad edge form")
 	}
-	str := func() string {
-		i := r.uint()
-		if r.err == nil && i >= uint64(len(table)) {
-			r.err = errors.New("edge string out of range")
-		}
-		if r.err != nil {
-			return ""
-		}
-		return table[i]
+	e.Owner, e.Name, e.Descriptor = r.tstr(table), r.tstr(table), r.tstr(table)
+	if e.Form == FormUnnamed {
+		e.Sig = r.tstr(table)
 	}
-	e.Owner, e.Name, e.Descriptor = str(), str(), str()
 	return e
+}
+
+func (r *reader) tstr(table []string) string {
+	i := r.uint()
+	if r.err == nil && i >= uint64(len(table)) {
+		r.err = errors.New("string index out of range")
+	}
+	if r.err != nil {
+		return ""
+	}
+	return table[i]
 }
 
 func (r *reader) site() Site {

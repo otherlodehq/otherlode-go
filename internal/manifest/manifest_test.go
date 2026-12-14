@@ -88,7 +88,7 @@ func TestDecodeRejectsHugeNumbers(t *testing.T) {
 	if _, err := Decode("\x07\x80\x80\x80\x80\x08"); err == nil {
 		t.Fatal("2^31 length accepted")
 	}
-	if _, err := Decode("\x07\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
+	if _, err := Decode("\x08\x00\x00\x00\x80\x80\x80\x80\x08\x00\x00"); err == nil {
 		t.Fatal("2^31 counters accepted")
 	}
 }
@@ -288,7 +288,7 @@ func TestDecodeRejectsVersionFour(t *testing.T) {
 }
 
 func TestDecodeRejectsAHugePackageCount(t *testing.T) {
-	_, err := Decode("\x07\x00\x00\x00\x00\x00\x01\x00\x00\x01\xff\xff\xff\xff\x07")
+	_, err := Decode("\x08\x00\x00\x00\x00\x00\x01\x00\x00\x01\xff\xff\xff\xff\x07")
 	if err == nil || !strings.Contains(err.Error(), "count longer than input") {
 		t.Fatalf("2^31-1 packages: error %v", err)
 	}
@@ -314,7 +314,7 @@ func TestFileReferencesRoundTrip(t *testing.T) {
 }
 
 func TestDecodeRejectsAHugeReferenceCount(t *testing.T) {
-	_, err := Decode("\x07\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x07")
+	_, err := Decode("\x08\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x07")
 	if err == nil || !strings.Contains(err.Error(), "count longer than input") {
 		t.Fatalf("2^31-1 references: error %v", err)
 	}
@@ -407,10 +407,112 @@ func TestDecodeRejectsAHugeEdgeCount(t *testing.T) {
 	}
 }
 
-func TestDecodeRejectsVersionSix(t *testing.T) {
-	b := []byte(Encode(&Package{Path: "a"}))
-	b[0] = 6
-	if _, err := Decode(string(b)); err == nil {
-		t.Fatal("version 6: no error")
+func TestDecodeRejectsVersionSixAndSeven(t *testing.T) {
+	for _, v := range []byte{6, 7} {
+		b := []byte(Encode(&Package{Path: "a"}))
+		b[0] = v
+		if _, err := Decode(string(b)); err == nil {
+			t.Fatalf("version %d: no error", v)
+		}
+	}
+}
+
+func methodSetPackage() *Package {
+	p := edgePackage()
+	p.Classes[0].Probes[0].Edges[3].Sig = "\x03\x01"
+	p.Classes[0].Probes[0].Converted = []Converted{{Type: "example.com/p.T"}, {Type: "example.com/q.U", Via: "example.com/q"}}
+	p.ConvertsTypeParams = true
+	p.Types = []Type{
+		{Class: "example.com/p.T", Methods: []Method{
+			{Name: "A", Sig: "\x03\x01", Decl: "example.com/p.T"},
+			{Name: "Close", Sig: "\x03\x01error", Decl: DynamicDecl},
+			{Name: "Lock", Sig: "\x03\x01"},
+		}, Reach: []string{"example.com/q.U"}},
+		{Methods: []Method{{Name: "A", Sig: "\x03\x01", Decl: "example.com/p.T"}}},
+	}
+	p.Interfaces = []Interface{{Class: "example.com/p.I", Methods: []InterfaceMethod{{Name: "A", Sig: "\x03\x01", Descriptor: "func()"}}}}
+	return p
+}
+
+func TestMethodSetsRoundTrip(t *testing.T) {
+	want := methodSetPackage()
+	got, err := Decode(Encode(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestMethodSetStringsAreStoredOncePerPackage(t *testing.T) {
+	p := methodSetPackage()
+	one := len(Encode(p))
+	for i := 0; i < 40; i++ {
+		p.Types = append(p.Types, p.Types[0])
+	}
+	if grow := len(Encode(p)); grow-one > 40*20 {
+		t.Fatalf("40 repeated types grew the manifest by %d bytes", grow-one)
+	}
+}
+
+func TestDecodeRejectsAMethodSetStringOutOfRange(t *testing.T) {
+	for name, p := range map[string]*Package{
+		"interface": {Path: "a", Interfaces: []Interface{{Class: "a.I", Methods: []InterfaceMethod{{Name: "M", Sig: "s", Descriptor: "d"}}}}},
+		"type":      {Path: "a", Types: []Type{{Class: "a.T", Reach: []string{"a.U"}}}},
+		"converted": {Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Method: "M", Converted: []Converted{{Type: "a.U"}}}}}}},
+	} {
+		good := []byte(Encode(p))
+		if _, err := Decode(string(good)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		switch name {
+		case "interface":
+			good[len(good)-1] = 99
+		case "type":
+			good[len(good)-2] = 99
+		case "converted":
+			// the byte before the sites count, the skipped count, the file reference count, the flag and the two table counts
+			good[len(good)-8] = 99
+		}
+		if _, err := Decode(string(good)); err == nil {
+			t.Errorf("%s: string index 99 accepted", name)
+		}
+	}
+}
+
+func TestDecodeRejectsATruncatedMethodSet(t *testing.T) {
+	good := Encode(methodSetPackage())
+	for n := 1; n < len(good); n++ {
+		if _, err := Decode(good[:n]); err == nil {
+			t.Fatalf("manifest cut to %d of %d bytes: no error", n, len(good))
+		}
+	}
+}
+
+func TestDecodeRejectsAHugeTypeOrMethodCount(t *testing.T) {
+	good := []byte(Encode(&Package{Path: "a", Types: []Type{{Class: "a.T", Methods: []Method{{Name: "M"}}}}}))
+	huge := []byte{0xff, 0xff, 0xff, 0xff, 0x07}
+	for i := 1; i < len(good); i++ {
+		bad := append(append(append([]byte{}, good[:i]...), huge...), good[i+1:]...)
+		if _, err := Decode(string(bad)); err == nil {
+			continue
+		}
+		return
+	}
+	t.Fatal("no count could be replaced by 2^31-1 with an error")
+}
+
+func TestDecodeRejectsAnEdgeSigOutOfRange(t *testing.T) {
+	p := edgePackage()
+	p.Classes[0].Probes[0].Edges[3].Sig = "s"
+	good := Encode(p)
+	if _, err := Decode(good); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n < len(good); n++ {
+		if _, err := Decode(good[:n]); err == nil {
+			t.Fatalf("cut to %d of %d: no error", n, len(good))
+		}
 	}
 }
