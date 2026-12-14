@@ -30,3 +30,23 @@ The server reads a never-hit function as uncalled when no edge reaches it, and i
 - A never-hit function with a hit caller reads as reached from a hit, and one whose callers never ran joins their cluster.
 - Code with no edges of its own, a cgo-skipped package or a class too large to report, holds back uncalled for the service while it exists.
 - Called only by tests stays out of reach for Go while the package listing is parked (server ADR 0047).
+
+## Amended on 2026-12-14: dropped code, oversize classes and the numbers
+
+Decided in the review of the first build. The advisor's approval in Luke's place stands.
+
+- **Dropped code sends no edge.** A reference in code the weave drops (ADR 0010) gives no edge, by the same rules that drop its probes: a constant-false branch, code after a terminating statement, a closure inside a constant expression. That code is not part of the program, so its edges would only hide a dead callee. An edge from code the compiler keeps at first and removes later is still sent, which hides and never invents.
+- **An edge never costs a class its probes.** A class over the ingest limits with its edges is sent without them, with a warning naming it. Its callees then lack callers, so a run with such a class must leave `call_edges_recorded` unset, as for an unresolved edge. This is not the rejected per-class cap: the class still says its edges are missing.
+- **Local and generic interfaces.** A call through an interface declared inside a function, or through a generic interface, is an unnamed edge, as an anonymous interface is: the server cannot name it.
+- **The numbers** (go1.27.5; limits 16 MiB and 100,000 elements per manifest):
+
+| | std minus `internal/runtime` | otherlode-server |
+|---|---|---|
+| Probes / edges | 13,806 / 33,067 | 2,558 / 4,641 |
+| Encoded manifests, with vs without edges | 7.67 MB vs 6.89 MB (+11.4%) | 2.02 MB vs 1.71 MB (+18.1%) |
+| Run start, without vs with edges | 139-173 ms vs 174-188 ms | 28-31 ms vs 36-40 ms |
+| Peak heap above start, without vs with edges | 121-133 MB vs 130-134 MB | 34-35 MB vs 42-43 MB |
+| Largest class by bytes | `go/types.Checker`, 790,893 B (4.7%) | `internal/store.Store`, 809,314 B (4.8%) |
+| Largest class by elements | 17,300 (17.3%) | 11,760 (11.8%) |
+
+  A real binary, otherlode-collector with 9 woven packages, grows by 16,304 bytes (0.11%) for its edges. No class in either set reaches the oversize fallback.

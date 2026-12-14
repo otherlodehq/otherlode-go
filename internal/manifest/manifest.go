@@ -81,7 +81,7 @@ type Probe struct {
 	// Edges lists the functions, methods and closures the function's body
 	// refers to, in source order, once for each callee and kind. A callee in
 	// a package outside the include rules, other than the package itself, is
-	// absent.
+	// absent, and so is a reference in code the weave drops.
 	Edges []Edge
 	Sites []Site
 }
