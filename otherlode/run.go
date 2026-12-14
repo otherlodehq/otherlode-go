@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -40,6 +41,8 @@ type classState struct {
 const finalWait = 10 * time.Second
 
 type run struct {
+	mu          sync.Mutex
+	sinkErr     error
 	res         resource
 	send        func(path string, body []byte) error
 	once        func(path string, body []byte) error
@@ -333,6 +336,8 @@ func (r *run) exitHook() {
 
 func (r *run) safeFinalFlush(done chan struct{}) {
 	defer close(done)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	defer func() { recover() }()
 	r.finalFlush()
 }
@@ -371,6 +376,8 @@ func (r *run) finalFlush() {
 }
 
 func (r *run) safeFlush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	defer func() {
 		if p := recover(); p != nil {
 			if r.hitsPendingSince == 0 {

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unsafe"
+
+	"go.otherlode.dev/go/internal/attach"
 )
 
 const (
@@ -47,15 +49,28 @@ var table linkedTable
 var readBuildInfo = debug.ReadBuildInfo
 
 func init() {
-	start(os.Getenv, os.Stderr, os.Args)
+	r, why := begin(os.Getenv, os.Stderr, os.Args)
+	if r != nil {
+		attach.Register(control{r}, "")
+		return
+	}
+	attach.Register(nil, why)
 }
 
-func start(getenv func(string) string, out *os.File, args []string) (r *run) {
+func start(getenv func(string) string, out *os.File, args []string) *run {
+	r, _ := begin(getenv, out, args)
+	return r
+}
+
+const noTable = "this binary was not built with otherlode-go, so nothing is counted and the agent is off"
+
+func begin(getenv func(string) string, out *os.File, args []string) (r *run, why string) {
 	warn := func(s string) { fmt.Fprintln(out, "otherlode: warning: "+s) }
 	fail := func(s string) { fmt.Fprintln(out, "otherlode: error: "+s) }
 	defer func() {
 		if p := recover(); p != nil {
-			fail("starting failed, so the agent is off: " + printable(toString(p)))
+			why = "starting failed, so the agent is off: " + printable(toString(p))
+			fail(why)
 			r = nil
 		}
 	}()
@@ -72,27 +87,27 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 		testPkg = table.test
 	}
 	if testPkg != "" && fuzzWorker(args) {
-		return nil
+		return nil, "this process is a fuzz worker, where the agent stays off"
 	}
 	cfg := loadConfig(getenv, mainPath, testPkg, warn)
 	if !cfg.enabled {
-		return nil
+		return nil, "OTHERLODE_ENABLED is false, so the agent is off"
+	}
+	off := func(s string) (*run, string) {
+		fail(s)
+		return nil, s
 	}
 	switch {
 	case table.format == 0 && strings.HasSuffix(mainPath, ".test"):
-		return nil
+		return nil, noTable
 	case table.format == 0:
-		fail("this binary was not built with otherlode-go, so nothing is counted and the agent is off")
-		return nil
+		return off(noTable)
 	case table.format != tableFormat:
-		fail(fmt.Sprintf("this binary was built by an otherlode-go whose table format is %d, not %d, so the agent is off", table.format, tableFormat))
-		return nil
+		return off(fmt.Sprintf("this binary was built by an otherlode-go whose table format is %d, not %d, so the agent is off", table.format, tableFormat))
 	case len(table.entries) == 0:
-		fail("no package in this binary is inside the include rules it was built with (" + table.include + "), so the agent is off")
-		return nil
+		return off("no package in this binary is inside the include rules it was built with (" + table.include + "), so the agent is off")
 	case cfg.refusal != "":
-		fail(cfg.refusal + ", so the agent is off")
-		return nil
+		return off(cfg.refusal + ", so the agent is off")
 	}
 	for _, s := range []struct{ key, built string }{
 		{"OTHERLODE_INCLUDE_PACKAGES", table.include},
@@ -122,7 +137,7 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 	if testPkg != "" && table.exit != nil {
 		table.exit(r.exitHook)
 	}
-	return r
+	return r, ""
 }
 
 func fuzzWorker(args []string) bool {

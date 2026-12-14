@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.otherlode.dev/go/internal/attach"
 )
 
 const (
-	deltaPath    = "/v1/otherlode/deltas"
-	manifestPath = "/v1/otherlode/manifest"
+	deltaPath    = attach.DeltaPath
+	manifestPath = attach.ManifestPath
 )
 
 type sendError struct {
