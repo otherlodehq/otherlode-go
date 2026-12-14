@@ -410,7 +410,15 @@ func (r *run) finalFlush() {
 		}
 	}
 	r.manifestPendingSince = 0
-	for _, b := range r.hitBatches(start) {
+	batches := r.hitBatches(start)
+	if r.http != nil && r.http.disabledPending() {
+		for _, ch := range r.manifestChunks() {
+			if r.sendManifest(ch, start) != nil {
+				return
+			}
+		}
+	}
+	for _, b := range batches {
 		if b.size() == 0 {
 			continue
 		}
@@ -460,34 +468,51 @@ func (r *run) flush() {
 	r.flushStart = start
 	if r.http != nil {
 		r.http.poll(start)
+	}
+	warnOff := func() {
+		if r.http == nil {
+			return
+		}
 		if d := r.http.disabled; d != nil && !r.http.warned {
 			r.http.warned = true
 			r.warn("endpoint module " + d.module + " disabled itself: " + d.reason)
 		}
 	}
+	warnOff()
 	pendingAtStart := r.pendingSince() != 0
 	hitsWerePending := r.hitsPendingSince != 0
 	allConfirmed, manifestOutage := true, false
 
 	manifestOK := true
-	for _, ch := range r.manifestChunks() {
-		err := r.sendManifest(ch, start)
-		if err == nil {
-			continue
+	sendManifests := func() {
+		for _, ch := range r.manifestChunks() {
+			err := r.sendManifest(ch, start)
+			if err == nil {
+				continue
+			}
+			manifestOK, allConfirmed = false, false
+			manifestOutage = !refused(err)
+			r.deliveryWarn("manifest export failed, will retry next flush: " + err.Error())
+			if r.manifestPendingSince == 0 {
+				r.manifestPendingSince = start
+			}
+			break
 		}
-		manifestOK, allConfirmed = false, false
-		manifestOutage = !refused(err)
-		r.deliveryWarn("manifest export failed, will retry next flush: " + err.Error())
-		if r.manifestPendingSince == 0 {
-			r.manifestPendingSince = start
-		}
-		break
 	}
+	sendManifests()
 	if manifestOK {
 		r.manifestPendingSince = 0
 	}
 
-	deltaOutage := r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed)
+	deltaOutage := r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed, func() {
+		warnOff()
+		if manifestOK && r.http != nil && r.http.disabledPending() {
+			sendManifests()
+			if manifestOK {
+				r.manifestPendingSince = 0
+			}
+		}
+	})
 	if !manifestOutage && !deltaOutage && r.acceptedSeq != 0 && (r.pendingSince() == 0) != (r.acceptedPending == 0) {
 		if err := r.heartbeat(false); err != nil {
 			r.deliveryWarn("heartbeat export failed, will retry next flush: " + err.Error())
@@ -688,29 +713,38 @@ func (r *run) hitBatches(start int64) []hitBatch {
 		}
 	}
 	if r.http != nil && !r.http.off() {
+		type read struct {
+			ep *endpointState
+			v  uint64
+		}
+		var reads []read
 		for _, ep := range r.http.order {
 			if ep.sent == 0 || ep.slot <= 0 || ep.slot >= len(r.http.hits) {
 				continue
 			}
-			v := readCounter(r.http.hits, ep.slot)
-			if v <= ep.baseline {
-				continue
+			if v := readCounter(r.http.hits, ep.slot); v > ep.baseline {
+				reads = append(reads, read{ep, v})
 			}
-			if ep.firstSeen == 0 {
-				ep.firstSeen = start
+		}
+		r.http.poll(start)
+		if !r.http.off() {
+			for _, rd := range reads {
+				if rd.ep.firstSeen == 0 {
+					rd.ep.firstSeen = start
+				}
+				if cur.size() == r.maxDeltas {
+					out = append(out, cur)
+					cur = hitBatch{}
+				}
+				cur.eps = append(cur.eps, endpointDelta{id: int32(rd.ep.slot), firstSeenAt: rd.ep.firstSeen, hitsTotal: int64(rd.v)})
+				cur.epHits = append(cur.epHits, endpointHit{ep: rd.ep, value: rd.v})
 			}
-			if cur.size() == r.maxDeltas {
-				out = append(out, cur)
-				cur = hitBatch{}
-			}
-			cur.eps = append(cur.eps, endpointDelta{id: int32(ep.slot), firstSeenAt: ep.firstSeen, hitsTotal: int64(v)})
-			cur.epHits = append(cur.epHits, endpointHit{ep: ep, value: v})
 		}
 	}
 	return append(out, cur)
 }
 
-func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allConfirmed *bool) (outage bool) {
+func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allConfirmed *bool, afterRead func()) (outage bool) {
 	fail := func(what string, err error, hits bool) bool {
 		*allConfirmed = false
 		if hits && r.hitsPendingSince == 0 {
@@ -725,6 +759,7 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 		}
 	}
 	batches := r.hitBatches(start)
+	afterRead()
 	hitsOK := true
 	for i, b := range batches {
 		hits := b.size() > 0

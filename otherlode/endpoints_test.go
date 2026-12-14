@@ -399,3 +399,77 @@ func TestASeamOfAnotherVersionSwitchesTheModuleOff(t *testing.T) {
 		t.Fatalf("disabled %v endpoints %v", d, endpointsOf(got[0]))
 	}
 }
+
+func TestAHitAfterTheSlotsRunOutMidFlushIsNotCounted(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		f := newFakeSeam()
+		f.records = []httpRecord{record(1, "/a", "*", "/a")}
+		sink, clock := &fakeSink{}, int64(1000)
+		r := endpointRun(t, f, sink, &clock)
+		send := r.send
+		r.send = func(path string, body []byte) error {
+			if path == manifestPath && f.state == 0 {
+				f.state, f.detail = 1, "* /too-many"
+				f.counts[1] = 1
+			}
+			return send(path, body)
+		}
+		if final {
+			r.finalFlush()
+		} else {
+			r.flush()
+		}
+		var disabled int
+		for _, s := range sink.take() {
+			disabled += len(disabledOf(s))
+			if s.path == deltaPath && len(s.msg.Msgs(3)) != 0 {
+				t.Errorf("final=%v: a switched-off module counted: %v", final, s.msg.Msgs(3))
+			}
+		}
+		if disabled != 1 {
+			t.Errorf("final=%v: the flush reported the module off %d times", final, disabled)
+		}
+	}
+}
+
+func TestSlotsRunningOutAfterTheCountersAreReadDropsTheReading(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		f := newFakeSeam()
+		f.records = []httpRecord{record(1, "/a", "*", "/a")}
+		reads := -1
+		f.read = func(from int) ([]httpRecord, int, string) {
+			if reads >= 0 {
+				if reads++; reads == 2 {
+					f.state, f.detail = 1, "* /too-many"
+				}
+			}
+			return slices.Clone(f.records[from:]), f.state, f.detail
+		}
+		sink, clock := &fakeSink{}, int64(1000)
+		r := endpointRun(t, f, sink, &clock)
+		r.flush()
+		sink.take()
+		f.counts[1], reads = 2, 0
+		clock = 2000
+		if final {
+			r.finalFlush()
+		} else {
+			r.flush()
+		}
+		disabledAt, firstDelta := -1, -1
+		for i, s := range sink.take() {
+			if len(disabledOf(s)) != 0 {
+				disabledAt = i
+			}
+			if s.path == deltaPath && firstDelta < 0 {
+				firstDelta = i
+			}
+			if s.path == deltaPath && len(s.msg.Msgs(3)) != 0 {
+				t.Errorf("final=%v: a reading taken before the switch-off was sent: %v", final, s.msg.Msgs(3))
+			}
+		}
+		if disabledAt < 0 || (firstDelta >= 0 && disabledAt > firstDelta) {
+			t.Errorf("final=%v: disabled at payload %d, first delta at %d", final, disabledAt, firstDelta)
+		}
+	}
+}
