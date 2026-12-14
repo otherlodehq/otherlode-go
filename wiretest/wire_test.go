@@ -119,23 +119,7 @@ func runFixture(t *testing.T, name, include string, batches int) *collected {
 	f.Close()
 	run(t, app, goEnv(work, "OTHERLODE_INCLUDE_PACKAGES="+include), tool, "build", "-o", "app", ".")
 
-	s := &sink{note: make(chan struct{}, 1000)}
-	mux := http.NewServeMux()
-	ingest.NewHandler(s, slog.New(slog.NewTextHandler(io.Discard, nil))).Register(mux)
-	var statusMu sync.Mutex
-	var statuses []int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, r)
-		statusMu.Lock()
-		statuses = append(statuses, rec.Code)
-		statusMu.Unlock()
-		for k, v := range rec.Header() {
-			w.Header()[k] = v
-		}
-		w.WriteHeader(rec.Code)
-		w.Write(rec.Body.Bytes())
-	}))
+	s, srv, statuses := ingestServer(t)
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -163,14 +147,44 @@ func runFixture(t *testing.T, name, include string, batches int) *collected {
 	cancel()
 	cmd.Wait()
 
-	statusMu.Lock()
-	defer statusMu.Unlock()
-	for _, code := range statuses {
+	return &collected{sink: s, statuses: acceptedAll(t, statuses)}
+}
+
+func ingestServer(t *testing.T) (*sink, *httptest.Server, func() []int) {
+	t.Helper()
+	s := &sink{note: make(chan struct{}, 1000)}
+	mux := http.NewServeMux()
+	ingest.NewHandler(s, slog.New(slog.NewTextHandler(io.Discard, nil))).Register(mux)
+	var statusMu sync.Mutex
+	var statuses []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		statusMu.Lock()
+		statuses = append(statuses, rec.Code)
+		statusMu.Unlock()
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+	}))
+	return s, srv, func() []int {
+		statusMu.Lock()
+		defer statusMu.Unlock()
+		return slices.Clone(statuses)
+	}
+}
+
+func acceptedAll(t *testing.T, statuses func() []int) []int {
+	t.Helper()
+	got := statuses()
+	for _, code := range got {
 		if code != http.StatusAccepted {
-			t.Errorf("ingest answered %d; statuses %v", code, statuses)
+			t.Errorf("ingest answered %d; statuses %v", code, got)
 		}
 	}
-	return &collected{sink: s, statuses: slices.Clone(statuses)}
+	return got
 }
 
 func fixtureDir(root, name string) string {
@@ -605,5 +619,53 @@ func TestADisabledEndpointModulePassesTheCollector(t *testing.T) {
 	}
 	if endpoints == 0 {
 		t.Errorf("the routes declared before the module switched off were not sent")
+	}
+}
+
+func TestATestRunsFinalFlushPassesTheCollector(t *testing.T) {
+	work := t.TempDir()
+	root, _ := filepath.Abs("..")
+	tool := filepath.Join(work, "otherlode-go")
+	run(t, filepath.Join(root, "cmd", "otherlode-go"), goEnv(work), "go", "build", "-o", tool, ".")
+	app := filepath.Join(work, "testrun")
+	if err := os.CopyFS(app, os.DirFS(filepath.Join(root, "cmd", "otherlode-go", "testdata", "testrun"))); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(filepath.Join(app, "go.mod"), os.O_APPEND|os.O_WRONLY, 0)
+	fmt.Fprintf(f, "\nreplace go.otherlode.dev/go => %s\n", root)
+	f.Close()
+	run(t, app, goEnv(work, "OTHERLODE_INCLUDE_PACKAGES=example.com/testrun"), tool, "test", "-c", "-o", "tr", ".")
+
+	s, srv, statuses := ingestServer(t)
+	defer srv.Close()
+	cmd := exec.Command(filepath.Join(app, "tr"))
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"OTHERLODE_EXPORT_URL=" + srv.URL, "OTHERLODE_FLUSH_INTERVAL_SECONDS=300", "OTHERLODE_TEST_RUN=false", "TR_CASE=pass"}
+	if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "otherlode") {
+		t.Fatalf("test binary: %v\n%s", err, out)
+	}
+	acceptedAll(t, statuses)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.manifests) != 1 || len(s.batches) != 2 {
+		t.Fatalf("%d manifests and %d batches", len(s.manifests), len(s.batches))
+	}
+	m, hits, final := s.manifests[0], s.batches[0], s.batches[1]
+	for _, msg := range []protoreflect.Message{m.ProtoReflect(), hits.ProtoReflect(), final.ProtoReflect()} {
+		if unknownIn(msg) {
+			t.Errorf("a payload carries fields the schema does not know")
+		}
+	}
+	for _, r := range []*pb.ResourceAttributes{m.GetResource(), hits.GetResource(), final.GetResource()} {
+		if !r.GetTestRun() || r.GetServiceInstanceId() != "example.com/testrun" || r.GetServiceName() != "testrun.test" || r.GetEnvironment() != "test" {
+			t.Errorf("resource %v", r)
+		}
+	}
+	if hits.GetFinalFlush() || len(hits.GetDeltas()) == 0 || hits.GetFlushComplete() {
+		t.Errorf("counts batch %v", hits)
+	}
+	if !final.GetFinalFlush() || !final.GetFlushComplete() || len(final.GetDeltas()) != 0 || len(final.GetEndpointDeltas()) != 0 ||
+		final.GetPayloadSequence() <= hits.GetPayloadSequence() || final.GetCountsPendingSince() != 0 {
+		t.Errorf("final batch %v", final)
 	}
 }
