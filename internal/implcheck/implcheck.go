@@ -138,9 +138,7 @@ func hasTypeParam(t types.Type, depth int) bool {
 	return false
 }
 
-// Universe collects, from type-checked packages, the interfaces and the
-// concrete types to compare. Each package gives its scope and the instances
-// its code writes.
+// Package is a type-checked package and the generic instances its code writes.
 type Package struct {
 	Path      string
 	Pkg       *types.Package

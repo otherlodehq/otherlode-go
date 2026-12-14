@@ -30,7 +30,7 @@ A creation edge reaches its target the way a call does. A closure's own referenc
 
 A call through an interface reaches every method in your code that could run. The agent sends, for each type, the interfaces whose methods it declares. An interface call then reaches the method of each such type with the same name and the same signature. A type counts when its method set, including the pointer receiver's methods and the methods it promotes from embedded types, covers the interface. The edge names the type that declares the method body.
 
-The agent sends a few extra interfaces. It never sends fewer than the type checker finds. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
+The agent lists every interface the type checker finds for a type, and some more. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
 
 A call through an anonymous interface, a function-local interface or a type constraint has no name to list. The agent sends an edge to every method in your code with the same name and a matching signature. A generic interface matches by name and parameter count. These edges can name more methods than the call can reach.
 
@@ -41,7 +41,7 @@ Code can call a method of a value without naming it, after the value has been co
 - an assignment, a `var` declaration, a return value or a call argument
 - a composite literal's field, element, map key or map value
 - a conversion written out, a channel send, a comparison with an interface, a `switch` case or a map index
-- a value used as a type argument of a generic function or type outside your include rules
+- a value used as a type argument of a generic function or type. The generic can sit outside your include rules, or inside them when its package converts a value of a type-parameter type to an interface.
 
 Each method is reached once per function. A conversion in a package-level initialiser has no function to carry the edge.
 

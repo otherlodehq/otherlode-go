@@ -275,6 +275,7 @@ func TestEveryEdgeNamesAProbeTheLinkedManifestsDeclare(t *testing.T) {
 		}
 	}
 	checkSentMainEdges(t, sent)
+	checkSentEdgesLand(t, readWire(t, got))
 	for k, w := range want {
 		slices.Sort(w)
 		w = slices.Compact(w)

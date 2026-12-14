@@ -95,6 +95,34 @@ func checkImplements(t *testing.T, p *program, r *run) (rep implcheck.Report, ex
 	return rep, extras
 }
 
+func checkEdgesLand(t *testing.T, r *run) (bad, unlisted int) {
+	t.Helper()
+	obs := observe(r)
+	anyListed := map[string]bool{}
+	for k := range obs.listed {
+		anyListed[k[1]] = true
+	}
+	for _, c := range r.classes {
+		for i, es := range c.edges {
+			for _, e := range es {
+				if e.virtual {
+					if !anyListed[e.class] {
+						unlisted++
+					}
+					continue
+				}
+				if d, ok := obs.ProbeDescriptor(e.class, e.method); !ok || d != e.descriptor {
+					bad++
+					if bad <= 20 {
+						t.Errorf("%s %s sends an edge to %s %s %s that names no such probe (%q)", c.name, c.probes[i].Method, e.class, e.method, e.descriptor, d)
+					}
+				}
+			}
+		}
+	}
+	return bad, unlisted
+}
+
 func reportImplements(t *testing.T, name string, p *program) {
 	t.Helper()
 	var warned []string
@@ -109,6 +137,8 @@ func reportImplements(t *testing.T, name string, p *program) {
 	for _, m := range rep.Misses {
 		t.Errorf("miss: %s", m)
 	}
+	bad, unlisted := checkEdgesLand(t, r)
+	t.Logf("%s: %d direct edges name no probe; %d interface edges name an interface no class lists", name, bad, unlisted)
 	if rep.Pairs < 50 || rep.Bodies < 50 {
 		t.Errorf("only %d pairs and %d bodies: the oracle found too little", rep.Pairs, rep.Bodies)
 	}

@@ -13,7 +13,7 @@ type wireRun struct {
 	probes  map[probeKey]string
 	listed  map[[2]string]bool
 	callers map[[2]string][]implcheck.Caller
-	edges   map[probeKey][]string
+	edges   map[probeKey][]sentEdge
 }
 
 func (w *wireRun) Listed(class, iface string) bool { return w.listed[[2]string{class, iface}] }
@@ -29,7 +29,7 @@ func (w *wireRun) Callers(iface, method string) []implcheck.Caller {
 
 func readWire(t *testing.T, got []payload) *wireRun {
 	t.Helper()
-	w := &wireRun{probes: map[probeKey]string{}, listed: map[[2]string]bool{}, callers: map[[2]string][]implcheck.Caller{}, edges: map[probeKey][]string{}}
+	w := &wireRun{probes: map[probeKey]string{}, listed: map[[2]string]bool{}, callers: map[[2]string][]implcheck.Caller{}, edges: map[probeKey][]sentEdge{}}
 	names := map[uint64]string{}
 	for _, p := range got {
 		if p.path != "/v1/otherlode/manifest" {
@@ -52,7 +52,7 @@ func readWire(t *testing.T, got []payload) *wireRun {
 		for _, l := range p.msg.Msgs(3) {
 			caller := probeKey{l.Str(4), l.Str(5)}
 			for _, e := range l.Msgs(14) {
-				w.edges[caller] = append(w.edges[caller], strings.Join([]string{e.Str(1), e.Str(2), e.Str(3), string(rune('0' + e.Uint(4))), string(rune('0' + e.Uint(5)))}, " "))
+				w.edges[caller] = append(w.edges[caller], sentEdge{e.Str(1), e.Str(2), e.Str(3), e.Uint(4) == 1, e.Uint(5) == 1})
 			}
 		}
 	}
@@ -70,7 +70,7 @@ func readWire(t *testing.T, got []payload) *wireRun {
 				w.callers[[2]string{e.Str(1), e.Str(2)}] = append(w.callers[[2]string{e.Str(1), e.Str(2)}], implcheck.Caller{
 					Class: caller.class, Method: caller.method, Creates: creates, Descriptor: e.Str(3),
 					Direct: func(class, method, descriptor string) bool {
-						return slices.Contains(w.edges[caller], strings.Join([]string{class, method, descriptor, "0", string(rune('0' + b2u(creates)))}, " "))
+						return slices.Contains(w.edges[caller], sentEdge{class, method, descriptor, false, creates})
 					}})
 			}
 		}
@@ -78,11 +78,46 @@ func readWire(t *testing.T, got []payload) *wireRun {
 	return w
 }
 
-func b2u(b bool) uint64 {
-	if b {
-		return 1
+type sentEdge struct {
+	class, method, descriptor string
+	virtual, creates          bool
+}
+
+func checkSentEdgesLand(t *testing.T, w *wireRun) {
+	t.Helper()
+	listed := map[string]bool{}
+	for k := range w.listed {
+		listed[k[1]] = true
 	}
-	return 0
+	for caller, es := range w.edges {
+		for _, e := range es {
+			if e.virtual {
+				continue
+			}
+			if d, ok := w.probes[probeKey{e.class, e.method}]; !ok || d != e.descriptor {
+				t.Errorf("%v sends an edge to %s %s %s that names no such probe (%q)", caller, e.class, e.method, e.descriptor, d)
+			}
+		}
+	}
+}
+
+func checkFixtureEdges(t *testing.T, w *wireRun) {
+	t.Helper()
+	const m = "example.com/edges/iface"
+	has := func(caller, method string, e sentEdge) {
+		t.Helper()
+		if !slices.Contains(w.edges[probeKey{caller, method}], e) {
+			t.Errorf("%s %s sends no %+v: %+v", caller, method, e, w.edges[probeKey{caller, method}])
+		}
+	}
+	file := m + "/iface.go"
+	quiet, loud := "example.com/edges/iface.Plain", "example.com/edges/iface.Plain"
+	has(file, "Run", sentEdge{quiet, "Quiet", "func() string", false, true})
+	has(file, "Run", sentEdge{loud, "Loud", "func() string", false, true})
+	has(file, "Anon", sentEdge{loud, "Loud", "func() string", false, false})
+	has(file, "Constrained[...]", sentEdge{quiet, "Quiet", "func() string", false, false})
+	has(file, "Constrained[...]", sentEdge{m + ".Twin", "Quiet", "func() string", false, false})
+	has(file, "Run", sentEdge{m + ".Spelled", "Put", "func(example.com/edges/iface.Bytes, int32) interface{}", false, false})
 }
 
 func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFinds(t *testing.T) {
@@ -92,6 +127,8 @@ func TestEveryInterfaceEdgeOfABuiltBinaryReachesEachImplementerTypesImplementsFi
 	startApp(t, filepath.Join(dir, "app"), appEnv(url))
 	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
 	obs := readWire(t, got)
+	checkSentEdgesLand(t, obs)
+	checkFixtureEdges(t, obs)
 
 	rules := func(map[string]implcheck.Listed) func(string) bool {
 		return func(p string) bool { return p == "example.com/edges" || strings.HasPrefix(p, "example.com/edges/") }
