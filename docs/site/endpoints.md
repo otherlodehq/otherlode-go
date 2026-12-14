@@ -4,7 +4,7 @@ description: How the Go agent finds and counts the routes of net/http's ServeMux
 order: 40
 ---
 
-The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http` only. It is separate from the [method and branch counters](methods-and-branches) and ignores the include rules, so it reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
+The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http` only. It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
 
 The agent records endpoints in every build it makes, on Go 1.26 and Go 1.27. You change nothing in your code.
 
@@ -43,7 +43,7 @@ A route is a verb and a template, and nothing else is part of its identity. The 
 
 A pattern without a method has the verb `*`. A pattern with `GET` has the verb `GET`, and the `HEAD` requests that `ServeMux` serves with it count into it. The host isn't part of the identity, so `example.com/orders` and `/orders` are one route. A trailing slash makes a subtree, which the template writes as a tail `*`, so `/orders/` never merges with `/orders`.
 
-Two patterns with the same verb and template are one route with one count, whatever the mux. Muxes that a test suite builds over and over use no extra routes. `/orders` and `/orders/{$}` merge too, and the route counts the requests of both. A route that merges two patterns reports the first pattern's spelling as its verbatim template.
+Two patterns with the same verb and template are one route with one count, whatever the mux. Muxes that a test suite builds over and over use no extra routes. `/orders` and `/orders/{$}` merge too, and the route counts the requests of both.
 
 The agent sends the pattern exactly as you wrote it, host and method included, as the route's verbatim template. The template kind is always path.
 
@@ -55,11 +55,11 @@ For each route the agent records the handler, when it knows it, and the package 
 
 - **Handler class.** For an `http.HandlerFunc`, the agent names the function the way it names a [method or closure](methods-and-branches#which-class-a-function-belongs-to): a method value such as `svc.Get` belongs to its receiver type, and a plain function or a function literal belongs to its source file. For any other handler, the class is its type without the pointer, such as `example.com/shop/api.Handler`. The agent sends the class for handlers inside and outside your include rules, such as `net/http/pprof/pprof.go`.
 - **Handler method and descriptor.** The agent sends these only when the class and the method name a function it counts, so a route joins its handler's method counters. A handler outside your include rules, or one the compiler renamed when it inlined a function, has a class and no method.
-- **Registrant package.** The import path of the package that called into `net/http` to register the route, such as `net/http/pprof` for the `init` function in `net/http/pprof`, or `example.com/shop` for your own `main` package. A route that your code registers through a library's middleware, such as `otelhttp.NewHandler(h)`, names the library's type as its handler class and your package as its registrant. The agent sends no registrant for a route that a `go` statement registers.
+- **Registrant package.** The import path of the package that called into `net/http` to register the route, such as `net/http/pprof` for the `init` function in `net/http/pprof`, or `example.com/shop` for your own `main` package. A route that your code registers through a library's middleware, such as `otelhttp.NewHandler(h)`, names the library's type as its handler class and your package as its registrant.
 
 A route whose registrations name two handler classes or two registrant packages carries no handler and no registrant. Registering one route twice with the same handler and registrant is one answer.
 
-The agent sends the include rules the binary was built with on every report. Together with the registrant, they let Otherlode tell a route your code registers from one a library registers, such as `/debug/pprof/`. [Never called](/docs/server/findings#never-called) says how Otherlode counts them.
+The agent sends the include rules the binary was built with on every report. Together with the registrant, they let Otherlode tell a route your code registers from one a library registers, such as `/debug/pprof/`.
 
 ## Frameworks the agent doesn't count
 
@@ -87,7 +87,7 @@ Routes the module declared before it switched off stay in Otherlode's list, and 
 
 | Kind | What happened | What to do |
 |---|---|---|
-| `HOOK_UNMATCHED` | The build left `net/http` as it was, because its source isn't the one this release of otherlode-go read. A new Go release line, or a patch release that changed `ServeMux`, does this. A build that rewrites `net/http` for coverage does too. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release. |
+| `HOOK_UNMATCHED` | The build left `net/http` as it was, because its source isn't the one this release of otherlode-go read. A new Go release line, or a patch release that changed `ServeMux`, does this. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release. |
 | `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. | Remove the setting to count routes. |
 | `TOO_MANY_ROUTES` | The binary registered more than 8,191 distinct routes. The module can't count the last one, so it switches off whole and counts none. The route that found no slot may be absent from the declared routes. | Register fewer distinct verb and template pairs. |
 | `ADVICE_FAILED` | Recording a registration failed. The module switches off, and the registration itself goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
@@ -104,4 +104,4 @@ The agent logs `otherlode: warning: endpoint module net-http disabled itself: GO
 
 Every build through the agent compiles `net/http` with a few edits, since the agent declares a route where `ServeMux` accepts it, and counts it where `ServeMux` matches it. The edits keep each line where it was, so a stack trace through `net/http` reads the same, and they add no exported identifier and no method. The build compares each function it edits with the copy of that function it holds for your Go release, and edits nothing when one differs. A race build counts in a function that the race detector skips, so the counter hides no race in your code.
 
-A request pays for a field load, a bounds check and an increment. It takes no lock and allocates nothing. Registering a route takes a lock and costs a few microseconds, once per pattern and mux.
+A request pays for a field load, a bounds check and an increment. It takes no lock and allocates nothing. Registering a route takes a lock.
