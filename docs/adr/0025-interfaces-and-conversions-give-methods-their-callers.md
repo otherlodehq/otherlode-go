@@ -29,3 +29,14 @@ Go types satisfy interfaces implicitly. The server reaches an implementing metho
 
 - A type converted to an interface anywhere gives all its exported methods a caller, so some dead methods stay hidden.
 - Reflection that reaches a method without a conversion in scope, such as `text/template` over a value built outside scope, stays a gap that hides.
+
+## Amended on 2026-12-14: what the build showed
+
+Decided in the reviews of the first build. The advisor approved each choice in Luke's place; the ones marked *revisit* wait for his look in `GO-STATUS.md`.
+
+- **A call the weave cannot name widens.** A call through an interface that no in-scope type can list widens by name and signature to every in-scope method that matches. That covers an anonymous or function-local interface, a generic interface, a constraint with a type term, a type parameter whose constraint is outside the include rules, and an interface outside the include rules, such as `io.Writer`. A call through an in-scope interface that no in-scope type lists widens too. A signature that names a type parameter matches by name, parameter count, result count and variadic form.
+- **The edge form follows the method called, not the operand.** For a method an interface declares, the weave finds the interface the call goes through, along the embedded fields of the operand or through a type parameter's constraint. A listable in-scope interface gives a virtual edge with that interface's own descriptor. Anything else widens.
+- **A descriptor that cannot match gets a direct edge.** Where an implementer's probe descriptor differs from the interface method's, such as through an alias or an instantiated generic type, the runtime sends a direct edge from the caller to that body.
+- **A composition built outside scope** *(revisit; it can invent)*. An in-scope interface that some in-scope type lists can also be satisfied by a value that code outside the include rules builds from in-scope types, such as `struct{ a.PA; *a.PB }`. A call through the interface then reaches no method of `PA` or `PB`. The weave does not widen when the interface has a lister, since that would give every method of that name a caller. A JVM class outside scope that composes in-scope code has the same gap.
+- **Widening out-of-scope interface calls hides more** *(revisit)*. A hit call to `w.Write` on an `io.Writer` in your code gives every in-scope `Write` method with that signature a caller. Every `err.Error()` call likewise reaches every in-scope `Error() string` method. On std that adds about 14,000 edges. The method-implements label for out-of-scope interfaces still applies, and a later ADR can narrow the widening from measurements.
+- **The numbers** are in ADR 0024's table, under format 8.
