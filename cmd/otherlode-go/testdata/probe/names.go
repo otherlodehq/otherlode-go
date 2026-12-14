@@ -11,3 +11,9 @@ func names(mux *http.ServeMux) {
 	mux.Handle("/strip/", http.StripPrefix("/strip", http.HandlerFunc(hello)))
 	mux.Handle("/maxbytes", http.MaxBytesHandler(http.HandlerFunc(hello), 10))
 }
+
+type Srv struct{}
+
+func (s *Srv) routes(m *http.ServeMux) {
+	m.Handle("/ptrfactory", factory())
+}

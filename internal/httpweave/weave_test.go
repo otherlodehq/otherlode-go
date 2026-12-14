@@ -40,7 +40,7 @@ func input(t *testing.T, goroot, ln string, race bool) Input {
 	dir := filepath.Join(goroot, "src", "net", "http")
 	var args []string
 	var files []int
-	for _, f := range []string{"server.go", "pattern.go", "request.go"} {
+	for _, f := range []string{"server.go", "pattern.go", "request.go", "csrf.go"} {
 		files = append(files, len(args))
 		args = append(args, filepath.Join(dir, f))
 	}
@@ -64,9 +64,9 @@ func TestStoredBodiesMatchEveryInstalledRelease(t *testing.T) {
 			for i, a := range res.Args[:len(in.Args)] {
 				orig, _ := os.ReadFile(in.Args[i])
 				got, _ := os.ReadFile(a)
-				if filepath.Base(a) == "request.go" {
+				if b := filepath.Base(a); b == "request.go" || b == "csrf.go" {
 					if a != in.Args[i] {
-						t.Errorf("%s: request.go was edited", version)
+						t.Errorf("%s: %s was edited", version, b)
 					}
 					continue
 				}
@@ -218,4 +218,41 @@ func TestMissingFilesLeaveNet_httpUnwoven(t *testing.T) {
 	in := input(t, runtime.GOROOT(), line(runtime.Version()), false)
 	in.Files = in.Files[:1]
 	unwoven(t, in, "not among the files the compiler received")
+}
+
+func TestAChangedBodyOfAnyReadFunctionLeavesNet_httpUnwoven(t *testing.T) {
+	ln := line(runtime.Version())
+	for _, c := range []struct{ file, decl, described string }{
+		{"server.go", "register", "(*ServeMux).register"},
+		{"server.go", "Handle", "(*ServeMux).Handle"},
+		{"server.go", "HandleFunc", "(*ServeMux).HandleFunc"},
+		{"server.go", "func Handle", "func Handle"},
+		{"server.go", "func HandleFunc", "func HandleFunc"},
+		{"csrf.go", "CrossOriginProtection.AddInsecureBypassPattern", "(*CrossOriginProtection).AddInsecureBypassPattern"},
+	} {
+		t.Run(c.decl, func(t *testing.T) {
+			in := input(t, runtime.GOROOT(), ln, false)
+			want, err := golden.ReadFile("golden/" + ln + "/" + c.decl + ".txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "http")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i, a := range in.Args {
+				if filepath.Base(a) != c.file {
+					continue
+				}
+				src, _ := os.ReadFile(a)
+				changed := bytes.Replace(src, want, append(slices.Clone(want[:len(want)-1]), "\t_ = 0\n}"...), 1)
+				if bytes.Equal(changed, src) {
+					t.Fatal("test source did not change")
+				}
+				in.Args[i] = filepath.Join(dir, c.file)
+				os.WriteFile(in.Args[i], changed, 0o644)
+			}
+			unwoven(t, in, "the body of "+c.described+" in net/http "+c.file+" does not match")
+		})
+	}
 }

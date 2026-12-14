@@ -7,6 +7,8 @@ import (
 	"os"
 
 	_ "go.otherlode.dev/go/otherlode"
+
+	"example.com/probe/lib"
 )
 
 func hello(w http.ResponseWriter, r *http.Request) {}
@@ -39,6 +41,17 @@ func main() {
 		get(mux, "/factory")
 		get(mux, "/strip/x")
 		get(mux, "/maxbytes")
+	case "viaclosure":
+		m1, m2 := http.NewServeMux(), http.NewServeMux()
+		m1.HandleFunc("/viaclosure", hello)
+		lib.Registerer(hello)(m2)
+		get(m1, "/viaclosure")
+		get(m2, "/viaclosure")
+	case "ptrfactory":
+		(&Srv{}).routes(mux)
+		get(mux, "/ptrfactory")
+	case "nine":
+		nine()
 	case "cap":
 		registerAll()
 	}

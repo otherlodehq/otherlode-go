@@ -5,7 +5,10 @@ import (
 	"sync"
 )
 
-const otherlodeMaxAnswers = 8
+const (
+	otherlodeMaxAnswers = 8
+	otherlodeMaxNames   = 256
+)
 
 type otherlodeTable struct {
 	mu     sync.Mutex
@@ -38,14 +41,22 @@ func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 	}
 	r.slot = int(s)
 	held := t.bySlot[s]
+	group := otherlodeGroup(r)
+	groups := map[string]bool{}
+	same := 0
 	for _, i := range held {
 		o := t.recs[i]
 		if o.handlerKind == -1 || (o.handlerKind == r.handlerKind && o.handler == r.handler && o.handlerFile == r.handlerFile &&
-			otherlodePackageOf(o.registrant) == otherlodePackageOf(r.registrant)) {
+			o.registrant == r.registrant && o.registrantFile == r.registrantFile) {
 			return s
 		}
+		g := otherlodeGroup(o)
+		groups[g] = true
+		if g == group {
+			same++
+		}
 	}
-	if len(held) == otherlodeMaxAnswers {
+	if (same == 0 && len(groups) == otherlodeMaxAnswers) || same == otherlodeMaxNames {
 		r = otherlodeRecord{slot: int(s), verb: r.verb, route: r.route, pattern: r.pattern, handlerKind: -1}
 	}
 	t.bySlot[s] = append(held, len(t.recs))
@@ -111,4 +122,16 @@ func otherlodePackageOf(fn string) string {
 		return ""
 	}
 	return fn[:i+1+j]
+}
+
+func otherlodeGroup(r otherlodeRecord) string {
+	handler := r.handler
+	if r.handlerKind == 1 {
+		handler = otherlodePackageOf(r.handler)
+	}
+	dir := ""
+	if i := strings.LastIndexByte(r.registrantFile, '/'); i >= 0 {
+		dir = r.registrantFile[:i]
+	}
+	return string(rune('0'+r.handlerKind)) + "\x00" + r.handlerFile + "\x00" + handler + "\x00" + otherlodePackageOf(r.registrant) + "\x00" + dir
 }

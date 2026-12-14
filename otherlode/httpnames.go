@@ -142,11 +142,15 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		if end < 0 || end+2 > len(rest) || rest[end+1] != '.' {
 			return "", ""
 		}
+		method := rest[end+2:]
+		if !confirmedMethod(method) {
+			return n.renamedCopy(fp, file)
+		}
 		recv := strings.TrimPrefix(rest[1:end], "*")
 		if i := strings.IndexByte(recv, '['); i >= 0 {
 			recv = recv[:i]
 		}
-		return pkg + "." + recv, rest[end+2:]
+		return pkg + "." + recv, method
 	}
 	parts := strings.Split(rest, ".")
 	base := len(parts)
@@ -162,10 +166,22 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 	case base == 2 && n.index[pkg+"."+parts[0]] != nil:
 		return pkg + "." + parts[0], strings.Join(parts[1:], ".")
 	}
-	if fp == "" {
+	return n.renamedCopy(fp, file)
+}
+
+func (n *namer) renamedCopy(filePkg, file string) (class, method string) {
+	if filePkg == "" {
 		return "", ""
 	}
-	return fp + "/" + path.Base(file), ""
+	return filePkg + "/" + path.Base(file), ""
+}
+
+func confirmedMethod(method string) bool {
+	parts := strings.Split(method, ".")
+	for len(parts) > 1 && closureElem.MatchString(parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
+	return len(parts) == 1
 }
 
 func (n *namer) registrant(fn, file string) string {

@@ -1,0 +1,17 @@
+func (c *CrossOriginProtection) AddInsecureBypassPattern(pattern string) {
+	var bypass *ServeMux
+
+	// Lazily initialize c.bypass
+	for {
+		bypass = c.bypass.Load()
+		if bypass != nil {
+			break
+		}
+		bypass = NewServeMux()
+		if c.bypass.CompareAndSwap(nil, bypass) {
+			break
+		}
+	}
+
+	bypass.Handle(pattern, sentinelHandler)
+}

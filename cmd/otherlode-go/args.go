@@ -96,7 +96,7 @@ func parseCompile(args []string) compileCfg {
 		case a == "-o":
 			c.out = next()
 		case a == "-trimpath":
-			c.trimpath = strings.Contains(next(), ";")
+			c.trimpath = rewritesToImportPaths(next())
 		case a == "-std":
 			c.std = true
 		case a == "-race":
@@ -120,4 +120,13 @@ func argValue(args []string, flag string) string {
 		}
 	}
 	return ""
+}
+
+func rewritesToImportPaths(value string) bool {
+	for _, entry := range strings.Split(value, ";") {
+		if _, to, ok := strings.Cut(entry, "=>"); ok && to != "" && !filepath.IsAbs(to) {
+			return true
+		}
+	}
+	return false
 }

@@ -32,10 +32,18 @@ func TestParseCompile(t *testing.T) {
 }
 
 func TestParseCompileSeesATrimpathBuild(t *testing.T) {
-	if parseCompile([]string{"-trimpath", "/w/b001=>", "-p", "a"}).trimpath {
-		t.Error("a build without -trimpath reads as one with it")
-	}
-	if !parseCompile([]string{"-trimpath", "/w/b001=>;/src/a=>example.com/a", "-p", "a"}).trimpath {
-		t.Error("a -trimpath build reads as one without it")
+	for _, c := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"no flag", "/w/b001=>", false},
+		{"trimpath", "/src/a=>example.com/a;/w/b001=>", true},
+		{"trimpath of a module", "/mod/x@v1/sub=>x@v1/sub;/w/b001=>", true},
+		{"overlay without trimpath", "/tmp/overlay/main.go=>/src/a/main.go;/w/b001=>", false},
+		{"overlay with trimpath", "/src/a=>example.com/a;/tmp/overlay/main.go=>example.com/a/main.go;/w/b001=>", true},
+	} {
+		if got := parseCompile([]string{"-trimpath", c.value, "-p", "a"}).trimpath; got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

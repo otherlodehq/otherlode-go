@@ -55,8 +55,9 @@ type edit struct {
 }
 
 var needed = map[string][]string{
-	"server.go":  {"ServeHTTP", "registerErr", "findHandler", "Handler"},
+	"server.go":  {"ServeHTTP", "registerErr", "findHandler", "Handler", "register", "Handle", "HandleFunc", "func Handle", "func HandleFunc"},
 	"pattern.go": {"type pattern"},
+	"csrf.go":    {"CrossOriginProtection.AddInsecureBypassPattern"},
 }
 
 var addedImports = []string{"reflect", "runtime", "strings", "sync"}
@@ -117,6 +118,7 @@ func plan(in Input) (reason string, edited map[int]string, err error) {
 		byFile[f] = append(byFile[f], e)
 	}
 	edited = map[int]string{}
+	seen := 0
 	for _, i := range in.Files {
 		name := in.Args[i]
 		base := filepath.Base(name)
@@ -138,6 +140,10 @@ func plan(in Input) (reason string, edited map[int]string, err error) {
 				return fmt.Sprintf("the body of %s in net/http %s does not match the one otherlode-go read for %s", describe(n), base, in.Line), nil, nil
 			}
 		}
+		seen++
+		if len(byFile[base]) == 0 {
+			continue
+		}
 		out, why := splice(name, src, decls, byFile[base])
 		if why != "" {
 			return why, nil, nil
@@ -148,15 +154,18 @@ func plan(in Input) (reason string, edited map[int]string, err error) {
 		}
 		edited[i] = p
 	}
-	if len(edited) != 2 {
-		return "net/http server.go and pattern.go are not among the files the compiler received", nil, nil
+	if seen != len(needed) {
+		return "net/http server.go, pattern.go and csrf.go are not among the files the compiler received", nil, nil
 	}
 	return "", edited, nil
 }
 
 func describe(decl string) string {
-	if d, ok := strings.CutPrefix(decl, "type "); ok {
-		return "type " + d
+	switch {
+	case strings.HasPrefix(decl, "type "), strings.HasPrefix(decl, "func "):
+		return decl
+	case strings.Contains(decl, "."):
+		return "(*" + decl[:strings.IndexByte(decl, '.')] + ")" + decl[strings.IndexByte(decl, '.'):]
 	}
 	return "(*ServeMux)." + decl
 }
@@ -200,10 +209,17 @@ func declarations(name string, src []byte) (map[string][2]int, error) {
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
-			if d.Recv != nil && len(d.Recv.List) == 1 {
+			span := [2]int{off(d.Pos()), off(d.End())}
+			if d.Recv == nil {
+				out["func "+d.Name.Name] = span
+			} else if len(d.Recv.List) == 1 {
 				if st, ok := d.Recv.List[0].Type.(*ast.StarExpr); ok {
-					if id, ok := st.X.(*ast.Ident); ok && id.Name == "ServeMux" {
-						out[d.Name.Name] = [2]int{off(d.Pos()), off(d.End())}
+					if id, ok := st.X.(*ast.Ident); ok {
+						if id.Name == "ServeMux" {
+							out[d.Name.Name] = span
+						} else {
+							out[id.Name+"."+d.Name.Name] = span
+						}
 					}
 				}
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,5 +93,57 @@ func TestTrimpathBuildsFromDifferentDirectoriesAreIdentical(t *testing.T) {
 	}
 	if !bytes.Equal(bins[0], bins[1]) {
 		t.Errorf("the two binaries differ (%d and %d bytes)", len(bins[0]), len(bins[1]))
+	}
+}
+
+func TestTwoRegistrantsThatShareANameSendNeither(t *testing.T) {
+	for _, flags := range [][]string{nil, {"-trimpath"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			got := runProbe(t, "viaclosure", map[string]int64{"* /viaclosure": 2}, flags...)
+			l := endpointsIn(got)["* /viaclosure"].loc
+			if l.Has(11) || l.Has(7) {
+				t.Errorf("class %q registrant %q", l.Str(7), l.Str(11))
+			}
+		})
+	}
+}
+
+func TestARenamedClosureInAPointerMethodIsNamedAfterItsFile(t *testing.T) {
+	got := runProbe(t, "ptrfactory", map[string]int64{"* /ptrfactory": 1})
+	l := endpointsIn(got)["* /ptrfactory"].loc
+	if l.Str(7) != "example.com/probe/names.go" || l.Str(11) != "example.com/probe" {
+		t.Errorf("class %q method %q registrant %q", l.Str(7), l.Str(8), l.Str(11))
+	}
+}
+
+func TestOneFactoryInlinedIntoNineCallersKeepsItsClass(t *testing.T) {
+	got := runProbe(t, "nine", map[string]int64{"* /nine": 9})
+	l := endpointsIn(got)["* /nine"].loc
+	if l.Str(7) != "example.com/probe/names.go" || l.Str(11) != "example.com/probe" {
+		t.Errorf("class %q method %q registrant %q", l.Str(7), l.Str(8), l.Str(11))
+	}
+}
+
+func TestAnOverlayBuildKeepsItsDirectoryTable(t *testing.T) {
+	dir := fixture(t, "probe")
+	src, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	over := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(over, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "overlay.json")
+	body := fmt.Sprintf(`{"Replace":{%q:%q}}`, filepath.Join(dir, "main.go"), over)
+	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runIn(dir, goEnv(probeRule), toolBin, "build", "-overlay", cfg, "-o", "app", "."); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	got, _ := runEndpoints(t, endpointApp{dir, filepath.Join(dir, "app")}, "ptrfactory", countsDone(map[string]int64{"* /ptrfactory": 1}))
+	if l := endpointsIn(got)["* /ptrfactory"].loc; l.Str(7) != "example.com/probe/names.go" {
+		t.Errorf("class %q", l.Str(7))
 	}
 }

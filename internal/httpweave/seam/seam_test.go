@@ -93,6 +93,7 @@ func TestManyAnswersForOneSlotEndWithAMarker(t *testing.T) {
 	for i := range 3 * otherlodeMaxAnswers {
 		r := rec("/a")
 		r.handler = fmt.Sprint("h", i)
+		r.handlerFile = fmt.Sprint("h", i, ".go")
 		tab.add(r)
 	}
 	recs, state, _ := tab.read(0)
@@ -167,14 +168,16 @@ func TestRegistrantsOfOnePackageAreOneAnswer(t *testing.T) {
 		tab.add(r)
 	}
 	recs, _, _ := tab.read(0)
-	if len(recs) != 1 || recs[0].handlerKind != 1 {
-		t.Fatalf("records %+v", recs)
+	for _, r := range recs {
+		if r.handlerKind == -1 {
+			t.Fatalf("a marker ended %d records", len(recs))
+		}
 	}
 	r := rec("/a")
 	r.registrant = "example.com/lib.Register"
 	tab.add(r)
-	if recs, _, _ = tab.read(0); len(recs) != 2 {
-		t.Fatalf("records %+v", recs)
+	if more, _, _ := tab.read(0); len(more) != len(recs)+1 {
+		t.Fatalf("records %+v", more)
 	}
 }
 
@@ -191,5 +194,50 @@ func TestRegistrantPackageIsCutFromTheFunctionName(t *testing.T) {
 		if got := otherlodePackageOf(fn); got != want {
 			t.Errorf("%q: %q, want %q", fn, got, want)
 		}
+	}
+}
+
+func TestOneFactoryInlinedIntoManyCallersIsOneAnswer(t *testing.T) {
+	var tab otherlodeTable
+	for i := range 3 * otherlodeMaxAnswers {
+		r := rec("/a")
+		r.handler = fmt.Sprint("main.caller", i, ".factory.func1")
+		r.handlerFile = "/src/app/names.go"
+		tab.add(r)
+	}
+	recs, _, _ := tab.read(0)
+	for _, r := range recs {
+		if r.handlerKind == -1 {
+			t.Fatalf("a marker ended %d records", len(recs))
+		}
+	}
+	if len(recs) != 3*otherlodeMaxAnswers {
+		t.Fatalf("%d records", len(recs))
+	}
+}
+
+func TestNamesOfOneAnswerAreBounded(t *testing.T) {
+	var tab otherlodeTable
+	for i := range 10 * otherlodeMaxNames {
+		r := rec("/a")
+		r.handler = fmt.Sprint("main.caller", i, ".factory.func1")
+		tab.add(r)
+	}
+	recs, _, _ := tab.read(0)
+	if len(recs) != otherlodeMaxNames+1 || recs[len(recs)-1].handlerKind != -1 {
+		t.Fatalf("%d records", len(recs))
+	}
+}
+
+func TestRegistrantsInDifferentFilesOfOneNameAreTwoAnswers(t *testing.T) {
+	var tab otherlodeTable
+	a := rec("/a")
+	a.registrant, a.registrantFile = "main.main", "/src/app/main.go"
+	b := rec("/a")
+	b.registrant, b.registrantFile = "main.main.Registerer.func1", "/src/lib/lib.go"
+	tab.add(a)
+	tab.add(b)
+	if recs, _, _ := tab.read(0); len(recs) != 2 {
+		t.Fatalf("records %+v", recs)
 	}
 }
