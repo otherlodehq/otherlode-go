@@ -15,8 +15,6 @@ import (
 
 var genManifest = regexp.MustCompile(`(?m)^var otherlode_m = (".*")$`)
 
-// workManifests builds the fixture and reads back the manifest of each
-// package the tool wove.
 func workManifests(t *testing.T, dir string, rules string) map[string]*manifest.Package {
 	t.Helper()
 	out := buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=" + rules}, "build", "-work", "-o", "app", ".")
@@ -85,9 +83,6 @@ func declare(pkgs map[string]*manifest.Package) declared {
 
 type wireKey struct{ class, method string }
 
-// expected resolves every edge of every probe against the declared probes,
-// the way the weave names them and not the way the runtime looks them up,
-// and lists the misses by cause.
 func (d declared) expected(pkgs map[string]*manifest.Package) (want map[wireKey][]string, misses, outside, interfaces, unnamed []string) {
 	want = map[wireKey][]string{}
 	for _, p := range pkgs {

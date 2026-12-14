@@ -30,7 +30,6 @@ func creates(e manifest.Edge) manifest.Edge {
 	return e
 }
 
-// linked indexes every package, then adds each to a run, as newRun does.
 func linked(t *testing.T, pkgs ...*manifest.Package) (*run, *fakeSink) {
 	t.Helper()
 	sink, clock := &fakeSink{}, int64(1000)
@@ -42,7 +41,6 @@ func linked(t *testing.T, pkgs ...*manifest.Package) (*run, *fakeSink) {
 	return r, sink
 }
 
-// sentEdges returns the edges the first manifest carries, per method.
 func sentEdges(t *testing.T, r *run, sink *fakeSink) map[string][]string {
 	t.Helper()
 	r.flush()

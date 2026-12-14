@@ -305,16 +305,11 @@ func TestEdgesAreInSourceOrderOncePerCallee(t *testing.T) {
 	}
 }
 
-// refKey names a reference the way the oracle sees it: the line where the
-// caller starts and the callee, as "path.name" or "lit@line".
 type refKey struct {
 	caller int
 	callee string
 }
 
-// oracle lists every use of a function, method or closure inside each
-// function or closure of the source. It reads the type checker's uses and
-// shares no code with the weave's classification.
 func oracle(t *testing.T, src string) map[refKey]bool {
 	t.Helper()
 	fset := token.NewFileSet()

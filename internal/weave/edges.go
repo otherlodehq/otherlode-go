@@ -78,8 +78,6 @@ func (w *weaver) edgesIn(body *ast.BlockStmt) []manifest.Edge {
 	return out
 }
 
-// callee names f as its own probe is named. It reports false when f is
-// outside the include rules.
 func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind) (manifest.Edge, bool) {
 	f = f.Origin()
 	pkg := f.Pkg()
@@ -117,7 +115,8 @@ func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind) (manifest.Edge, b
 		e.Form = manifest.FormUnnamed
 		e.Owner = types.TypeString(t, func(p *types.Package) string { return p.Path() })
 	default:
-		return manifest.Edge{}, false
+		e.Form = manifest.FormUnnamed
+		e.Owner = types.TypeString(t, func(p *types.Package) string { return p.Path() })
 	}
 	return e, true
 }

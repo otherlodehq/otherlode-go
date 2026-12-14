@@ -368,8 +368,6 @@ func TestDecodeRejectsAnEdgeStringOutOfRange(t *testing.T) {
 	if _, err := Decode(good); err != nil {
 		t.Fatal(err)
 	}
-	// The last three bytes of the class's probe list end with the edge: kind,
-	// form, generic, arity, then three table indices.
 	b := []byte(good)
 	for i := len(b) - 1; i >= 0; i-- {
 		if b[i] == 2 {
@@ -401,7 +399,6 @@ func TestDecodeRejectsAnUnknownEdgeKindOrForm(t *testing.T) {
 func TestDecodeRejectsAHugeEdgeCount(t *testing.T) {
 	s := Encode(&Package{Path: "a", Counters: 1, Classes: []Class{{Name: "a.T", Kind: KindType, Probes: []Probe{{Method: "M"}}}}})
 	b := []byte(s)
-	// The edge count is the byte before the site count: set it to 2^31-1.
 	i := len(b) - 1 - 3
 	huge := append(append([]byte{}, b[:i]...), 0xff, 0xff, 0xff, 0xff, 0x07)
 	huge = append(huge, b[i+1:]...)
