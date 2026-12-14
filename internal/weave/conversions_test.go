@@ -218,3 +218,46 @@ func f[T comparable](xs []T, v T) bool { return slices.Contains(xs, v) }
 		t.Error("a type parameter passed to an outside generic did not set the flag")
 	}
 }
+
+const typeParamSrc = `package p
+
+import "fmt"
+
+type Num interface {
+	~int
+	String() string
+}
+
+type Box[T fmt.Stringer] struct{ v T }
+
+func (b Box[T]) Show() string { return b.v.String() }
+
+func named[T fmt.Stringer](x T) string                 { return x.String() }
+func literal[T interface{ fmt.Stringer }](x T) string  { return x.String() }
+func errored[T error](x T) string                      { return x.Error() }
+func term[T Num](x T) string                           { return x.String() }
+func plain(s fmt.Stringer) string                      { return s.String() }
+`
+
+func TestACallOnATypeParameterThatNamesNoListableInterfaceIsAnUnnamedEdge(t *testing.T) {
+	m := edgesOf(t, typeParamSrc, Options{InRules: onlyThePackage})
+	file := edgesPath + "/p.go"
+	for method, name := range map[string]string{
+		"named[...]":   "String",
+		"literal[...]": "String",
+		"errored[...]": "Error",
+		"term[...]":    "String",
+	} {
+		pr := probe(t, m, file, method)
+		if len(pr.Edges) != 1 || pr.Edges[0].Form != manifest.FormUnnamed || pr.Edges[0].Name != name || pr.Edges[0].Sig == "" {
+			t.Errorf("%s: %+v, want one unnamed edge to %s with a signature", method, pr.Edges, name)
+		}
+	}
+	box := probe(t, m, edgesPath+".Box", "Show")
+	if len(box.Edges) != 1 || box.Edges[0].Form != manifest.FormUnnamed {
+		t.Errorf("Box.Show: %+v, want an unnamed edge", box.Edges)
+	}
+	if pr := probe(t, m, file, "plain"); len(pr.Edges) != 0 {
+		t.Errorf("a call on an out-of-scope interface value sends %+v", pr.Edges)
+	}
+}
