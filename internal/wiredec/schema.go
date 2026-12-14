@@ -26,6 +26,7 @@ var schemas = map[string]map[int]Field{
 		25: msg("sbom", "SbomReport"),
 		26: msgs("nothing_to_probe_classes", "NothingToProbeClass"),
 		27: msg("include_rules", "IncludeRules"),
+		28: varint("call_edges_recorded"),
 	},
 	"ResourceAttributes": {
 		1:  str("service_name"),
