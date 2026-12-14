@@ -32,6 +32,20 @@ type edgeStats struct {
 	converted int
 }
 
+type edgeSource uint8
+
+const (
+	fromEdge edgeSource = iota
+	fromFallback
+	fromWidening
+	fromConversion
+)
+
+type tagged struct {
+	wireEdge
+	src edgeSource
+}
+
 type calleeInfo struct {
 	descriptor string
 	arity      int
@@ -66,7 +80,8 @@ type calleeIndex struct {
 	dirty     bool
 	ifaces    map[string][]ifaceMethod
 	listed    map[string]map[string]bool
-	fallback  map[ifaceKey][]body
+	bodies    map[ifaceKey][]body
+	anyListed map[string]bool
 	declared  map[string][]declaredMethod
 	typeByCls map[string]*typeRec
 	targets   map[string][]body
@@ -127,7 +142,8 @@ func (x *calleeIndex) link() {
 	x.dirty = false
 	x.ifaces = map[string][]ifaceMethod{}
 	x.listed = map[string]map[string]bool{}
-	x.fallback = map[ifaceKey][]body{}
+	x.bodies = map[ifaceKey][]body{}
+	x.anyListed = map[string]bool{}
 	x.declared = map[string][]declaredMethod{}
 	x.typeByCls = map[string]*typeRec{}
 	x.targets = map[string][]body{}
@@ -176,13 +192,13 @@ func (x *calleeIndex) link() {
 	}
 	hit := func(iface string, m ifaceMethod, b body) {
 		list(b.class, iface)
-		if b.descriptor != m.descriptor {
-			k := ifaceKey{iface, m.name}
-			if !slices.Contains(x.fallback[k], b) {
-				x.fallback[k] = append(x.fallback[k], b)
-			}
+		x.anyListed[iface] = true
+		k := ifaceKey{iface, m.name}
+		if !slices.Contains(x.bodies[k], b) {
+			x.bodies[k] = append(x.bodies[k], b)
 		}
 	}
+	dynamic := map[ifaceKey]bool{}
 	for iface, ms := range x.ifaces {
 		rarest := ms[0]
 		for _, m := range ms[1:] {
@@ -212,9 +228,12 @@ func (x *calleeIndex) link() {
 				switch e := entries[i]; e.Decl {
 				case "":
 				case manifest.DynamicDecl:
-					for _, d := range x.declared[m.name] {
-						if manifest.SigMatch(m.sig, d.sig) {
-							hit(iface, m, d.body)
+					if k := (ifaceKey{iface, m.name}); !dynamic[k] {
+						dynamic[k] = true
+						for _, d := range x.declared[m.name] {
+							if manifest.SigMatch(m.sig, d.sig) {
+								hit(iface, m, d.body)
+							}
 						}
 					}
 				default:
@@ -226,7 +245,7 @@ func (x *calleeIndex) link() {
 		}
 	}
 	x.listed = listed
-	for _, bs := range x.fallback {
+	for _, bs := range x.bodies {
 		slices.SortFunc(bs, func(a, b body) int {
 			return strings.Compare(a.class+"\x00"+a.method, b.class+"\x00"+b.method)
 		})
@@ -297,38 +316,52 @@ func (x *calleeIndex) convertsViaPackage(path string) bool {
 	return x.converts[path]
 }
 
-func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]wireEdge) {
+func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]tagged) {
 	x.link()
 	edge := wireEdge{creates: e.Kind == manifest.EdgeCreates, method: e.Name}
+	widen := func(sig string) {
+		for _, d := range x.declared[e.Name] {
+			if manifest.SigMatch(sig, d.sig) {
+				w := edge
+				w.class, w.descriptor = d.class, d.descriptor
+				*out = append(*out, tagged{w, fromWidening})
+			}
+		}
+	}
 	switch e.Form {
 	case manifest.FormUnnamed:
 		st.unnamed++
-		for _, d := range x.declared[e.Name] {
-			if manifest.SigMatch(e.Sig, d.sig) {
-				w := edge
-				w.class, w.descriptor = d.class, d.descriptor
-				*out = append(*out, w)
-				st.widened++
-			}
-		}
+		widen(e.Sig)
 		return
 	case manifest.FormInterface:
 		if !x.woven[ownerPackage(e.Owner)] {
 			st.outside++
 			return
 		}
-		if _, ok := x.ifaces[e.Owner]; !ok {
+		ms, ok := x.ifaces[e.Owner]
+		if !ok {
 			st.unresolved++
+			return
+		}
+		if !x.anyListed[e.Owner] {
+			st.unnamed++
+			for _, m := range ms {
+				if m.name == e.Name {
+					widen(m.sig)
+				}
+			}
 			return
 		}
 		w := edge
 		w.class, w.descriptor, w.virtual = e.Owner, e.Descriptor, true
-		*out = append(*out, w)
-		for _, b := range x.fallback[ifaceKey{e.Owner, e.Name}] {
+		*out = append(*out, tagged{w, fromEdge})
+		for _, b := range x.bodies[ifaceKey{e.Owner, e.Name}] {
+			if b.descriptor == e.Descriptor {
+				continue
+			}
 			w := edge
 			w.class, w.method, w.descriptor = b.class, b.method, b.descriptor
-			*out = append(*out, w)
-			st.fallback++
+			*out = append(*out, tagged{w, fromFallback})
 		}
 		return
 	case manifest.FormFunction:
@@ -363,7 +396,7 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]wireEdge) {
 		}
 	case info.descriptor == e.Descriptor, e.Generic && info.arity == e.Arity:
 		edge.descriptor = info.descriptor
-		*out = append(*out, edge)
+		*out = append(*out, tagged{edge, fromEdge})
 	default:
 		st.unresolved++
 	}
@@ -395,28 +428,32 @@ func (r *run) resolveEdges(p manifest.Probe) []wireEdge {
 		return nil
 	}
 	r.callees.link()
-	var all []wireEdge
+	var all []tagged
 	for _, e := range p.Edges {
 		r.callees.resolve(e, &r.edges, &all)
 	}
-	converted := len(all)
 	for _, c := range p.Converted {
 		if c.Via != "" && !r.callees.convertsViaPackage(c.Via) {
 			continue
 		}
 		for _, b := range r.callees.converted(c.Type) {
-			all = append(all, wireEdge{class: b.class, method: b.method, descriptor: b.descriptor, creates: true})
+			all = append(all, tagged{wireEdge{class: b.class, method: b.method, descriptor: b.descriptor, creates: true}, fromConversion})
 		}
 	}
 	var out []wireEdge
 	seen := map[wireEdge]bool{}
-	for i, w := range all {
-		if seen[w] {
+	for _, w := range all {
+		if seen[w.wireEdge] {
 			continue
 		}
-		seen[w] = true
-		out = append(out, w)
-		if i >= converted {
+		seen[w.wireEdge] = true
+		out = append(out, w.wireEdge)
+		switch w.src {
+		case fromFallback:
+			r.edges.fallback++
+		case fromWidening:
+			r.edges.widened++
+		case fromConversion:
 			r.edges.converted++
 		}
 	}

@@ -215,13 +215,23 @@ func TestAnInterfaceEdgeIsUnresolvedWhenNoManifestDeclaresTheInterface(t *testin
 	}
 }
 
-func TestAnInterfaceWithNoImplementerStillResolves(t *testing.T) {
+func TestAnInterfaceNoTypeListsIsWidenedByNameAndSignature(t *testing.T) {
 	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
-		call(manifest.FormInterface, "example.com/a.I", "M", "func()", 0))))
-	a.Interfaces = []manifest.Interface{iface("example.com/a.I", imethod("M", msig(nil), "func()"))}
+		call(manifest.FormInterface, "example.com/a.I", "M", "func()", 0))),
+		typeClass("example.com/a.T", method("M", "func()"), method("X", "func()")),
+		typeClass("example.com/a.U", method("M", "func(int)")))
+	a.Interfaces = []manifest.Interface{iface("example.com/a.I", imethod("M", msig(nil), "func()"), imethod("N", msig(nil), "func()"))}
+	a.Types = []manifest.Type{
+		typeSet("example.com/a.T", nil, tmethod("M", msig(nil), "example.com/a.T")),
+		typeSet("example.com/a.U", nil, tmethod("M", msig([]string{"int"}), "example.com/a.U")),
+	}
 	r, sink := linked(t, a)
-	if got := sentEdges(t, r, sink)["run"]; len(got) != 1 || r.edges.unresolved != 0 {
-		t.Fatalf("got %q, unresolved %d", got, r.edges.unresolved)
+	got := sentEdges(t, r, sink)["run"]
+	if want := []string{"CALL example.com/a.T M func()"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if r.edges.unresolved != 0 || r.edges.widened != 1 || r.edges.unnamed != 1 {
+		t.Fatalf("stats %+v", r.edges)
 	}
 }
 
@@ -347,5 +357,54 @@ func TestInterfaceNamesCountTowardTheClassElementsAndAreSentSorted(t *testing.T)
 	}
 	if got, want := interfaceNames(t, r, sink)["example.com/b.T"], []string{"example.com/a.A", "example.com/a.Z"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestAnInterfaceMethodPromotedFromAnEmbeddedInterfaceListsTheTypesThatDeclareIt(t *testing.T) {
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()")))
+	a.Interfaces = []manifest.Interface{iface("example.com/a.K", imethod("M", msig(nil), "func()"), imethod("N", msig(nil), "func()"))}
+	b := pkg("example.com/b",
+		typeClass("example.com/b.W", method("Own", "func()")),
+		typeClass("example.com/b.A", method("M", "func()")),
+		typeClass("example.com/b.B", method("N", "func()")))
+	b.Types = []manifest.Type{
+		typeSet("example.com/b.W", nil, tmethod("M", msig(nil), manifest.DynamicDecl), tmethod("N", msig(nil), manifest.DynamicDecl)),
+		typeSet("example.com/b.A", nil, tmethod("M", msig(nil), "example.com/b.A")),
+		typeSet("example.com/b.B", nil, tmethod("N", msig(nil), "example.com/b.B")),
+	}
+	r, sink := linked(t, a, b)
+	got := interfaceNames(t, r, sink)
+	for _, c := range []string{"example.com/b.A", "example.com/b.B"} {
+		if !slices.Equal(got[c], []string{"example.com/a.K"}) {
+			t.Errorf("%s lists %q, want a.K", c, got[c])
+		}
+	}
+}
+
+func TestAnInterfaceEdgeWhoseDescriptorDiffersFromABodyGetsADirectEdge(t *testing.T) {
+	e := call(manifest.FormInterface, "example.com/a.S", "Next", "func() E", 0)
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()", e)),
+		typeClass("example.com/a.Ints", method("Next", "func() int")))
+	a.Interfaces = []manifest.Interface{iface("example.com/a.S", imethod("Next", msig(nil, "int"), "func() int"))}
+	a.Types = []manifest.Type{typeSet("example.com/a.Ints", nil, tmethod("Next", msig(nil, "int"), "example.com/a.Ints"))}
+	r, sink := linked(t, a)
+	got := sentEdges(t, r, sink)["run"]
+	slices.Sort(got)
+	want := []string{"CALL example.com/a.Ints Next func() int", "CALL example.com/a.S Next func() E virtual"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestWideningAndFallbackAreCountedAfterDuplicatesAreRemoved(t *testing.T) {
+	u := unnamedEdge("M", msig(nil), false)
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()", u,
+		call(manifest.FormUnnamed, "other{...}", "M", "func()", 0))),
+		typeClass("example.com/a.T", method("M", "func()")))
+	a.Types = []manifest.Type{typeSet("example.com/a.T", nil, tmethod("M", msig(nil), "example.com/a.T"))}
+	a.Classes[0].Probes[0].Edges[1].Sig = msig(nil)
+	r, sink := linked(t, a)
+	if got := sentEdges(t, r, sink)["run"]; len(got) != 1 || r.edges.widened != 1 || r.edges.sent != 1 {
+		t.Fatalf("got %q, stats %+v", got, r.edges)
 	}
 }
