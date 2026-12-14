@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -526,4 +528,65 @@ func TestCoverageOfEveryPackageLinksAndLeavesExithookWithoutAHook(t *testing.T) 
 	linksWithoutAHook(t, "test -coverpkg=all", reason, "test", "-c", "-coverpkg=all", ".")
 	linksWithoutAHook(t, "test -race -coverpkg=all", reason, "test", "-c", "-race", "-coverpkg=all", ".")
 	linksWithoutAHook(t, "build -cover -coverpkg=all", reason, "build", "-cover", "-coverpkg=all", "./cmd/app")
+}
+
+func TestAProcessThatOutlivesSeveralFlushesPrintsNothingUnderDefaultSettings(t *testing.T) {
+	if c, err := net.DialTimeout("tcp", "127.0.0.1:4319", time.Second); err == nil {
+		c.Close()
+		t.Skip("something listens on the default export port")
+	}
+	bin := testBin(t, ".")
+	env := append(cleanEnv(), "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "TR_CASE=sleep", "TR_SLEEP_MS=4000")
+	with := runBin(t, bin, env)
+	without := runBin(t, bin, disabled(env))
+	if with.code != 0 || with.out != without.out || strings.Contains(with.out, "otherlode") {
+		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
+	}
+	if with.took > without.took+time.Second {
+		t.Errorf("the run took %v with the agent and %v without", with.took, without.took)
+	}
+}
+
+func TestExitDuringAScheduledSendsBackoffAddsNoTimeAndPrintsNothing(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
+		w.WriteHeader(503)
+	}))
+	defer srv.Close()
+	bin := testBin(t, ".")
+	env := trEnv(srv.URL, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "TR_CASE=sleep", "TR_SLEEP_MS=2000")
+	with := runBin(t, bin, env)
+	mu.Lock()
+	n := requests
+	mu.Unlock()
+	without := runBin(t, bin, disabled(env))
+	if n == 0 {
+		t.Fatal("no scheduled send was in flight at exit")
+	}
+	if with.code != 0 || with.out != without.out || !strings.HasSuffix(with.out, "PASS\n") {
+		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
+	}
+	if with.took > without.took+time.Second {
+		t.Errorf("the run took %v with the agent and %v without", with.took, without.took)
+	}
+}
+
+func TestATestBinaryBuiltWithPlainGoTestStaysOffAndPrintsNothing(t *testing.T) {
+	dir := testrunDir(t)
+	bin := filepath.Join(workDir, "plain-testrun")
+	if out, err := runIn(dir, goEnv(), "go", "test", "-c", "-o", bin, "."); err != nil {
+		t.Fatalf("go test -c: %v\n%s", err, out)
+	}
+	col, url := newCollector(t)
+	res := runBin(t, bin, trEnv(url, "TR_CASE=reexec"))
+	if res.code != 0 || !strings.HasSuffix(res.out, "PASS\n") || strings.Contains(res.out, "otherlode") {
+		t.Fatalf("run %+v", res)
+	}
+	if got := col.snapshot(); len(got) != 0 {
+		t.Errorf("%d payloads", len(got))
+	}
 }

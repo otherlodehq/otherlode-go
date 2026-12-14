@@ -3,6 +3,7 @@ package testrun
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,7 +45,11 @@ func TestPanic(t *testing.T) {
 func TestSleep(t *testing.T) {
 	only(t, "sleep")
 	Add(1, 2)
-	time.Sleep(5 * time.Second)
+	d := 5 * time.Second
+	if ms, err := strconv.Atoi(os.Getenv("TR_SLEEP_MS")); err == nil {
+		d = time.Duration(ms) * time.Millisecond
+	}
+	time.Sleep(d)
 }
 
 func TestHelper(t *testing.T) {
