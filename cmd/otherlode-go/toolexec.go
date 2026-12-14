@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.otherlode.dev/go/internal/exitweave"
 	"go.otherlode.dev/go/internal/httpweave"
 	"go.otherlode.dev/go/internal/manifest"
 	"go.otherlode.dev/go/internal/weave"
@@ -130,6 +131,17 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 			}
 			return writeArgs(dir, args, resp)
 		}
+		if path, variant := importPath(); path == exitweave.Path && !variant && c.pkg == path {
+			dir := filepath.Join(filepath.Dir(c.out), "otherlode")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, err
+			}
+			res, err := exitweave.Weave(exitweave.Input{Args: args, Files: c.files, Line: releaseLine(toolPath, exitLine), Dir: dir})
+			if err != nil {
+				return nil, err
+			}
+			return writeArgs(dir, res.Args, resp)
+		}
 		return raw, nil
 	}
 	r := loadRules()
@@ -137,7 +149,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		return nil, errors.New(noRulesMessage())
 	}
 	path, variant := importPath()
-	testMain := c.pkg == "main" && !variant && strings.HasSuffix(path, ".test")
+	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
 	woven := !testMain && r.match(path)
 	if !woven && !isMain && !testMain {
@@ -162,17 +174,36 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	return writeArgs(dir, args, resp)
 }
 
-var httpLine string
+var httpLine, exitLine string
+
+// isTestMain reports whether a compile is the go command's generated test
+// main, which holds _testmain.go, or _testmain.cover.go under -cover. A
+// file whose name starts with an underscore is never part of a package, so
+// no other main holds one.
+func isTestMain(c compileCfg, args []string, variant bool) bool {
+	if c.pkg != "main" || variant {
+		return false
+	}
+	return slices.ContainsFunc(c.files, func(i int) bool {
+		b := filepath.Base(args[i])
+		return b == "_testmain.go" || b == "_testmain.cover.go"
+	})
+}
+
+// releaseLine returns the release line of the compiler, such as "go1.27",
+// or override when it is set.
+func releaseLine(toolPath, override string) string {
+	if override != "" {
+		return override
+	}
+	major, minor := compilerRelease(toolPath)
+	return fmt.Sprintf("go%d.%d", major, minor)
+}
 
 func weaveHTTP(toolPath string, c compileCfg, args []string, dir string) ([]string, error) {
 	files, _ := readImportcfg(c.importcfg)
-	major, minor := compilerRelease(toolPath)
-	line := fmt.Sprintf("go%d.%d", major, minor)
-	if httpLine != "" {
-		line = httpLine
-	}
 	res, err := httpweave.Weave(httpweave.Input{
-		Args: args, Files: c.files, Line: line, Race: c.race, Dir: dir,
+		Args: args, Files: c.files, Line: releaseLine(toolPath, httpLine), Race: c.race, Dir: dir,
 		Imports: func(p string) bool { _, ok := files[p]; return ok },
 	})
 	if err != nil {

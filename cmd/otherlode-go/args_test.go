@@ -47,3 +47,24 @@ func TestParseCompileSeesATrimpathBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestAMainIsTheTestMainByItsGeneratedFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		variant bool
+		want    bool
+	}{
+		{"generated test main", []string{"-p", "main", "/tmp/b001/_testmain.go"}, false, true},
+		{"test main under -cover", []string{"-p", "main", "/tmp/b001/covervars.go", "/tmp/b001/_testmain.cover.go"}, false, true},
+		{"test main among other files", []string{"-p", "main", "a.go", "/tmp/b001/_testmain.go"}, false, true},
+		{"a main whose path ends in .test", []string{"-p", "main", "main.go"}, false, false},
+		{"a package that is not main", []string{"-p", "example.com/x", "/tmp/b001/_testmain.go"}, false, false},
+		{"a test variant", []string{"-p", "main", "/tmp/b001/_testmain.go"}, true, false},
+		{"a file of another name", []string{"-p", "main", "/tmp/b001/testmain.go"}, false, false},
+	} {
+		if got := isTestMain(parseCompile(tc.args), tc.args, tc.variant); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
