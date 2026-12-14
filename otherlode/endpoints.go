@@ -1,5 +1,44 @@
 package otherlode
 
+import (
+	"strings"
+	"unsafe"
+)
+
+const (
+	httpModuleName = "net-http"
+	httpSlots      = 8192
+)
+
+// httpRecord and httpSeam must match the layout of the types that the woven
+// net/http holds.
+type httpRecord struct {
+	slot           int
+	verb           string
+	route          string
+	pattern        string
+	handlerKind    int
+	handler        string
+	handlerFile    string
+	registrant     string
+	registrantFile string
+}
+
+type httpSeam struct {
+	version int
+	reason  string
+	size    int
+	hits    unsafe.Pointer
+	read    func(from int) ([]httpRecord, int, string)
+}
+
+const (
+	seamOn = iota
+	seamFull
+	seamMuxGo121
+	seamFailed
+)
+
 type endpointLocation struct {
 	id                int32
 	verb              string
@@ -29,4 +68,180 @@ type frameworkMarker struct {
 	id      string
 	classes []string
 	seenAt  int64
+}
+
+type endpointState struct {
+	slot      int
+	records   []httpRecord
+	loc       endpointLocation
+	version   int
+	sent      int
+	baseline  uint64
+	firstSeen int64
+}
+
+type httpModule struct {
+	seam     *httpSeam
+	hits     []uint64
+	namer    *namer
+	from     int
+	bySlot   map[int]*endpointState
+	order    []*endpointState
+	disabled *disabledModule
+	sentOff  bool
+	index    func() map[string]map[string]string
+	indexed  bool
+}
+
+func newHTTPModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	m := &httpModule{seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, dirs: parseDirs(dirs)}, index: index}
+	if seam.reason == "" && seam.hits != nil && seam.size > 0 {
+		m.hits = unsafe.Slice((*uint64)(seam.hits), seam.size)
+	}
+	return m
+}
+
+func (m *httpModule) off() bool { return m.disabled != nil }
+
+func (m *httpModule) disable(now int64, kind uint64, reason string) {
+	if m.disabled == nil {
+		m.disabled = &disabledModule{module: httpModuleName, reason: reason, at: now, kind: kind}
+	}
+}
+
+// poll reads the records the woven net/http gained since the last poll.
+func (m *httpModule) poll(now int64) {
+	defer func() {
+		if p := recover(); p != nil {
+			m.disable(now, disabledAdviceFailed, "reading the routes of net/http failed: "+printable(toString(p)))
+		}
+	}()
+	if m.seam.reason != "" {
+		m.disable(now, disabledHookUnmatched, m.seam.reason)
+		return
+	}
+	if m.seam.read == nil {
+		m.disable(now, disabledAdviceFailed, "the net/http endpoint seam has no reader")
+		return
+	}
+	recs, state, detail := m.seam.read(m.from)
+	m.from += len(recs)
+	if len(recs) > 0 && !m.indexed {
+		m.namer.index, m.indexed = m.index(), true
+	}
+	touched := map[int]bool{}
+	for _, rec := range recs {
+		ep := m.bySlot[rec.slot]
+		if ep == nil {
+			ep = &endpointState{slot: rec.slot}
+			m.bySlot[rec.slot] = ep
+			m.order = append(m.order, ep)
+		}
+		ep.records = append(ep.records, rec)
+		touched[rec.slot] = true
+	}
+	for _, ep := range m.order {
+		if touched[ep.slot] {
+			ep.loc = m.location(ep)
+			ep.version++
+		}
+	}
+	switch state {
+	case seamFull:
+		m.disable(now, disabledTooManyRoutes, "no counter was left for the route "+printable(detail)+", so net/http counts no route")
+	case seamMuxGo121:
+		m.disable(now, disabledRoutesNotCount, "GODEBUG httpmuxgo121=1 makes net/http match routes by its Go 1.21 rules, which have no pattern to count")
+	case seamFailed:
+		m.disable(now, disabledAdviceFailed, "registering a route in net/http failed: "+printable(detail))
+	}
+}
+
+func (m *httpModule) location(ep *endpointState) endpointLocation {
+	first := ep.records[0]
+	loc := endpointLocation{id: int32(ep.slot), verb: first.verb, route: first.route, verbatim: first.pattern, framework: httpModuleName}
+	type answer struct{ class, method, descriptor string }
+	var handlers []answer
+	var registrants []string
+	ambiguous := false
+	for _, r := range ep.records {
+		if r.handlerKind == -1 {
+			ambiguous = true
+			continue
+		}
+		class, method, desc := m.namer.handler(r.handlerKind, r.handler, r.handlerFile)
+		a := answer{class, method, desc}
+		if !contains(handlers, a) {
+			handlers = append(handlers, a)
+		}
+		reg := m.namer.registrant(r.registrant, r.registrantFile)
+		if !contains(registrants, reg) {
+			registrants = append(registrants, reg)
+		}
+	}
+	classes := map[string]bool{}
+	for _, h := range handlers {
+		classes[h.class] = true
+	}
+	if ambiguous || len(classes) > 1 || len(registrants) > 1 {
+		return loc
+	}
+	if len(handlers) > 0 && handlers[0].class != "" {
+		loc.handlerClass = &handlers[0].class
+		if len(handlers) == 1 && handlers[0].method != "" {
+			loc.handlerMethod, loc.handlerDescriptor = &handlers[0].method, &handlers[0].descriptor
+		}
+	}
+	if len(registrants) == 1 && registrants[0] != "" {
+		loc.registrant = &registrants[0]
+	}
+	return loc
+}
+
+func contains[T comparable](s []T, v T) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *httpModule) pending() []*endpointState {
+	var out []*endpointState
+	for _, ep := range m.order {
+		if ep.sent < ep.version {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+func (m *httpModule) disabledPending() bool { return m.disabled != nil && !m.sentOff }
+
+func parseMarkers(table string, seenAt int64) []frameworkMarker {
+	var out []frameworkMarker
+	for _, line := range strings.Split(table, "\n") {
+		if id, classes, ok := strings.Cut(line, "\t"); ok && id != "" {
+			out = append(out, frameworkMarker{id: id, classes: strings.Split(classes, ","), seenAt: seenAt})
+		}
+	}
+	return out
+}
+
+func splitRules(raw string) []string {
+	var out []string
+	for _, s := range strings.Split(raw, ",") {
+		if s = strings.TrimRight(strings.TrimSpace(s), "/"); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (c *classState) methods() map[string]string {
+	out := make(map[string]string, len(c.probes))
+	for _, p := range c.probes {
+		out[p.Method] = p.Descriptor
+	}
+	return out
 }

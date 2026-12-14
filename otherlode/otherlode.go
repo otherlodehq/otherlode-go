@@ -17,7 +17,7 @@ import (
 
 const (
 	modulePath  = "go.otherlode.dev/go"
-	tableFormat = 1
+	tableFormat = 2
 )
 
 // tableEntry and linkedTable must match the layout of the table that
@@ -34,6 +34,9 @@ type linkedTable struct {
 	exclude string
 	scope   string
 	entries []tableEntry
+	http    func() unsafe.Pointer
+	markers string
+	dirs    string
 }
 
 var table linkedTable

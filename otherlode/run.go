@@ -60,6 +60,11 @@ type run struct {
 	acceptedSeq          int64
 	acceptedPending      int64
 
+	http        *httpModule
+	markers     []frameworkMarker
+	markersDone bool
+	include     []string
+	exclude     []string
 	maxProbes   int
 	maxDeltas   int
 	maxElements int
@@ -71,6 +76,7 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
+	r.include, r.exclude = splitRules(t.include), splitRules(t.exclude)
 	for _, e := range t.entries {
 		if e.manifest == nil || *e.manifest == "" {
 			r.skipped = append(r.skipped, skippedClass{className: e.path, reason: "package was not woven", skippedAt: started})
@@ -99,12 +105,36 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		}
 		r.addPackage(p, counters, started)
 	}
+	r.markers = parseMarkers(t.markers, started)
+	if t.http != nil {
+		if p := t.http(); p != nil {
+			mainPath := ""
+			if bi != nil {
+				mainPath = bi.Path
+			}
+			r.http = newHTTPModule((*httpSeam)(p), mainPath, t.dirs, r.classIndex)
+		}
+	}
 	scope := make([]string, len(t.entries))
 	for i, e := range t.entries {
 		scope[i] = e.path
 	}
 	r.setBuild(bi, scope, userHome())
 	return r
+}
+
+func (r *run) classIndex() map[string]map[string]string {
+	out := make(map[string]map[string]string, len(r.classes))
+	for _, c := range r.classes {
+		if m, ok := out[c.name]; ok {
+			for k, v := range c.methods() {
+				m[k] = v
+			}
+			continue
+		}
+		out[c.name] = c.methods()
+	}
+	return out
 }
 
 func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) {
@@ -216,7 +246,8 @@ func weight(c *classState) (bytes, elements int) {
 }
 
 func (r *run) baseBytes(skipped, deps bool) int {
-	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64, listed: true}
+	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64, listed: true,
+		include: r.include, exclude: r.exclude}
 	m.resource.manifestConfirmed = true
 	if skipped {
 		m.skipped = r.skipped
@@ -282,6 +313,9 @@ func toString(v any) string {
 func (r *run) flush() {
 	start := r.now()
 	r.flushStart = start
+	if r.http != nil {
+		r.http.poll(start)
+	}
 	pendingAtStart := r.pendingSince() != 0
 	hitsWerePending := r.hitsPendingSince != 0
 	allConfirmed, manifestOutage := true, false
@@ -312,42 +346,90 @@ func (r *run) flush() {
 	}
 }
 
+type endpointRef struct {
+	ep      *endpointState
+	version int
+	loc     endpointLocation
+}
+
 type chunk struct {
-	classes []*classState
-	skipped bool
-	deps    bool
+	classes  []*classState
+	skipped  bool
+	deps     bool
+	markers  bool
+	disabled bool
+	eps      []endpointRef
+}
+
+func (c chunk) lead() bool { return c.skipped || c.deps || c.markers || c.disabled }
+
+func (r *run) leadWeight(c chunk) (bytes, elements int) {
+	m := probeManifest{}
+	if c.markers {
+		m.markers = r.markers
+		for _, k := range r.markers {
+			elements += 1 + len(k.classes)
+		}
+	}
+	if c.disabled {
+		m.disabled = []disabledModule{*r.http.disabled}
+		elements++
+	}
+	if c.skipped {
+		elements += len(r.skipped)
+	}
+	if c.deps {
+		elements += r.leadElements
+	}
+	return len(m.marshal()) - len((&probeManifest{}).marshal()), elements
+}
+
+func (r *run) endpointWeight(loc endpointLocation) int {
+	m := probeManifest{endpoints: []endpointLocation{loc}}
+	return len(m.marshal()) - len((&probeManifest{}).marshal())
 }
 
 func (r *run) manifestChunks() []chunk {
 	var out []chunk
-	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0, deps: r.listing && !r.depsDone}
-	probes, size, elements := 0, r.baseBytes(cur.skipped, cur.deps), 1
-	if cur.skipped {
-		elements += len(r.skipped)
+	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0, deps: r.listing && !r.depsDone, markers: !r.markersDone && len(r.markers) > 0}
+	if r.http != nil {
+		cur.disabled = r.http.disabledPending()
 	}
-	if cur.deps {
-		elements += r.leadElements
+	leadBytes, leadElements := r.leadWeight(cur)
+	probes, size, elements := 0, r.baseBytes(cur.skipped, cur.deps)+leadBytes, 1+len(r.include)+len(r.exclude)+leadElements
+	next := func() {
+		out = append(out, cur)
+		cur, probes, size, elements = chunk{}, 0, r.baseBytes(false, false), 1+len(r.include)+len(r.exclude)
 	}
 	for _, c := range r.classes {
 		if c.confirmed {
 			continue
 		}
 		over := size+c.bytes > r.maxBytes || elements+c.elements > r.maxElements
-		if (len(cur.classes) > 0 && (over || probes+len(c.slots) > r.maxProbes)) || ((cur.skipped || cur.deps) && len(cur.classes) == 0 && over) {
-			out = append(out, cur)
-			cur, probes, size, elements = chunk{}, 0, r.baseBytes(false, false), 1
+		if (len(cur.classes) > 0 && (over || probes+len(c.slots) > r.maxProbes)) || (cur.lead() && len(cur.classes) == 0 && over) {
+			next()
 		}
 		cur.classes = append(cur.classes, c)
 		probes, size, elements = probes+len(c.slots), size+c.bytes, elements+c.elements
 	}
-	if len(cur.classes) > 0 || cur.skipped || cur.deps {
+	if r.http != nil {
+		for _, ep := range r.http.pending() {
+			w := r.endpointWeight(ep.loc)
+			if (len(cur.classes) > 0 || len(cur.eps) > 0 || cur.lead()) && (size+w > r.maxBytes || elements+1 > r.maxElements) {
+				next()
+			}
+			cur.eps = append(cur.eps, endpointRef{ep: ep, version: ep.version, loc: ep.loc})
+			size, elements = size+w, elements+1
+		}
+	}
+	if len(cur.classes) > 0 || len(cur.eps) > 0 || cur.lead() {
 		out = append(out, cur)
 	}
 	return out
 }
 
 func (r *run) sendManifest(ch chunk, start int64) error {
-	m := probeManifest{resource: r.res, listed: r.listed}
+	m := probeManifest{resource: r.res, listed: r.listed, include: r.include, exclude: r.exclude}
 	for _, c := range ch.classes {
 		m.classes = append(m.classes, c.location())
 		m.probes = append(m.probes, locations(c)...)
@@ -360,6 +442,15 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	}
 	if ch.deps {
 		m.dependencies, m.externals, m.nothing = r.deps, r.externals, r.nothing
+	}
+	if ch.markers {
+		m.markers = r.markers
+	}
+	if ch.disabled {
+		m.disabled = []disabledModule{*r.http.disabled}
+	}
+	for _, e := range ch.eps {
+		m.endpoints = append(m.endpoints, e.loc)
 	}
 	r.seq++
 	m.payloadSequence, m.countsPendingSince = r.seq, r.pendingSince()
@@ -375,6 +466,15 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	}
 	if ch.deps {
 		r.depsDone = true
+	}
+	if ch.markers {
+		r.markersDone = true
+	}
+	if ch.disabled {
+		r.http.sentOff = true
+	}
+	for _, e := range ch.eps {
+		e.ep.sent = e.version
 	}
 	if len(ch.classes) > 0 {
 		r.res.manifestConfirmed = true
@@ -401,10 +501,19 @@ type hit struct {
 	value uint64
 }
 
+type endpointHit struct {
+	ep    *endpointState
+	value uint64
+}
+
 type hitBatch struct {
 	deltas []probeDelta
 	hits   []hit
+	eps    []endpointDelta
+	epHits []endpointHit
 }
+
+func (b *hitBatch) size() int { return len(b.deltas) + len(b.eps) }
 
 func (r *run) hitBatches(start int64) []hitBatch {
 	var out []hitBatch
@@ -421,12 +530,32 @@ func (r *run) hitBatches(start int64) []hitBatch {
 			if c.firstSeen[i] == 0 && v > 0 {
 				c.firstSeen[i] = start
 			}
-			if len(cur.deltas) == r.maxDeltas {
+			if cur.size() == r.maxDeltas {
 				out = append(out, cur)
 				cur = hitBatch{}
 			}
 			cur.deltas = append(cur.deltas, probeDelta{classID: c.id, probeIndex: int32(i), kind: slotKind(p), firstSeenAt: c.firstSeen[i], hitsTotal: int64(v)})
 			cur.hits = append(cur.hits, hit{class: c, probe: i, value: v})
+		}
+	}
+	if r.http != nil && !r.http.off() {
+		for _, ep := range r.http.order {
+			if ep.sent == 0 || ep.slot <= 0 || ep.slot >= len(r.http.hits) {
+				continue
+			}
+			v := readCounter(r.http.hits, ep.slot)
+			if v <= ep.baseline {
+				continue
+			}
+			if ep.firstSeen == 0 {
+				ep.firstSeen = start
+			}
+			if cur.size() == r.maxDeltas {
+				out = append(out, cur)
+				cur = hitBatch{}
+			}
+			cur.eps = append(cur.eps, endpointDelta{id: int32(ep.slot), firstSeenAt: ep.firstSeen, hitsTotal: int64(v)})
+			cur.epHits = append(cur.epHits, endpointHit{ep: ep, value: v})
 		}
 	}
 	return append(out, cur)
@@ -449,9 +578,9 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 	batches := r.hitBatches(start)
 	hitsOK := true
 	for i, b := range batches {
-		hits := len(b.deltas) > 0
+		hits := b.size() > 0
 		complete := !hitsWerePending && i == len(batches)-1 && *allConfirmed
-		if err := r.sendDelta(b.deltas, complete); err != nil {
+		if err := r.sendDelta(b.deltas, b.eps, complete); err != nil {
 			if hits {
 				hitsOK = false
 			}
@@ -462,6 +591,9 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 		}
 		for _, h := range b.hits {
 			h.class.baseline[h.probe] = h.value
+		}
+		for _, h := range b.epHits {
+			h.ep.baseline = h.value
 		}
 	}
 	if !hitsOK {
@@ -476,11 +608,11 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 	return false
 }
 
-func (r *run) heartbeat(complete bool) error { return r.sendDelta(nil, complete) }
+func (r *run) heartbeat(complete bool) error { return r.sendDelta(nil, nil, complete) }
 
-func (r *run) sendDelta(deltas []probeDelta, complete bool) error {
+func (r *run) sendDelta(deltas []probeDelta, eps []endpointDelta, complete bool) error {
 	r.seq++
-	b := deltaBatch{resource: r.res, deltas: deltas, payloadSequence: r.seq, countsPendingSince: r.pendingSince(), flushComplete: complete}
+	b := deltaBatch{resource: r.res, deltas: deltas, endpointDeltas: eps, payloadSequence: r.seq, countsPendingSince: r.pendingSince(), flushComplete: complete}
 	if err := r.send(deltaPath, b.marshal()); err != nil {
 		return err
 	}
