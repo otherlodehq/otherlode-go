@@ -129,6 +129,16 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		}
 		r.addPackage(p, counters, started)
 	}
+	r.callees = nil
+	for _, p := range decoded {
+		if p != nil {
+			for _, c := range p.Classes {
+				for i := range c.Probes {
+					c.Probes[i].Edges = nil
+				}
+			}
+		}
+	}
 	r.markers = parseMarkers(t.markers, started)
 	if t.http != nil {
 		if p := t.http(); p != nil {

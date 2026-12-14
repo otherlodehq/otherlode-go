@@ -681,3 +681,41 @@ func TestATestRunsFinalFlushPassesTheCollector(t *testing.T) {
 		t.Errorf("final batch %v", final)
 	}
 }
+
+func TestCallEdgesPassTheCollector(t *testing.T) {
+	s := runFixture(t, "branches", "example.com/branches", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	const class = "example.com/branches/main.go"
+	callees := map[string][]string{}
+	for _, p := range m.GetProbes() {
+		if p.GetKind() != pb.ProbeKind_METHOD {
+			if len(p.GetCalls()) != 0 {
+				t.Errorf("branch probe %d carries edges", p.GetProbeIndex())
+			}
+			continue
+		}
+		for _, e := range p.GetCalls() {
+			if e.GetClassName() != class || e.GetVirtual() || e.GetKind() != pb.CallEdgeKind_CALL || e.Guard != nil || e.GetImplementedInterface() != "" || e.GetCapturedCount() != 0 {
+				t.Errorf("%s has edge %v", p.GetMethodName(), e)
+			}
+			callees[p.GetMethodName()] = append(callees[p.GetMethodName()], e.GetMethodName()+" "+e.GetMethodDescriptor())
+		}
+	}
+	want := map[string][]string{
+		"load": {"step func(string) (int, error)"},
+		"main": {"classify func(int) string", "sum func([]int) int", "pick func(chan int, chan int) int", "load func(string) (int, error)", "sniff func(string) bool"},
+	}
+	for method, w := range want {
+		got := callees[method]
+		slices.Sort(got)
+		slices.Sort(w)
+		if !slices.Equal(got, w) {
+			t.Errorf("%s: edges %q, want %q", method, got, w)
+		}
+	}
+}

@@ -233,6 +233,9 @@ func TestNewRunSendsEdgesBetweenTheTablesPackages(t *testing.T) {
 	}}
 	sink := &fakeSink{}
 	r := newRun(tbl, resource{}, sink.send, func() int64 { return 7 }, func(string) {}, nil)
+	if r.callees != nil || len(r.classes[0].probes[0].Edges) != 0 {
+		t.Fatal("the run keeps the unresolved edges or the index after it has resolved them")
+	}
 	got := sentEdges(t, r, sink)
 	if want := []string{"CALL example.com/b/b.go F func()"}; !slices.Equal(got["run"], want) {
 		t.Fatalf("got %q, want %q", got["run"], want)
