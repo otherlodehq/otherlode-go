@@ -49,12 +49,12 @@ Decided in the review of the first build. The advisor's approval in Luke's place
 | Largest class by bytes | `go/types.Checker`, 790,893 B (4.7%) | `internal/store.Store`, 809,314 B (4.8%) |
 | Largest class by elements | 17,300 (17.3%) | 11,760 (11.8%) |
 | **Format 8, with interfaces and conversions** | | |
-| Edges sent (interface edges, fallback, widened, conversion) | 103,658 (2,260, 136, 845, 68,723) | 6,031 (89, 0, 5, 1,392) |
-| Encoded manifests, with vs without the method-set, interface and converted-type tables | 8.37 MB vs 8.02 MB (+4.4%) | 2.23 MB vs 2.02 MB (+10.4%) |
-| Run start (in process) | 334 ms | 45 ms |
-| Allocated during run start (in-process upper bound, not peak heap) | 384 MiB | 82 MiB |
-| Largest class by bytes | `go/types.Checker`, 1,226,335 B (7.3%) | `internal/store.Store`, 810,679 B (4.8%) |
-| Largest class by elements | 26,063 (26.1%) | 11,775 (11.8%) |
-| Never-hit-capable methods with a caller from conversions alone | 1,979 | 45 |
+| Edges sent (interface edges, fallback, widened, conversion) | 117,342 (2,260, 136, 14,529, 68,723) | 6,220 (89, 0, 194, 1,392) |
+| Encoded manifests, with vs without the method-set, interface and converted-type tables | 8.37 MB vs 8.02 MB (+4.4%) | 2.24 MB vs 2.04 MB (+9.8%) |
+| Run start (in process) | 350 ms | 49 ms |
+| Allocated during run start (in-process upper bound, not peak heap) | 398 MiB | 83 MiB |
+| Largest class by bytes | `go/types.Checker`, 1,226,335 B (7.3%) | `internal/store.Store`, 812,173 B (4.8%) |
+| Largest class by elements | 26,063 (26.1%) | 11,793 (11.8%) |
+| Never-hit-capable methods with a caller from conversions alone | 1,663 | 33 |
 
   A real binary, otherlode-collector with 9 woven packages, grows by 16,304 bytes (0.11%) for its edges. No class in either set reaches the oversize fallback.
