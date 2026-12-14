@@ -176,10 +176,6 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 
 var httpLine, exitLine string
 
-// isTestMain reports whether a compile is the go command's generated test
-// main, which holds _testmain.go, or _testmain.cover.go under -cover. A
-// file whose name starts with an underscore is never part of a package, so
-// no other main holds one.
 func isTestMain(c compileCfg, args []string, variant bool) bool {
 	if c.pkg != "main" || variant {
 		return false
@@ -190,8 +186,6 @@ func isTestMain(c compileCfg, args []string, variant bool) bool {
 	})
 }
 
-// releaseLine returns the release line of the compiler, such as "go1.27",
-// or override when it is set.
 func releaseLine(toolPath, override string) string {
 	if override != "" {
 		return override

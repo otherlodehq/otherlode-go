@@ -307,8 +307,6 @@ func (r *run) loop(interval time.Duration) {
 	}
 }
 
-// exitHook asks the loop for the final flush and waits for it, at most
-// r.finalWait. It prints nothing and never panics.
 func (r *run) exitHook() {
 	defer func() { recover() }()
 	wait := time.NewTimer(r.finalWait)
@@ -331,9 +329,6 @@ func (r *run) safeFinalFlush(done chan struct{}) {
 	r.finalFlush()
 }
 
-// finalFlush sends what a flush sends, each payload once and silently, and
-// stops at the first failure. The empty final_flush batch that ends it
-// claims the flush complete, since every batch before it was confirmed.
 func (r *run) finalFlush() {
 	if r.once != nil {
 		r.send = r.once

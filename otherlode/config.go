@@ -33,8 +33,6 @@ type config struct {
 	refusal          string
 }
 
-// loadConfig reads the settings. testPkg is the import path of the package
-// a test binary tests, and is empty in any other binary.
 func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(string)) config {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	c := config{

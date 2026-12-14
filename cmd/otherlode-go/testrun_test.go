@@ -48,9 +48,6 @@ func testrunDir(t *testing.T) string {
 	return trDir
 }
 
-// trBuild builds a package of the testrun fixture with the tool and returns
-// the binary and what the build printed. It builds once per tool and
-// argument list.
 func trBuild(t *testing.T, tool, sub string, args ...string) (string, string) {
 	t.Helper()
 	dir := testrunDir(t)
