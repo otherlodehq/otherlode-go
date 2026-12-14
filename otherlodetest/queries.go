@@ -17,6 +17,17 @@ const (
 	RoleCase    Role = "case"
 	RoleDefault Role = "default"
 	RoleLoop    Role = "loop"
+	RoleUnknown Role = "unknown"
+)
+
+// Routine says why an outcome is expected and never worth reporting alone.
+type Routine string
+
+// The routine kinds of an outcome. An outcome with no kind has an empty Routine.
+const (
+	RoutineErrorReturn Routine = "error-return"
+	RoutineThrowOnly   Routine = "throw-only"
+	RoutineUnknown     Routine = "unknown"
 )
 
 // Branch describes one counted outcome of a branch site. Line is the line of
@@ -28,7 +39,7 @@ type Branch struct {
 	Label     string
 	Condition string
 	Key       string
-	Routine   string
+	Routine   Routine
 }
 
 // Endpoint describes a route the run declared. Verb is "*" for a pattern
@@ -65,6 +76,9 @@ func (k *Kit) lock() (*model, error) {
 
 func (m *model) skipFor(class string) (string, bool) {
 	for _, s := range m.skipped {
+		if strings.HasPrefix(s.reason, "function ") {
+			continue
+		}
 		if s.class == class {
 			return s.reason, true
 		}
@@ -181,8 +195,7 @@ func (k *Kit) Branches(class, method string) ([]Branch, error) {
 }
 
 // BranchCount returns how many times one outcome of a function ran. The
-// outcome is named by the line of its site, its role and its label. A
-// routine outcome has no count.
+// outcome is named by the line of its site, its role and its label.
 func (k *Kit) BranchCount(class, method string, line int, role Role, label string) (int64, error) {
 	m, err := k.lock()
 	if err != nil {

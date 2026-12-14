@@ -5,6 +5,10 @@ const RoleDefault Role = "default"
 const RoleElse Role = "else"
 const RoleLoop Role = "loop"
 const RoleThen Role = "then"
+const RoleUnknown Role = "unknown"
+const RoutineErrorReturn Routine = "error-return"
+const RoutineThrowOnly Routine = "throw-only"
+const RoutineUnknown Routine = "unknown"
 field AmbiguousProbeError.Class string
 field AmbiguousProbeError.Count int
 field AmbiguousProbeError.Method string
@@ -13,7 +17,7 @@ field Branch.Key string
 field Branch.Label string
 field Branch.Line int
 field Branch.Role Role
-field Branch.Routine string
+field Branch.Routine Routine
 field DisabledModule.Module string
 field DisabledModule.Reason string
 field Endpoint.HandlerClass string
@@ -73,6 +77,7 @@ type NotCountedError struct
 type NotCountedKind string
 type RejectedPayloadError struct
 type Role string
+type Routine string
 type SkippedClass struct
 type TimeoutError struct
 type UnknownEndpointError struct

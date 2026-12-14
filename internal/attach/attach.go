@@ -1,5 +1,4 @@
-// Package attach is the seam between the runtime and the testkit. The
-// runtime registers itself here at init, and the testkit reads it back.
+// Package attach holds the runtime the testkit attaches to, or the reason there is none.
 package attach
 
 import "sync"
@@ -10,7 +9,7 @@ const (
 	DeltaPath    = "/v1/otherlode/deltas"
 )
 
-// FuzzWorker is the reason the runtime gives for staying off in a fuzz worker.
+// FuzzWorker is the off reason for a fuzz worker process.
 const FuzzWorker = "this process is a fuzz worker, where the agent stays off"
 
 // Sink receives one encoded payload and the path the runtime would send it to.

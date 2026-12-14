@@ -26,9 +26,9 @@ import (
 func TestMain(m *testing.M) { otherlodetest.Main(m) }
 ```
 
-`Main` attaches, runs the tests and exits with their result. If the runtime is off, it prints why and exits with status 1 without running a test. In a fuzz worker it only runs the tests, since the runtime stays off there. To decide for yourself, call `otherlodetest.Attach()`. It returns the `*Kit` and an error, and a second call returns the first call's result. `otherlodetest.Current(t)` returns the attached `*Kit` or fails the test.
+`Main` attaches, runs the tests and exits with their result. If the runtime is off, it prints why and exits with status 1 without running a test. In a fuzz worker the runtime stays off, so `Main` only runs the tests and every query returns `*NotAttachedError`. `Current(t)` fails with a message that says the process is a fuzz worker. Put queries in tests, not in fuzz targets: a target that queries fails on its first input in a worker, and `go test -fuzz` records that input as a crasher. To decide for yourself, call `otherlodetest.Attach()`. It returns the `*Kit` and an error, and a second call returns the first call's result. `otherlodetest.Current(t)` returns the attached `*Kit` or fails the test.
 
-From the attach on, the testkit is the runtime's only destination. The agent sends nothing more to `OTHERLODE_EXPORT_URL`, so a binary that attaches doesn't report to the server. When you attach, the runtime gives the testkit its whole manifest and every count so far, so a function that ran before the attach reads the same as one that ran after.
+From the attach on, the testkit is the runtime's only destination. The agent sends nothing more to `OTHERLODE_EXPORT_URL`. A flush before the attach can already have reached it, and that run then never sends its final report. Unset `OTHERLODE_EXPORT_URL` to be sure nothing is sent. When you attach, the runtime gives the testkit its whole manifest and every count so far, so a function that ran before the attach reads the same as one that ran after.
 
 ## Assert on a count
 

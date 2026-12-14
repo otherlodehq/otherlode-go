@@ -86,7 +86,7 @@ func TestTestkitAssertsExactCountsAndSendsNothingToTheNetwork(t *testing.T) {
 		w.WriteHeader(202)
 	}))
 	defer srv.Close()
-	res := runBin(t, bin, tkEnv(srv.URL), "-test.v", "-test.count=1")
+	res := runBin(t, bin, append(tkEnv(srv.URL), "OTHERLODE_FLUSH_INTERVAL_SECONDS=300"), "-test.v", "-test.count=1")
 	if res.code != 0 {
 		t.Fatalf("exit %d\n%s", res.code, res.out)
 	}

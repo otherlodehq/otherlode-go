@@ -208,3 +208,22 @@ func TestTheRuntimeRegistersItselfWithTheSeam(t *testing.T) {
 		t.Fatalf("runtime %v, reason %q", rt, why)
 	}
 }
+
+func TestAFlushCutOffByTheAttachPrintsNothing(t *testing.T) {
+	network, clock := &fakeSink{}, int64(1000)
+	r, counters := finalRun(t, network, &clock)
+	counters[0][0] = 1
+	var warned []string
+	r.warn = func(s string) { warned = append(warned, s) }
+	stopped := &sendError{msg: "sending stopped"}
+	r.stopSending = func() {
+		network.fail = []error{stopped, stopped, stopped}
+		r.safeFlush()
+	}
+	if err := r.attach((&fakeSink{}).send); err != nil {
+		t.Fatal(err)
+	}
+	if len(warned) != 0 {
+		t.Fatalf("warnings %q", warned)
+	}
+}

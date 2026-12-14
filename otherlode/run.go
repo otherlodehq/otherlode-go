@@ -48,6 +48,7 @@ type run struct {
 	once        func(path string, body []byte) error
 	stopSending func()
 	exiting     atomic.Bool
+	attached    atomic.Bool
 	quiet       bool
 	final       chan chan struct{}
 	finalWait   time.Duration
@@ -721,7 +722,7 @@ func (r *run) sendBatch(deltas []probeDelta, eps []endpointDelta, complete, fina
 }
 
 func (r *run) deliveryWarn(s string) {
-	if !r.quiet && !r.exiting.Load() {
+	if !r.quiet && !r.exiting.Load() && !r.attached.Load() {
 		r.warn(s)
 	}
 }

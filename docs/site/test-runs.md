@@ -39,7 +39,7 @@ OTHERLODE_INCLUDE_PACKAGES=example.com/shop otherlode-go test -c -o shop.bin ./s
 
 A cached result sends nothing, because the go command doesn't run the binary. A scheduled test run passes `-count=1`, so each run executes and reports.
 
-A test that imports [`otherlodetest`](testkit) links the runtime without the blank import. When it attaches, the binary stops reporting to `OTHERLODE_EXPORT_URL`, so it sends no test run to the server.
+A test that imports [`otherlodetest`](testkit) links the runtime without the blank import. From the attach on, the binary sends nothing to `OTHERLODE_EXPORT_URL`. A payload sent before the attach reaches it, and that run then never ends cleanly there.
 
 ## What the agent decides for a test binary
 

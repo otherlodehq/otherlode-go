@@ -46,7 +46,7 @@ type outcome struct {
 	role      Role
 	label     string
 	condition string
-	routine   string
+	routine   Routine
 }
 
 type endpointInfo struct {
@@ -169,19 +169,19 @@ func roleName(r uint64) Role {
 	case roleLoopBody:
 		return RoleLoop
 	}
-	return Role("role " + strconv.FormatUint(r, 10))
+	return RoleUnknown
 }
 
-func routineName(o *wiredec.Message) string {
+func routineName(o *wiredec.Message) Routine {
 	switch o.Uint(7) {
 	case routineThrowOnly:
-		return "throw-only"
+		return RoutineThrowOnly
 	case routineErrorReturn:
-		return "error-return"
+		return RoutineErrorReturn
 	case 0:
 		return ""
 	}
-	return "routine " + strconv.FormatUint(o.Uint(7), 10)
+	return RoutineUnknown
 }
 
 func parts(ps []*wiredec.Message) string {

@@ -63,8 +63,6 @@ const (
 )
 
 // NotCountedError means the run declares the probe and has no counter for it.
-// A count of zero would read as code that never ran, so the testkit refuses to
-// give one.
 type NotCountedError struct {
 	Subject string
 	Kind    NotCountedKind

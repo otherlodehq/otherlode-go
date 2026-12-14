@@ -13,6 +13,7 @@ func (c control) Attach(sink attach.Sink) error { return c.r.attach(sink) }
 func (c control) Flush() error { return c.r.flushNow() }
 
 func (r *run) attach(sink func(string, []byte) error) error {
+	r.attached.Store(true)
 	if r.stopSending != nil {
 		r.stopSending()
 	}

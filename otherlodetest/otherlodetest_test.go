@@ -417,3 +417,42 @@ func TestSkippedClassesAreListedByName(t *testing.T) {
 		t.Fatalf("SkippedClasses = %+v, %v", got, err)
 	}
 }
+
+func TestAFileWhoseOnlyFunctionHasNoBodyStillAnswersUnknownForAnotherName(t *testing.T) {
+	k := kitWith(t, manifest(withSkipped("example.com/asm/asm.go", "function native has no Go body")), batch(1, true))
+	var nc *NotCountedError
+	if _, err := k.HitCount("example.com/asm/asm.go", "native"); !errors.As(err, &nc) {
+		t.Errorf("the bodyless function: %v", err)
+	}
+	if _, err := k.HitCount("example.com/asm/asm.go", "Typo"); !errors.As(err, new(*UnknownProbeError)) {
+		t.Errorf("another name: %v", err)
+	}
+}
+
+func TestBranchValuesAreExportedConstants(t *testing.T) {
+	if roleName(roleTaken) != RoleElse || roleName(99) != RoleUnknown {
+		t.Errorf("roles %q %q", roleName(roleTaken), roleName(99))
+	}
+	m := kitWith(t, manifest(withProbes(methodProbe(1, 0, shopType, "M", site(5, "x", outcomeMsg(0, 2, routineErrorReturn), outcomeMsg(1, 2, routineThrowOnly), outcomeMsg(2, 2, 9))),
+		branchProbe(1, 1, shopType, "M", 5, 0), branchProbe(1, 2, shopType, "M", 5, 1), branchProbe(1, 3, shopType, "M", 5, 2))), batch(1, true))
+	bs, err := m.Branches(shopType, "M")
+	if err != nil || len(bs) != 3 || bs[0].Routine != RoutineErrorReturn || bs[1].Routine != RoutineThrowOnly || bs[2].Routine != RoutineUnknown {
+		t.Errorf("Branches = %+v, %v", bs, err)
+	}
+}
+
+func TestCurrentInAFuzzWorkerSaysSoInItsFailure(t *testing.T) {
+	attachMu.Lock()
+	oldK, oldErr := attached, attachErr
+	attached, attachErr = nil, &NotAttachedError{Reason: attach.FuzzWorker}
+	attachMu.Unlock()
+	defer func() {
+		attachMu.Lock()
+		attached, attachErr = oldK, oldErr
+		attachMu.Unlock()
+	}()
+	r := &recorder{}
+	if Current(r); !strings.Contains(r.failed, "fuzz worker") {
+		t.Fatalf("failure %q", r.failed)
+	}
+}
