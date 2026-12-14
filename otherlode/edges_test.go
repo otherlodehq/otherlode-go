@@ -148,6 +148,7 @@ func TestAnInterfaceEdgeIsVirtualAndNeedsNoProbe(t *testing.T) {
 		call(manifest.FormInterface, "example.com/b.I", "Do", "func() error", 0),
 		call(manifest.FormInterface, "io.Reader", "Read", "func([]byte) (int, error)", 1))))
 	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	b.Interfaces = []manifest.Interface{{Class: "example.com/b.I", Methods: []manifest.InterfaceMethod{{Name: "Do", Sig: msig(nil, "error"), Descriptor: "func() error"}}}}
 	r, sink := linked(t, a, b)
 	got := sentEdges(t, r, sink)
 	if want := []string{"CALL example.com/b.I Do func() error virtual"}; !slices.Equal(got["run"], want) {

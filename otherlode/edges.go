@@ -1,7 +1,10 @@
 package otherlode
 
 import (
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.otherlode.dev/go/internal/manifest"
 )
@@ -20,6 +23,13 @@ type edgeStats struct {
 	unnamed    int
 	unresolved int
 	dropped    int
+	// fallback counts the direct edges that stand in for an interface edge
+	// whose descriptor an implementer's probe does not share.
+	fallback int
+	// widened counts the direct edges an unnamed callee gives.
+	widened int
+	// converted counts the creation edges that converted types give.
+	converted int
 }
 
 type calleeInfo struct {
@@ -27,16 +37,43 @@ type calleeInfo struct {
 	arity      int
 }
 
+type body struct{ class, method, descriptor string }
+
+type ifaceMethod struct{ name, sig, descriptor string }
+
+type ifaceKey struct{ iface, method string }
+
+type typeRec struct {
+	class   string
+	methods []manifest.Method
+	reach   []string
+}
+
+type declaredMethod struct {
+	body
+	sig string
+}
+
 type calleeIndex struct {
 	indexed  map[*manifest.Package]bool
+	pkgs     []*manifest.Package
 	woven    map[string]bool
+	converts map[string]bool
 	methods  map[string]map[string]calleeInfo
 	funcs    map[string]map[string]string
 	bodyless map[string]bool
+
+	dirty     bool
+	ifaces    map[string][]ifaceMethod
+	listed    map[string]map[string]bool
+	fallback  map[ifaceKey][]body
+	declared  map[string][]declaredMethod
+	typeByCls map[string]*typeRec
+	targets   map[string][]body
 }
 
 func newCalleeIndex() *calleeIndex {
-	return &calleeIndex{indexed: map[*manifest.Package]bool{}, woven: map[string]bool{}, methods: map[string]map[string]calleeInfo{},
+	return &calleeIndex{indexed: map[*manifest.Package]bool{}, woven: map[string]bool{}, converts: map[string]bool{}, methods: map[string]map[string]calleeInfo{},
 		funcs: map[string]map[string]string{}, bodyless: map[string]bool{}}
 }
 
@@ -48,7 +85,10 @@ func (x *calleeIndex) add(p *manifest.Package) {
 	if p.Skip != "" {
 		return
 	}
+	x.dirty = true
+	x.pkgs = append(x.pkgs, p)
 	x.woven[p.Path] = true
+	x.converts[p.Path] = p.ConvertsTypeParams
 	for _, c := range p.Classes {
 		m := x.methods[c.Name]
 		if m == nil {
@@ -78,24 +118,223 @@ func (x *calleeIndex) add(p *manifest.Package) {
 	}
 }
 
-func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats) (wireEdge, bool) {
-	out := wireEdge{creates: e.Kind == manifest.EdgeCreates, method: e.Name}
+// link works out, across every indexed package, which in-scope types
+// implement which in-scope interfaces.
+func (x *calleeIndex) link() {
+	if !x.dirty {
+		return
+	}
+	x.dirty = false
+	x.ifaces = map[string][]ifaceMethod{}
+	x.listed = map[string]map[string]bool{}
+	x.fallback = map[ifaceKey][]body{}
+	x.declared = map[string][]declaredMethod{}
+	x.typeByCls = map[string]*typeRec{}
+	x.targets = map[string][]body{}
+
+	var types []*typeRec
+	byName := map[string][]*typeRec{}
+	for _, p := range x.pkgs {
+		for i := range p.Types {
+			t := &typeRec{class: p.Types[i].Class, methods: p.Types[i].Methods, reach: p.Types[i].Reach}
+			types = append(types, t)
+			if t.class != "" {
+				x.typeByCls[t.class] = t
+			}
+			seen := map[string]bool{}
+			for _, m := range t.methods {
+				if !seen[m.Name] {
+					seen[m.Name] = true
+					byName[m.Name] = append(byName[m.Name], t)
+				}
+				if t.class != "" && m.Decl == t.class {
+					if info, ok := x.methods[t.class][m.Name]; ok {
+						x.declared[m.Name] = append(x.declared[m.Name], declaredMethod{body{t.class, m.Name, info.descriptor}, m.Sig})
+					}
+				}
+			}
+		}
+		for _, in := range p.Interfaces {
+			if _, dup := x.ifaces[in.Class]; dup || len(in.Methods) == 0 || !x.woven[ownerPackage(in.Class)] {
+				continue
+			}
+			ms := make([]ifaceMethod, len(in.Methods))
+			for i, m := range in.Methods {
+				ms[i] = ifaceMethod{m.Name, m.Sig, m.Descriptor}
+			}
+			x.ifaces[in.Class] = ms
+		}
+	}
+	listed := map[string]map[string]bool{}
+	list := func(class, iface string) {
+		s := listed[class]
+		if s == nil {
+			s = map[string]bool{}
+			listed[class] = s
+		}
+		s[iface] = true
+	}
+	hit := func(iface string, m ifaceMethod, b body) {
+		list(b.class, iface)
+		if b.descriptor != m.descriptor {
+			k := ifaceKey{iface, m.name}
+			if !slices.Contains(x.fallback[k], b) {
+				x.fallback[k] = append(x.fallback[k], b)
+			}
+		}
+	}
+	for iface, ms := range x.ifaces {
+		rarest := ms[0]
+		for _, m := range ms[1:] {
+			if len(byName[m.name]) < len(byName[rarest.name]) {
+				rarest = m
+			}
+		}
+		for _, t := range byName[rarest.name] {
+			entries := make([]*manifest.Method, len(ms))
+			ok := true
+			for i, m := range ms {
+				for j := range t.methods {
+					if t.methods[j].Name == m.name && manifest.SigMatch(m.sig, t.methods[j].Sig) {
+						entries[i] = &t.methods[j]
+						break
+					}
+				}
+				if entries[i] == nil {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				continue
+			}
+			for i, m := range ms {
+				switch e := entries[i]; e.Decl {
+				case "":
+				case manifest.DynamicDecl:
+					for _, d := range x.declared[m.name] {
+						if manifest.SigMatch(m.sig, d.sig) {
+							hit(iface, m, d.body)
+						}
+					}
+				default:
+					if info, ok := x.methods[e.Decl][e.Name]; ok {
+						hit(iface, m, body{e.Decl, e.Name, info.descriptor})
+					}
+				}
+			}
+		}
+	}
+	x.listed = listed
+	for _, bs := range x.fallback {
+		slices.SortFunc(bs, func(a, b body) int {
+			return strings.Compare(a.class+"\x00"+a.method, b.class+"\x00"+b.method)
+		})
+	}
+}
+
+func (x *calleeIndex) interfaceNames(class string) []string {
+	s := x.listed[class]
+	if len(s) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s))
+	for n := range s {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func exported(name string) bool {
+	r, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(r)
+}
+
+// converted returns the bodies a value of the class reaches by reflection or
+// an interface: every exported method of its type and of the types its
+// fields and elements hold, transitively.
+func (x *calleeIndex) converted(class string) []body {
+	if out, ok := x.targets[class]; ok {
+		return out
+	}
+	var out []body
+	seen := map[string]bool{}
+	have := map[body]bool{}
+	queue := []string{class}
+	for len(queue) > 0 {
+		c := queue[0]
+		queue = queue[1:]
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		t := x.typeByCls[c]
+		if t == nil {
+			continue
+		}
+		for _, m := range t.methods {
+			if m.Decl == "" || m.Decl == manifest.DynamicDecl || !exported(m.Name) {
+				continue
+			}
+			if info, ok := x.methods[m.Decl][m.Name]; ok {
+				if b := (body{m.Decl, m.Name, info.descriptor}); !have[b] {
+					have[b] = true
+					out = append(out, b)
+				}
+			}
+		}
+		queue = append(queue, t.reach...)
+	}
+	x.targets[class] = out
+	return out
+}
+
+func (x *calleeIndex) convertsViaPackage(path string) bool {
+	if !x.woven[path] {
+		return true
+	}
+	return x.converts[path]
+}
+
+func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats, out *[]wireEdge) {
+	x.link()
+	edge := wireEdge{creates: e.Kind == manifest.EdgeCreates, method: e.Name}
 	switch e.Form {
 	case manifest.FormUnnamed:
 		st.unnamed++
-		return out, false
+		for _, d := range x.declared[e.Name] {
+			if manifest.SigMatch(e.Sig, d.sig) {
+				w := edge
+				w.class, w.descriptor = d.class, d.descriptor
+				*out = append(*out, w)
+				st.widened++
+			}
+		}
+		return
 	case manifest.FormInterface:
 		if !x.woven[ownerPackage(e.Owner)] {
 			st.outside++
-			return out, false
+			return
 		}
-		out.class, out.descriptor, out.virtual = e.Owner, e.Descriptor, true
-		st.sent++
-		return out, true
+		if _, ok := x.ifaces[e.Owner]; !ok {
+			st.unresolved++
+			return
+		}
+		w := edge
+		w.class, w.descriptor, w.virtual = e.Owner, e.Descriptor, true
+		*out = append(*out, w)
+		for _, b := range x.fallback[ifaceKey{e.Owner, e.Name}] {
+			w := edge
+			w.class, w.method, w.descriptor = b.class, b.method, b.descriptor
+			*out = append(*out, w)
+			st.fallback++
+		}
+		return
 	case manifest.FormFunction:
 		if !x.woven[e.Owner] {
 			st.outside++
-			return out, false
+			return
 		}
 		class, ok := x.funcs[e.Owner][e.Name]
 		if !ok {
@@ -104,17 +343,17 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats) (wireEdge, bool) {
 			} else {
 				st.unresolved++
 			}
-			return out, false
+			return
 		}
-		out.class = class
+		edge.class = class
 	default:
 		if !x.woven[ownerPackage(e.Owner)] {
 			st.outside++
-			return out, false
+			return
 		}
-		out.class = e.Owner
+		edge.class = e.Owner
 	}
-	info, ok := x.methods[out.class][e.Name]
+	info, ok := x.methods[edge.class][e.Name]
 	switch {
 	case !ok:
 		if x.bodyless["m\x00"+e.Owner+"\x00"+e.Name] {
@@ -122,14 +361,12 @@ func (x *calleeIndex) resolve(e manifest.Edge, st *edgeStats) (wireEdge, bool) {
 		} else {
 			st.unresolved++
 		}
-		return out, false
 	case info.descriptor == e.Descriptor, e.Generic && info.arity == e.Arity:
-		out.descriptor = info.descriptor
-		st.sent++
-		return out, true
+		edge.descriptor = info.descriptor
+		*out = append(*out, edge)
+	default:
+		st.unresolved++
 	}
-	st.unresolved++
-	return out, false
 }
 
 func ownerPackage(class string) string {
@@ -154,16 +391,35 @@ func (r *run) indexPackages(ps []*manifest.Package) {
 }
 
 func (r *run) resolveEdges(p manifest.Probe) []wireEdge {
-	if len(p.Edges) == 0 {
+	if len(p.Edges) == 0 && len(p.Converted) == 0 {
 		return nil
+	}
+	r.callees.link()
+	var all []wireEdge
+	for _, e := range p.Edges {
+		r.callees.resolve(e, &r.edges, &all)
+	}
+	converted := len(all)
+	for _, c := range p.Converted {
+		if c.Via != "" && !r.callees.convertsViaPackage(c.Via) {
+			continue
+		}
+		for _, b := range r.callees.converted(c.Type) {
+			all = append(all, wireEdge{class: b.class, method: b.method, descriptor: b.descriptor, creates: true})
+		}
 	}
 	var out []wireEdge
 	seen := map[wireEdge]bool{}
-	for _, e := range p.Edges {
-		if w, ok := r.callees.resolve(e, &r.edges); ok && !seen[w] {
-			seen[w] = true
-			out = append(out, w)
+	for i, w := range all {
+		if seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+		if i >= converted {
+			r.edges.converted++
 		}
 	}
+	r.edges.sent += len(out)
 	return out
 }

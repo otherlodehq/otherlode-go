@@ -29,6 +29,7 @@ type classState struct {
 	kind       manifest.Kind
 	packages   []manifest.GoPackage
 	probes     []manifest.Probe
+	interfaces []string
 	edges      [][]wireEdge
 	references []string
 	slots      []slot
@@ -138,9 +139,10 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		if p != nil {
 			for _, c := range p.Classes {
 				for i := range c.Probes {
-					c.Probes[i].Edges = nil
+					c.Probes[i].Edges, c.Probes[i].Converted = nil, nil
 				}
 			}
+			p.Types, p.Interfaces = nil, nil
 		}
 	}
 	r.markers = parseMarkers(t.markers, started)
@@ -189,6 +191,8 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			slots:      layout(c.Probes),
 			counters:   counters,
 		}
+		r.callees.link()
+		cs.interfaces = r.callees.interfaceNames(c.Name)
 		sentBefore := r.edges.sent
 		for _, pr := range c.Probes {
 			cs.edges = append(cs.edges, r.resolveEdges(pr))
@@ -226,7 +230,7 @@ func (c *classState) classReferences() classRefs {
 }
 
 func (c *classState) location() classLocation {
-	l := classLocation{classID: c.id, sourceFile: c.source, packages: c.packages}
+	l := classLocation{classID: c.id, sourceFile: c.source, packages: c.packages, interfaces: c.interfaces}
 	switch c.kind {
 	case manifest.KindType:
 		l.goKind = goKindType
@@ -286,7 +290,7 @@ func weight(c *classState) (bytes, elements int) {
 	// Repeated fields encode one after another, so a class adds exactly
 	// its own entries' bytes to any manifest.
 	m := probeManifest{classes: []classLocation{c.location()}, probes: locations(c)}
-	elements = 1 + len(c.packages)
+	elements = 1 + len(c.packages) + len(c.interfaces)
 	if len(c.references) > 0 {
 		m.classRefs = []classRefs{c.classReferences()}
 		elements += 1 + len(c.references)
