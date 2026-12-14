@@ -185,13 +185,26 @@ func (r *run) addPackage(p *manifest.Package, counters []uint64, started int64) 
 			slots:      layout(c.Probes),
 			counters:   counters,
 		}
+		sentBefore := r.edges.sent
 		for _, pr := range c.Probes {
 			cs.edges = append(cs.edges, r.resolveEdges(pr))
 		}
 		cs.baseline = make([]uint64, len(cs.slots))
 		cs.firstSeen = make([]int64, len(cs.slots))
-		cs.bytes, cs.elements = weight(cs)
-		if r.baseBytes(false, false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements {
+		over := func() bool {
+			cs.bytes, cs.elements = weight(cs)
+			return r.baseBytes(false, false)+cs.bytes > r.maxBytes || 1+cs.elements > r.maxElements
+		}
+		tooBig := over()
+		if tooBig && r.edges.sent > sentBefore {
+			r.edges.dropped += r.edges.sent - sentBefore
+			r.edges.sent = sentBefore
+			cs.edges = nil
+			if tooBig = over(); !tooBig {
+				r.warn(c.Name + " is reported without its call edges: with them its manifest entries exceed the ingest limits on encoded bytes or elements")
+			}
+		}
+		if tooBig {
 			r.skipped = append(r.skipped, skippedClass{className: c.Name, reason: oversizeReason, skippedAt: started})
 			r.warn(c.Name + " is reported as skipped: its manifest entries alone exceed the ingest limits on encoded bytes or elements, so its functions are not reported")
 			continue

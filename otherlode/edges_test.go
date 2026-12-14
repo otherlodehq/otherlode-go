@@ -3,6 +3,7 @@ package otherlode
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -237,5 +238,51 @@ func TestNewRunSendsEdgesBetweenTheTablesPackages(t *testing.T) {
 	got := sentEdges(t, r, sink)
 	if want := []string{"CALL example.com/b/b.go F func()"}; !slices.Equal(got["run"], want) {
 		t.Fatalf("got %q, want %q", got["run"], want)
+	}
+}
+
+func limited(t *testing.T, maxElements int) (*run, *[]string, *manifest.Package, *manifest.Package) {
+	t.Helper()
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := testRun(t, sink, &clock)
+	var warned []string
+	r.warn = func(s string) { warned = append(warned, s) }
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "F", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	r.indexPackages([]*manifest.Package{a, b})
+	r.addPackage(b, nil, clock)
+	r.maxElements = maxElements
+	return r, &warned, a, b
+}
+
+func TestAClassOverTheLimitsWithItsEdgesKeepsItsProbes(t *testing.T) {
+	r, warned, a, _ := limited(t, 3)
+	r.addPackage(a, nil, 5)
+	if len(r.classes) != 2 || r.classes[1].name != "example.com/a/a.go" || len(r.skipped) != 0 {
+		t.Fatalf("classes %d skipped %v", len(r.classes), r.skipped)
+	}
+	if len(r.classes[1].edges) != 0 {
+		t.Fatalf("edges %v", r.classes[1].edges)
+	}
+	if r.edges.sent != 0 || r.edges.dropped != 1 {
+		t.Fatalf("stats %+v", r.edges)
+	}
+	if len(*warned) != 1 || !strings.Contains((*warned)[0], "example.com/a/a.go") {
+		t.Fatalf("warned %q", *warned)
+	}
+}
+
+func TestAClassOverTheLimitsWithoutEdgesIsSkipped(t *testing.T) {
+	r, warned, a, _ := limited(t, 2)
+	r.addPackage(a, nil, 5)
+	if len(r.classes) != 1 || len(r.skipped) != 1 || r.skipped[0].reason != oversizeReason {
+		t.Fatalf("classes %d skipped %v", len(r.classes), r.skipped)
+	}
+	if r.edges.sent != 0 || r.edges.dropped != 1 {
+		t.Fatalf("stats %+v", r.edges)
+	}
+	if len(*warned) != 1 || strings.Contains((*warned)[0], "call edges") {
+		t.Fatalf("warned %q", *warned)
 	}
 }

@@ -19,6 +19,7 @@ type edgeStats struct {
 	outside    int
 	unnamed    int
 	unresolved int
+	dropped    int
 }
 
 type calleeInfo struct {
