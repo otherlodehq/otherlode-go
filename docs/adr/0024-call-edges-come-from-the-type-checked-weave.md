@@ -15,7 +15,7 @@ The server reads a never-hit function as uncalled when no edge reaches it, and i
 - **No guards.** Edges carry no guard. A wrong guard would stop a hit caller from counting.
 - **Generated files carry edges** like any other woven file. Generated wiring is often the only caller of adopter code.
 - **Naming the callee.** A method callee is named by its receiver type and descriptor, as its own probe is (ADR 0004, ADR 0016). A free function in another package is named by package and function, and the runtime finds its file class in the linked manifest, since export data can name the wrong file under a `//line` directive. A generic callee whose descriptor cannot match its probe's string gets a direct edge by name and arity instead.
-- **Resolved before sending.** The runtime resolves every edge whose callee package has probes against the manifest the binary links. When all resolve, the manifest sets `call_edges_recorded`. When one does not, the manifest leaves it unset, and the server claims no uncalled root (server ADR 0112).
+- **Resolved before sending.** The runtime resolves every edge whose callee package has probes against the manifest the binary links. When all resolve, the run sets `call_edges_recorded`, with the same value on every manifest it sends, one that carries no classes included. When one does not, the run leaves it unset on every manifest, and the server claims no uncalled root (server ADR 0112).
 - **Size.** Edges travel in the manifest's existing fields. The weave stores their strings once per package in a table, and the ADR's numbers are measured in the build: binary size, heap cost and a std-sized manifest against the ingest body limit.
 
 ## Considered options
