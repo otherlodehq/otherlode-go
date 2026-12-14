@@ -29,7 +29,7 @@ The Java agent's endpoints map onto Go's `ServeMux`: a pattern is declared when 
 
 ## Handlers
 
-- **The handler class is sent whenever the handler is known,** in scope or not. For a `HandlerFunc` the runtime parses the function's runtime name into a Go class (ADR 0004): the receiver type, without the pointer and the `-fm` suffix, or the function's file for a free function or a closure. For any other `Handler`, the class is its dynamic type, without the pointer. The runtime undoes the escaping of a dot in the last element of an import path, as in `gopkg.in/yaml%2ev3`.
+- **The handler class is sent whenever the handler is known,** in scope or not. For a `HandlerFunc` the runtime parses the function's runtime name, without the `-fm` suffix of a method value, into the Go class the weaver would give that function (ADR 0004). For any other `Handler`, the class is its dynamic type, without the pointer. The runtime undoes the escaping of a dot in the last element of an import path, as in `gopkg.in/yaml%2ev3`.
 - **The handler method and descriptor** are sent only when the parsed name matches a function the weaver wove exactly. Otherwise the endpoint joins no method.
 - **The registrant package** is the import path of the first caller frame outside `net/http` when the pattern was registered (agent ADR 0102). `net/http/pprof`'s `init` names `net/http/pprof`. Adopter code that calls `http.HandleFunc` names its own package.
 - **A slot with two answers sends neither.** When the registrations of one slot name two handler classes or two registrant packages, the endpoint carries no handler and no registrant.
@@ -37,7 +37,7 @@ The Java agent's endpoints map onto Go's `ServeMux`: a pattern is declared when 
 
 ## Framework markers
 
-When the binary links gin, chi, echo, gorilla/mux or grpc-go, the run reports a framework marker for it, found from the packages the link holds. The claim is narrow: the binary links that package, not that it serves routes. As with the Java agent's markers, the run sends the observation and the server decides whether that routing is covered (agent ADR 0072).
+When the binary links gin, chi, echo, gorilla/mux or grpc-go and otherlode-go has no endpoint module for it, the run reports a framework marker for it, found from the packages the link holds. The claim is narrow: the binary links that package, not that it serves routes. The server words it (server ADR 0071).
 
 ## Considered options
 

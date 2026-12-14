@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0018
 ---
 
 # Include rules are required and set at build time, and every build-time setting is in the cache key
