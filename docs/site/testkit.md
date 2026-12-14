@@ -86,7 +86,7 @@ ok  	example.com/shop	0.004s
 | `DisabledEndpointModules()` | The endpoint modules that count nothing, with the reason. |
 | `SkippedClasses()` | Code inside the include rules that has no probe, with the reason. |
 
-A count of `0` means the run declared the function and counts it, and the function didn't run.
+A count of `0` means the run declared the function and counts it, and the function didn't run. A function in a generated file and a routine outcome have counters like any other, so they return their counts.
 
 ## Names
 
@@ -129,7 +129,7 @@ A query that can't give a true count returns an error. It never returns `0`. Che
 | `*NotAttachedError` | The runtime is off or absent, or `Attach` never ran. Its `Reason` says which. |
 | `*UnknownProbeError` | The run never declared that class, method or outcome. The message lists what the class declares. |
 | `*UnknownEndpointError` | The run never declared that route. |
-| `*NotCountedError` | The run declares it and gives no count. `Kind` is `NotCountedSkipped` for code the agent left without a probe, such as a function with no Go body or a package it did not weave, `NotCountedGenerated` for a function in a generated file, `NotCountedRoutine` for a routine outcome, and `NotCountedEndpointModuleOff` for any route while the `net/http` module is off. |
+| `*NotCountedError` | The run declares it and has no counter for it. `Kind` is `NotCountedSkipped` for code the agent left without a probe, such as a function with no Go body or a package it did not weave, and `NotCountedEndpointModuleOff` for any route while the `net/http` module is off. |
 | `*AmbiguousProbeError` | More than one outcome matches a `BranchCount`. |
 | `*TimeoutError` | An `Await` call ran out of time. |
 | `*UnsettledError` | A flush didn't end with a complete batch. |

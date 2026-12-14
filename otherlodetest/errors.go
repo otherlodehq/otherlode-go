@@ -59,12 +59,10 @@ type NotCountedKind string
 // The kinds of NotCountedError.
 const (
 	NotCountedSkipped           NotCountedKind = "skipped"
-	NotCountedGenerated         NotCountedKind = "generated"
-	NotCountedRoutine           NotCountedKind = "routine"
 	NotCountedEndpointModuleOff NotCountedKind = "endpoint module off"
 )
 
-// NotCountedError means the run declares the probe and gives no count for it.
+// NotCountedError means the run declares the probe and has no counter for it.
 // A count of zero would read as code that never ran, so the testkit refuses to
 // give one.
 type NotCountedError struct {

@@ -265,13 +265,17 @@ func TestADeclaredProbeWithoutACountIsANotCountedError(t *testing.T) {
 		{"bodyless function", func() error { _, err := k.HitCount(shopFile, "native"); return err }, NotCountedSkipped},
 		{"skipped package type", func() error { _, err := k.HitCount("example.com/cgo.T", "M"); return err }, NotCountedSkipped},
 		{"skipped package file", func() error { _, err := k.HitCount("example.com/cgo/x.go", "F"); return err }, NotCountedSkipped},
-		{"generated function", func() error { _, err := k.HitCount("example.com/shop/gen.go", "Gen"); return err }, NotCountedGenerated},
-		{"routine outcome", func() error { _, err := k.BranchCount(shopType, "Place", 23, RoleThen, ""); return err }, NotCountedRoutine},
 	} {
 		var nc *NotCountedError
 		if err := c.call(); !errors.As(err, &nc) || nc.Kind != c.want {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	if n, err := k.HitCount("example.com/shop/gen.go", "Gen"); err != nil || n != 4 {
+		t.Errorf("a generated function: %d, %v", n, err)
+	}
+	if n, err := k.BranchCount(shopType, "Place", 23, RoleThen, ""); err != nil || n != 0 {
+		t.Errorf("a routine outcome: %d, %v", n, err)
 	}
 	var up *UnknownProbeError
 	if _, err := k.HitCount("example.com/cgo/sub.T", "M"); !errors.As(err, &up) {

@@ -114,11 +114,6 @@ func (m *model) methods(class, method string) ([]*probe, error) {
 		}
 		return nil, &UnknownProbeError{Class: class, Method: method, Reason: "the class has no method probe with that name; it has " + nameList(m.methodNames(class), 12)}
 	}
-	for _, p := range out {
-		if p.generated {
-			return nil, &NotCountedError{Subject: subject, Kind: NotCountedGenerated, Reason: "the function is in a generated file"}
-		}
-	}
 	return out, nil
 }
 
@@ -211,12 +206,6 @@ func (k *Kit) BranchCount(class, method string, line int, role Role, label strin
 	case 0:
 		return 0, &UnknownProbeError{Class: class, Method: method, Reason: fmt.Sprintf("no declared outcome at line %d with role %q and label %q; it declares %s", line, role, label, nameList(have, 12))}
 	case 1:
-		if r := m.branchOf(hit[0]).Routine; r != "" {
-			return 0, &NotCountedError{Subject: fmt.Sprintf("the %s outcome at line %d of %s in %s", role, line, method, class), Kind: NotCountedRoutine, Reason: "a routine outcome (" + r + ") is declared and not counted"}
-		}
-		if hit[0].generated {
-			return 0, &NotCountedError{Subject: fmt.Sprintf("the %s outcome at line %d of %s in %s", role, line, method, class), Kind: NotCountedGenerated, Reason: "the function is in a generated file"}
-		}
 		return m.hits[hit[0].id], nil
 	}
 	return 0, &AmbiguousProbeError{Class: class, Method: method, Count: len(hit)}

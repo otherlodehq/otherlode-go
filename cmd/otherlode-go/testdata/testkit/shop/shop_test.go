@@ -59,12 +59,13 @@ func TestMethodAndBranchCounts(t *testing.T) {
 		shop.Size(n)
 	}
 	shop.Sum([]int{1, 2, 3})
+	shop.Generated()
 	k := settled(t)
 
 	for _, w := range []struct {
 		class, method string
 		want          int64
-	}{{svc, "Place", 3}, {svc, "lookup", 2}, {svc, "Unused", 0}, {file, "Size", 4}, {file, "Sum", 1}, {file, "New", 1}, {file, "Early", 1}} {
+	}{{svc, "Place", 3}, {svc, "lookup", 2}, {svc, "Unused", 0}, {file, "Size", 4}, {file, "Sum", 1}, {file, "New", 1}, {file, "Early", 1}, {"example.com/testkit/shop/gen.go", "Generated", 1}} {
 		got, err := k.HitCount(w.class, w.method)
 		if err != nil || got != w.want {
 			t.Errorf("HitCount(%s, %s) = %d, %v; want %d", w.class, w.method, got, err, w.want)
@@ -93,6 +94,7 @@ func TestMethodAndBranchCounts(t *testing.T) {
 		{file, "Sum", 60, otherlodetest.RoleLoop, "", 3},
 		{file, "Early", 39, otherlodetest.RoleThen, "", 1},
 		{file, "Early", 39, otherlodetest.RoleElse, "", 0},
+		{svc, "Place", 23, otherlodetest.RoleThen, "", 1},
 	} {
 		got, err := k.BranchCount(w.class, w.method, w.line, w.role, w.label)
 		if err != nil || got != w.want {
@@ -156,12 +158,6 @@ func TestUndeclaredProbesAreErrors(t *testing.T) {
 func TestDeclaredButNotCountedProbesAreErrors(t *testing.T) {
 	k := settled(t)
 	var nc *otherlodetest.NotCountedError
-	if _, err := k.BranchCount(svc, "Place", 23, otherlodetest.RoleThen, ""); !errors.As(err, &nc) || nc.Kind != otherlodetest.NotCountedRoutine {
-		t.Errorf("routine outcome: %v", err)
-	}
-	if _, err := k.HitCount("example.com/testkit/shop/gen.go", "Generated"); !errors.As(err, &nc) || nc.Kind != otherlodetest.NotCountedGenerated {
-		t.Errorf("generated function: %v", err)
-	}
 	if _, err := k.HitCount(file, "native"); !errors.As(err, &nc) || nc.Kind != otherlodetest.NotCountedSkipped {
 		t.Errorf("bodyless function: %v", err)
 	}

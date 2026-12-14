@@ -1,6 +1,4 @@
 const NotCountedEndpointModuleOff NotCountedKind = "endpoint module off"
-const NotCountedGenerated NotCountedKind = "generated"
-const NotCountedRoutine NotCountedKind = "routine"
 const NotCountedSkipped NotCountedKind = "skipped"
 const RoleCase Role = "case"
 const RoleDefault Role = "default"
