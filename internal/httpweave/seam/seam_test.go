@@ -1,0 +1,159 @@
+package seam
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+)
+
+func TestIdentityNormalisesPatterns(t *testing.T) {
+	for _, c := range []struct{ pattern, verb, route string }{
+		{"/a", "*", "/a"},
+		{"/a/", "*", "/a/*"},
+		{"/", "*", "/*"},
+		{"/{$}", "*", "/"},
+		{"/a/{$}", "*", "/a"},
+		{"/a/{id}", "*", "/a/{id}"},
+		{"/a/{id}/b", "*", "/a/{id}/b"},
+		{"/a/{rest...}", "*", "/a/*"},
+		{"/{rest...}", "*", "/*"},
+		{"/a/{id}/", "*", "/a/{id}/*"},
+		{"GET /a", "GET", "/a"},
+		{"POST /a/{$}", "POST", "/a"},
+		{"GET   /a/", "GET", "/a/*"},
+		{"GET\t/a", "GET", "/a"},
+		{"example.com/a", "*", "/a"},
+		{"example.com/", "*", "/*"},
+		{"GET example.com:8080/a/{x}", "GET", "/a/{x}"},
+		{"/a//b", "*", "/a/b"},
+		{"/Orders", "*", "/Orders"},
+		{"/files/*", "*", "/files/*"},
+		{"/{{x}}", "*", "/{{x}}"},
+		{"/a/b.txt", "*", "/a/b.txt"},
+	} {
+		verb, route := otherlodeIdentity(c.pattern)
+		if verb != c.verb || route != c.route {
+			t.Errorf("%q: got %s %s, want %s %s", c.pattern, verb, route, c.verb, c.route)
+		}
+	}
+}
+
+func TestMergedPatternsShareOneSlot(t *testing.T) {
+	var tab otherlodeTable
+	a := tab.add(rec("/a"))
+	b := tab.add(rec("/a/{$}"))
+	c := tab.add(rec("example.com/a"))
+	d := tab.add(rec("GET /a"))
+	e := tab.add(rec("/a/"))
+	if a == 0 || a != b || a != c || a == d || a == e || d == e {
+		t.Fatalf("slots %d %d %d %d %d", a, b, c, d, e)
+	}
+	if tab.add(rec("/a")) != a {
+		t.Fatal("a repeated pattern got a new slot")
+	}
+}
+
+func rec(pattern string) otherlodeRecord {
+	v, r := otherlodeIdentity(pattern)
+	return otherlodeRecord{verb: v, route: r, pattern: pattern, handlerKind: 1, handler: "h", handlerFile: "h.go", registrant: "main.main", registrantFile: "main.go"}
+}
+
+func TestRepeatedRegistrationsKeepOneRecord(t *testing.T) {
+	var tab otherlodeTable
+	for range 1000 {
+		tab.add(rec("/a"))
+		tab.add(rec("POST /b"))
+	}
+	recs, state, _ := tab.read(0)
+	if len(recs) != 2 || state != 0 {
+		t.Fatalf("%d records, state %d", len(recs), state)
+	}
+}
+
+func TestADifferentHandlerOrRegistrantAddsARecord(t *testing.T) {
+	var tab otherlodeTable
+	r := rec("/a")
+	tab.add(r)
+	r.handler = "other"
+	tab.add(r)
+	r.registrant = "lib.Register"
+	tab.add(r)
+	recs, _, _ := tab.read(0)
+	if len(recs) != 3 || recs[0].slot != recs[2].slot {
+		t.Fatalf("records %+v", recs)
+	}
+	more, _, _ := tab.read(2)
+	if len(more) != 1 || more[0].registrant != "lib.Register" {
+		t.Fatalf("read from 2: %+v", more)
+	}
+}
+
+func TestManyAnswersForOneSlotEndWithAMarker(t *testing.T) {
+	var tab otherlodeTable
+	for i := range 3 * otherlodeMaxAnswers {
+		r := rec("/a")
+		r.handler = fmt.Sprint("h", i)
+		tab.add(r)
+	}
+	recs, state, _ := tab.read(0)
+	if state != 0 || len(recs) != otherlodeMaxAnswers+1 || recs[len(recs)-1].handlerKind != -1 {
+		t.Fatalf("%d records, state %d, last %+v", len(recs), state, recs[len(recs)-1])
+	}
+}
+
+func TestRunningOutOfSlotsSwitchesTheTableOff(t *testing.T) {
+	var tab otherlodeTable
+	for i := 1; i < otherlodeSlots; i++ {
+		if s := tab.add(rec(fmt.Sprintf("/r%d", i))); s != int32(i) {
+			t.Fatalf("route %d got slot %d", i, s)
+		}
+	}
+	if tab.add(rec("/r1")) != 1 {
+		t.Fatal("a known route lost its slot")
+	}
+	if s := tab.add(rec("/one-too-many")); s != 0 {
+		t.Fatalf("overflow got slot %d", s)
+	}
+	n, state, detail := len(tab.recs), 0, ""
+	_, state, detail = tab.read(0)
+	if state != 1 || detail != "* /one-too-many" {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+	if tab.add(rec("/r1")) != 0 || len(tab.recs) != n {
+		t.Fatal("a switched-off table kept registering")
+	}
+}
+
+func TestAFailureSwitchesTheTableOff(t *testing.T) {
+	var tab otherlodeTable
+	tab.add(rec("/a"))
+	tab.fail("boom")
+	tab.fail("second")
+	_, state, detail := tab.read(0)
+	if state != 3 || detail != "boom" || tab.add(rec("/b")) != 0 {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}
+
+func TestConcurrentRegistrationsAgree(t *testing.T) {
+	var tab otherlodeTable
+	var wg sync.WaitGroup
+	slots := make([][]int32, 8)
+	for g := range slots {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 200 {
+				slots[g] = append(slots[g], tab.add(rec(fmt.Sprintf("/c%d", i))))
+			}
+		}()
+	}
+	wg.Wait()
+	for g := 1; g < len(slots); g++ {
+		for i := range slots[g] {
+			if slots[g][i] != slots[0][i] || slots[0][i] == 0 {
+				t.Fatalf("goroutine %d route %d got slot %d, goroutine 0 got %d", g, i, slots[g][i], slots[0][i])
+			}
+		}
+	}
+}

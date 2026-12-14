@@ -1,0 +1,79 @@
+package http
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"unsafe"
+)
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+//go:linkname otherlodeSeamAddr
+func otherlodeSeamAddr() unsafe.Pointer { return unsafe.Pointer(&otherlodeSeamVar) }
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) {
+	recs, state, detail := otherlodeTab.read(from)
+	if use121 && state == 0 {
+		state = 2
+	}
+	return recs, state, detail
+}
+
+func otherlodeRegister(pat *pattern, h Handler) {
+	defer func() {
+		if p := recover(); p != nil {
+			msg := "registering a route failed"
+			switch v := p.(type) {
+			case error:
+				msg = v.Error()
+			case string:
+				msg = v
+			}
+			otherlodeTab.fail(msg)
+		}
+	}()
+	verb, route := otherlodeIdentity(pat.str)
+	r := otherlodeRecord{verb: verb, route: route, pattern: pat.str}
+	r.registrant, r.registrantFile = otherlodeRegistrant()
+	r.handlerKind, r.handler, r.handlerFile = otherlodeHandler(h)
+	pat.otherlodeSlot = otherlodeTab.add(r)
+}
+
+func otherlodeRegistrant() (name, file string) {
+	var pcs [32]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		if !strings.HasPrefix(f.Function, "net/http.") {
+			return f.Function, f.File
+		}
+		if !more {
+			return "", ""
+		}
+	}
+}
+
+func otherlodeHandler(h Handler) (kind int, name, file string) {
+	if f, ok := h.(HandlerFunc); ok {
+		fn := runtime.FuncForPC(reflect.ValueOf(f).Pointer())
+		if fn == nil {
+			return 0, "", ""
+		}
+		file, _ = fn.FileLine(fn.Entry())
+		return 1, fn.Name(), file
+	}
+	t := reflect.TypeOf(h)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Name() == "" || t.PkgPath() == "" {
+		return 0, "", ""
+	}
+	return 2, t.PkgPath() + "." + t.Name(), ""
+}

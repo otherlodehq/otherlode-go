@@ -1,0 +1,8 @@
+package http
+
+import "unsafe"
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, reason: {{reason}}}
+
+//go:linkname otherlodeSeamAddr
+func otherlodeSeamAddr() unsafe.Pointer { return unsafe.Pointer(&otherlodeSeamVar) }
