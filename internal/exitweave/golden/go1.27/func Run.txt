@@ -1,0 +1,26 @@
+func Run(code int) {
+	for !locked.CompareAndSwap(0, 1) {
+		if Goid() == runGoid.Load() {
+			Throw("exit hook invoked exit")
+		}
+		Gosched()
+	}
+	defer locked.Store(0)
+	runGoid.Store(Goid())
+	defer runGoid.Store(0)
+
+	defer func() {
+		if e := recover(); e != nil {
+			Throw("exit hook invoked panic")
+		}
+	}()
+
+	for len(hooks) > 0 {
+		h := hooks[len(hooks)-1]
+		hooks = hooks[:len(hooks)-1]
+		if code != 0 && !h.RunOnFailure {
+			continue
+		}
+		h.F()
+	}
+}

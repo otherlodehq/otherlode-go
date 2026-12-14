@@ -1,0 +1,7 @@
+func Add(h Hook) {
+	for !locked.CompareAndSwap(0, 1) {
+		Gosched()
+	}
+	hooks = append(hooks, h)
+	locked.Store(0)
+}

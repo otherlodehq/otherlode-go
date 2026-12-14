@@ -1,0 +1,4 @@
+Hook struct {
+	F            func() // func to run
+	RunOnFailure bool   // whether to run on non-zero exit code
+}
