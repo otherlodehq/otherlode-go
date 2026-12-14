@@ -64,12 +64,12 @@ func checkImplements(t *testing.T, p *program, r *run) (rep implcheck.Report, ex
 	t.Helper()
 	var pkgs []implcheck.Package
 	for _, m := range p.woven {
-		sp := p.source[m.Path]
+		sp := p.Source[m.Path]
 		if sp == nil {
 			continue
 		}
-		ip := implcheck.Package{Path: m.Path, Pkg: sp.pkg}
-		for _, inst := range sp.info.Instances {
+		ip := implcheck.Package{Path: m.Path, Pkg: sp.Pkg}
+		for _, inst := range sp.Info.Instances {
 			ip.Instances = append(ip.Instances, inst)
 		}
 		pkgs = append(pkgs, ip)
