@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -340,5 +341,18 @@ func TestTheExitHookStartAddsSendsTheFinalFlush(t *testing.T) {
 	}
 	if s := printed(t, out); s != "" {
 		t.Errorf("printed %q", s)
+	}
+}
+
+func TestAnOtherFormatTableIsNotReadForItsTestFlag(t *testing.T) {
+	for _, format := range []int{0, tableFormat - 1, tableFormat + 1} {
+		tbl, added := startTable(t)
+		tbl.format = format
+		withTable(t, tbl)
+		out := quiet(t)
+		r := start(env(nil), out, []string{"x.test", "-test.fuzzworker"})
+		if r != nil || *added != 0 || !strings.Contains(printed(t, out), "otherlode: error:") {
+			t.Errorf("format %d: run %v, hooks added %d, printed %q", format, r, *added, printed(t, out))
+		}
 	}
 }

@@ -4,7 +4,7 @@ description: How a Go test binary reports to Otherlode, what its instance ID and
 order: 70
 ---
 
-A test binary built with `otherlode-go test` reports as a test run. Each tested package is a service of its own, and the counts of its tests never mix with a production service's. This page covers the binary's settings, its final report at exit, and the cases that report nothing.
+A test binary built with `otherlode-go test` reports as a test run. Each tested package is a service of its own, so its test counts never mix with a production service's. This page covers the binary's settings, its final report at exit and the cases that report nothing.
 
 ## Make a test binary report
 
@@ -65,7 +65,7 @@ The final report is the manifest if it hasn't gone yet, then the counts that cha
 - With an endpoint that accepts connections and never answers, the exit takes 10 seconds longer.
 - The agent prints nothing at exit and never changes the exit code.
 
-A panic and a `-timeout` expiry don't run the exit report. Their counts since the last flush are lost, and the run reads as not ended cleanly.
+A panic and a `-timeout` expiry don't run the exit report. Their counts since the last flush are lost.
 
 The final report needs `otherlode-go` to read the Go release's `internal/runtime/exithook` package, which it does for Go 1.26 and Go 1.27. On another release the binary links and runs without the final report, and the link prints a warning that starts like this:
 

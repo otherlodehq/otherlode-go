@@ -209,15 +209,8 @@ func TestBinaryBuiltAsATestIsFlaggedByItsMainAndNotByItsName(t *testing.T) {
 		}
 	}
 
-	app, _ := trBuild(t, toolBin, "build", "./cmd/app")
 	named := filepath.Join(workDir, "app.test")
-	b, err := os.ReadFile(app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(named, b, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	buildWith(t, testrunDir(t), []string{trRule}, "build", "-o", named, "./cmd/app")
 	prod, produrl := newCollector(t)
 	startApp(t, named, trEnv(produrl, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "OTHERLODE_TEST_RUN=false"), "wait")
 	got := prod.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })

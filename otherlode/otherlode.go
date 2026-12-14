@@ -48,9 +48,6 @@ func init() {
 }
 
 func start(getenv func(string) string, out *os.File, args []string) (r *run) {
-	if table.test != "" && fuzzWorker(args) {
-		return nil
-	}
 	warn := func(s string) { fmt.Fprintln(out, "otherlode: warning: "+s) }
 	fail := func(s string) { fmt.Fprintln(out, "otherlode: error: "+s) }
 	defer func() {
@@ -67,7 +64,14 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 	} else {
 		bi = nil
 	}
-	cfg := loadConfig(getenv, mainPath, table.test, warn)
+	testPkg := ""
+	if table.format == tableFormat {
+		testPkg = table.test
+	}
+	if testPkg != "" && fuzzWorker(args) {
+		return nil
+	}
+	cfg := loadConfig(getenv, mainPath, testPkg, warn)
 	if !cfg.enabled {
 		return nil
 	}
@@ -108,7 +112,7 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
 	r.once = s.sendOnce
 	go r.loop(cfg.flushInterval)
-	if table.test != "" && table.exit != nil {
+	if testPkg != "" && table.exit != nil {
 		table.exit(r.exitHook)
 	}
 	return r
