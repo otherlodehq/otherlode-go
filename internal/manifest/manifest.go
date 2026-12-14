@@ -79,7 +79,9 @@ type Probe struct {
 	// and the standard library that the function's signature and body name.
 	References []string
 	// Edges lists the functions, methods and closures the function's body
-	// refers to, once each, in source order.
+	// refers to, in source order, once for each callee and kind. A callee in
+	// a package outside the include rules, other than the package itself, is
+	// absent.
 	Edges []Edge
 	Sites []Site
 }
@@ -90,8 +92,9 @@ type EdgeKind uint8
 const (
 	// EdgeCall is a call, including one made with go or defer.
 	EdgeCall EdgeKind = 1
-	// EdgeCreates is a closure, a function value, a method value or a method
-	// expression that is not called where it is written.
+	// EdgeCreates is a reference that creates a function value, such as a
+	// function name, a method value or a method expression that is not
+	// called, and every closure literal.
 	EdgeCreates EdgeKind = 2
 )
 
@@ -117,8 +120,9 @@ const (
 type Edge struct {
 	Kind EdgeKind
 	Form Form
-	// Generic is set when the callee's descriptor has type parameters, so it
-	// cannot be compared with the callee's own descriptor as a string.
+	// Generic is set when the callee's descriptor has type parameters or the
+	// callee is a method of a generic type, so it cannot be compared with
+	// the callee's own descriptor as a string.
 	Generic bool
 	// Arity is the number of parameters of the callee.
 	Arity      int
@@ -276,8 +280,6 @@ func Encode(p *Package) string {
 	return string(w.b)
 }
 
-// edgeStrings returns the strings of p's edges, each once, and the index of
-// each in the list.
 func edgeStrings(p *Package) ([]string, map[string]int) {
 	index := map[string]int{}
 	var table []string
