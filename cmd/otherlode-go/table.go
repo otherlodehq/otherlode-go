@@ -29,6 +29,7 @@ type listed struct {
 	replaced bool
 	replVer  string
 	mainMod  bool
+	xtest    bool
 }
 
 // goList lists the packages the build links into path, with the build's
@@ -66,7 +67,7 @@ func goList(toolPath, path string, test bool) ([]listed, error) {
 			continue
 		}
 		seen[p] = true
-		l := listed{path: p, std: len(f) > 1 && f[1] == "true"}
+		l := listed{path: p, std: len(f) > 1 && f[1] == "true", xtest: strings.HasSuffix(p, "_test") && strings.Contains(f[0], " [")}
 		if len(f) >= 4 {
 			l.dir = f[2]
 			l.imports = strings.Split(f[3], ",")
@@ -166,7 +167,7 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 	}
 	fmt.Fprintf(&b, "//go:linkname otherlode_table %s.table\nvar otherlode_table = otherlode_tab{%d, %q, %q, %q, []otherlode_entry{\n%s\n}, %s, %q, %q}\n",
 		runtimePath, tableFormat, r.rawInclude, r.rawExclude, scopeOpen+strings.Join(scope, ",")+scopeClose, strings.Join(entries, "\n"),
-		seam, markerTable(pkgs), dirTable(pkgs))
+		seam, markerTable(pkgs), dirTable(pkgs, c.trimpath))
 	gen := filepath.Join(dir, "otherlode_table.go")
 	return gen, os.WriteFile(gen, []byte(b.String()), 0o644)
 }

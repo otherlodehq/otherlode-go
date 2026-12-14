@@ -1,13 +1,15 @@
 package otherlode
 
 import (
+	"runtime"
+	"strconv"
 	"strings"
 	"unsafe"
 )
 
 const (
-	httpModuleName = "net-http"
-	httpSlots      = 8192
+	httpModuleName  = "net-http"
+	httpSeamVersion = 1
 )
 
 // httpRecord and httpSeam must match the layout of the types that the woven
@@ -95,8 +97,8 @@ type httpModule struct {
 }
 
 func newHTTPModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	m := &httpModule{seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, dirs: parseDirs(dirs)}, index: index}
-	if seam.reason == "" && seam.hits != nil && seam.size > 0 {
+	m := &httpModule{seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
+	if seam.version == httpSeamVersion && seam.reason == "" && seam.hits != nil && seam.size > 0 {
 		m.hits = unsafe.Slice((*uint64)(seam.hits), seam.size)
 	}
 	return m
@@ -110,13 +112,16 @@ func (m *httpModule) disable(now int64, kind uint64, reason string) {
 	}
 }
 
-// poll reads the records the woven net/http gained since the last poll.
 func (m *httpModule) poll(now int64) {
 	defer func() {
 		if p := recover(); p != nil {
 			m.disable(now, disabledAdviceFailed, "reading the routes of net/http failed: "+printable(toString(p)))
 		}
 	}()
+	if m.seam.version != httpSeamVersion {
+		m.disable(now, disabledAdviceFailed, "the net/http endpoint seam has version "+strconv.Itoa(m.seam.version)+", and this runtime reads version "+strconv.Itoa(httpSeamVersion))
+		return
+	}
 	if m.seam.reason != "" {
 		m.disable(now, disabledHookUnmatched, m.seam.reason)
 		return

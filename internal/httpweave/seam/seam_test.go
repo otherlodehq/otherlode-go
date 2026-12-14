@@ -157,3 +157,39 @@ func TestConcurrentRegistrationsAgree(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistrantsOfOnePackageAreOneAnswer(t *testing.T) {
+	var tab otherlodeTable
+	for i := range 3 * otherlodeMaxAnswers {
+		r := rec("/a")
+		r.registrant = "example.com/app.r" + string(rune('a'+i))
+		r.registrantFile = "/src/app/r" + string(rune('a'+i)) + ".go"
+		tab.add(r)
+	}
+	recs, _, _ := tab.read(0)
+	if len(recs) != 1 || recs[0].handlerKind != 1 {
+		t.Fatalf("records %+v", recs)
+	}
+	r := rec("/a")
+	r.registrant = "example.com/lib.Register"
+	tab.add(r)
+	if recs, _, _ = tab.read(0); len(recs) != 2 {
+		t.Fatalf("records %+v", recs)
+	}
+}
+
+func TestRegistrantPackageIsCutFromTheFunctionName(t *testing.T) {
+	for fn, want := range map[string]string{
+		"main.main":                   "main",
+		"example.com/app.r1":          "example.com/app",
+		"example.com/app.(*T).M":      "example.com/app",
+		"example.com/a.b.c/lib.Reg":   "example.com/a.b.c/lib",
+		"gopkg.in/yaml%2ev3.Register": "gopkg.in/yaml%2ev3",
+		"example.com/app.F[...]":      "example.com/app",
+		"":                            "",
+	} {
+		if got := otherlodePackageOf(fn); got != want {
+			t.Errorf("%q: %q, want %q", fn, got, want)
+		}
+	}
+}

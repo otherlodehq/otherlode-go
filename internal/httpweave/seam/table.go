@@ -41,7 +41,7 @@ func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 	for _, i := range held {
 		o := t.recs[i]
 		if o.handlerKind == -1 || (o.handlerKind == r.handlerKind && o.handler == r.handler && o.handlerFile == r.handlerFile &&
-			o.registrant == r.registrant && o.registrantFile == r.registrantFile) {
+			otherlodePackageOf(o.registrant) == otherlodePackageOf(r.registrant)) {
 			return s
 		}
 	}
@@ -98,4 +98,17 @@ func otherlodeIdentity(pattern string) (verb, route string) {
 		}
 	}
 	return verb, "/" + strings.Join(out, "/")
+}
+
+func otherlodePackageOf(fn string) string {
+	s := fn
+	if i := strings.IndexByte(s, '['); i >= 0 {
+		s = s[:i]
+	}
+	i := strings.LastIndexByte(s, '/')
+	j := strings.IndexByte(s[i+1:], '.')
+	if j < 0 {
+		return ""
+	}
+	return fn[:i+1+j]
 }

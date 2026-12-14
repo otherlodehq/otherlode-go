@@ -16,9 +16,6 @@ import (
 	"strings"
 )
 
-// Slots is the number of route counters the woven package holds.
-const Slots = 8192
-
 // Seam is the name of the function the woven package pushes with
 // //go:linkname. It returns a pointer to the data the runtime reads.
 const Seam = "otherlodeSeamAddr"

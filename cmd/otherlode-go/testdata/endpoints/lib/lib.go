@@ -15,7 +15,6 @@ func Register() {
 	Mux.Handle("/l/struct", &T{})
 }
 
-// Later returns a closure that registers. It is small enough to inline.
 func Later(mux *http.ServeMux) func() {
 	return func() { mux.HandleFunc("/l/later", Plain) }
 }

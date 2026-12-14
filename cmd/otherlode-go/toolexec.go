@@ -162,8 +162,6 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	return writeArgs(dir, args, resp)
 }
 
-// httpLine overrides the Go release line that net/http is matched against.
-// A test sets it with -ldflags.
 var httpLine string
 
 func weaveHTTP(toolPath string, c compileCfg, args []string, dir string) ([]string, error) {

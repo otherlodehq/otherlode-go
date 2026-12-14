@@ -386,3 +386,16 @@ func TestAModuleThatSwitchesOffWarnsOnce(t *testing.T) {
 		t.Fatalf("warnings %q, want one %q", warns, want)
 	}
 }
+
+func TestASeamOfAnotherVersionSwitchesTheModuleOff(t *testing.T) {
+	f := newFakeSeam()
+	f.version = 2
+	f.records = []httpRecord{record(1, "/a", "*", "/a")}
+	sink, clock := &fakeSink{}, int64(1000)
+	endpointRun(t, f, sink, &clock).flush()
+	got := sink.take()
+	d := disabledOf(got[0])
+	if len(d) != 1 || d[0].Uint(4) != 2 || len(endpointsOf(got[0])) != 0 {
+		t.Fatalf("disabled %v endpoints %v", d, endpointsOf(got[0]))
+	}
+}

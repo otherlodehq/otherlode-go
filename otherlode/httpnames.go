@@ -8,6 +8,7 @@ import (
 
 type namer struct {
 	mainPath string
+	goroot   string
 	dirs     map[string]string
 	index    map[string]map[string]string
 }
@@ -24,8 +25,6 @@ func parseDirs(table string) map[string]string {
 	return out
 }
 
-// splitName cuts the import path off the front of a runtime function name
-// and undoes the escaping of a dot in the path's last element.
 func splitName(fn string) (pkg, rest string) {
 	s := fn
 	if i := strings.IndexByte(s, '['); i >= 0 {
@@ -81,13 +80,29 @@ func (n *namer) filePackage(file string) string {
 	if file == "" || strings.HasPrefix(file, "<") {
 		return ""
 	}
-	return n.dirs[path.Dir(strings.ReplaceAll(file, "\\", "/"))]
+	dir := path.Dir(strings.ReplaceAll(file, "\\", "/"))
+	if pkg := n.dirs[dir]; pkg != "" {
+		return pkg
+	}
+	if strings.HasPrefix(dir, "/") {
+		if n.goroot != "" && strings.HasPrefix(dir, n.goroot+"/src/") {
+			return strings.TrimPrefix(dir, n.goroot+"/src/")
+		}
+		return ""
+	}
+	if dir == "." {
+		return ""
+	}
+	if i := strings.IndexByte(dir, '@'); i >= 0 {
+		rest := ""
+		if j := strings.IndexByte(dir[i:], '/'); j >= 0 {
+			rest = dir[i+j:]
+		}
+		dir = dir[:i] + rest
+	}
+	return dir
 }
 
-// handler returns the Go class of a handler, and the method and descriptor
-// when the class and method name a function the weaver wove. kind is 1 for a
-// function, with its runtime name and file, and 2 for a type, with its
-// package path and name joined by a dot.
 func (n *namer) handler(kind int, name, file string) (class, method, descriptor string) {
 	switch kind {
 	case 1:
@@ -117,13 +132,14 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		return "", ""
 	}
 	pkg = n.mapMain(pkg)
-	if fp := n.filePackage(file); fp != "" && fp != pkg {
+	rest = strings.ReplaceAll(rest, "[...]", "")
+	fp := n.filePackage(file)
+	if fp != "" && fp != pkg && fp+"_test" != pkg {
 		return fp + "/" + path.Base(file), ""
 	}
-	rest = strings.ReplaceAll(rest, "[...]", "")
 	if strings.HasPrefix(rest, "(") {
 		end := strings.IndexByte(rest, ')')
-		if end < 0 || end+2 > len(rest) {
+		if end < 0 || end+2 > len(rest) || rest[end+1] != '.' {
 			return "", ""
 		}
 		recv := strings.TrimPrefix(rest[1:end], "*")
@@ -133,23 +149,31 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		return pkg + "." + recv, rest[end+2:]
 	}
 	parts := strings.Split(rest, ".")
-	if len(parts) >= 2 && !closureElem.MatchString(parts[1]) {
+	base := len(parts)
+	for base > 1 && closureElem.MatchString(parts[base-1]) {
+		base--
+	}
+	switch {
+	case base == 1:
+		if file == "" || strings.HasPrefix(file, "<") {
+			return "", ""
+		}
+		return pkg + "/" + path.Base(file), rest
+	case base == 2 && n.index[pkg+"."+parts[0]] != nil:
 		return pkg + "." + parts[0], strings.Join(parts[1:], ".")
 	}
-	if file == "" || strings.HasPrefix(file, "<") {
+	if fp == "" {
 		return "", ""
 	}
-	return pkg + "/" + path.Base(file), rest
+	return fp + "/" + path.Base(file), ""
 }
 
-// registrant returns the import path of the package that holds a frame, or
-// "" when the frame names none.
 func (n *namer) registrant(fn, file string) string {
-	if fp := n.filePackage(file); fp != "" {
-		return fp
-	}
 	if fn == "" || fn == "runtime.goexit" {
 		return ""
+	}
+	if fp := n.filePackage(file); fp != "" {
+		return fp
 	}
 	pkg, _ := splitName(fn)
 	return n.mapMain(pkg)

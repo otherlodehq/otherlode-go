@@ -69,6 +69,7 @@ type compileCfg struct {
 	std       bool
 	race      bool
 	cover     bool
+	trimpath  bool
 	files     []int
 }
 
@@ -94,6 +95,8 @@ func parseCompile(args []string) compileCfg {
 			c.lang = strings.TrimPrefix(a, "-lang=")
 		case a == "-o":
 			c.out = next()
+		case a == "-trimpath":
+			c.trimpath = strings.Contains(next(), ";")
 		case a == "-std":
 			c.std = true
 		case a == "-race":

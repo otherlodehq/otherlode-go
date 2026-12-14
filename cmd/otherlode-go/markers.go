@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// frameworkMarkers lists the packages whose link the agent reports. The
-// claim is that the binary links the package, not that it serves routes.
 var frameworkMarkers = []struct {
 	id       string
 	packages []string
@@ -19,8 +17,6 @@ var frameworkMarkers = []struct {
 	{"go-grpc", []string{"google.golang.org/grpc"}},
 }
 
-// markerTable returns one line per marker whose package the build links:
-// the marker's id, a tab and the linked packages separated by commas.
 func markerTable(pkgs []listed) string {
 	var b strings.Builder
 	for _, m := range frameworkMarkers {
@@ -38,22 +34,28 @@ func markerTable(pkgs []listed) string {
 	return b.String()
 }
 
-// dirTable returns one line per linked package outside the standard
-// library that imports net/http: a directory as the compiler records it in
-// a file name, a tab and the import path. A directory has its plain form
-// and its -trimpath form.
-func dirTable(pkgs []listed) string {
+func dirTable(pkgs []listed, trimpath bool) string {
+	if trimpath {
+		return ""
+	}
 	var b strings.Builder
-	for _, p := range pkgs {
-		if p.std || p.dir == "" || !slices.Contains(p.imports, "net/http") {
-			continue
+	claimed := map[string]bool{}
+	for _, external := range []bool{false, true} {
+		for _, p := range pkgs {
+			if p.std || p.dir == "" || p.xtest != external || !slices.Contains(p.imports, "net/http") {
+				continue
+			}
+			dir := filepath.ToSlash(p.dir)
+			if claimed[dir] {
+				continue
+			}
+			claimed[dir] = true
+			path := p.path
+			if external {
+				path = strings.TrimSuffix(path, "_test")
+			}
+			b.WriteString(dir + "\t" + path + "\n")
 		}
-		b.WriteString(filepath.ToSlash(p.dir) + "\t" + p.path + "\n")
-		trimmed := p.path
-		if p.modPath != "" && !p.mainMod && p.modVer != "" {
-			trimmed = p.modPath + "@" + p.modVer + strings.TrimPrefix(p.path, p.modPath)
-		}
-		b.WriteString(trimmed + "\t" + p.path + "\n")
 	}
 	return b.String()
 }

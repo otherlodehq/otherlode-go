@@ -30,3 +30,12 @@ func TestParseCompile(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestParseCompileSeesATrimpathBuild(t *testing.T) {
+	if parseCompile([]string{"-trimpath", "/w/b001=>", "-p", "a"}).trimpath {
+		t.Error("a build without -trimpath reads as one with it")
+	}
+	if !parseCompile([]string{"-trimpath", "/w/b001=>;/src/a=>example.com/a", "-p", "a"}).trimpath {
+		t.Error("a -trimpath build reads as one without it")
+	}
+}

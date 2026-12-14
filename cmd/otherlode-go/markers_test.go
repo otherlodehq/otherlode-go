@@ -38,14 +38,36 @@ func TestDirTableHoldsEachPackageThatImportsNetHTTP(t *testing.T) {
 		{path: "github.com/x/y/sub", dir: "/mod/github.com/x/y@v1.2.3/sub", imports: []string{"net/http"}, modPath: "github.com/x/y", modVer: "v1.2.3"},
 		{path: "example.com/nodir", imports: []string{"net/http"}},
 	}
-	got := strings.Split(strings.TrimSpace(dirTable(pkgs)), "\n")
+	got := strings.Split(strings.TrimSpace(dirTable(pkgs, false)), "\n")
 	want := []string{
 		"/src/app\texample.com/app",
-		"example.com/app\texample.com/app",
 		"/mod/github.com/x/y@v1.2.3/sub\tgithub.com/x/y/sub",
-		"github.com/x/y@v1.2.3/sub\tgithub.com/x/y/sub",
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDirTableNeverMapsADirectoryToAnExternalTestPackage(t *testing.T) {
+	both := []listed{
+		{path: "example.com/p", dir: "/src/p", imports: []string{"net/http"}},
+		{path: "example.com/p_test", dir: "/src/p", imports: []string{"net/http"}, xtest: true},
+	}
+	if got := dirTable(both, false); got != "/src/p\texample.com/p\n" {
+		t.Errorf("both import net/http: %q", got)
+	}
+	onlyTest := []listed{
+		{path: "example.com/p", dir: "/src/p", imports: []string{"fmt"}},
+		{path: "example.com/p_test", dir: "/src/p", imports: []string{"net/http"}, xtest: true},
+	}
+	if got := dirTable(onlyTest, false); got != "/src/p\texample.com/p\n" {
+		t.Errorf("only the external test imports net/http: %q", got)
+	}
+}
+
+func TestDirTableHoldsNoDirectoryUnderTrimpath(t *testing.T) {
+	pkgs := []listed{{path: "example.com/p", dir: "/src/p", imports: []string{"net/http"}}}
+	if got := dirTable(pkgs, true); got != "" {
+		t.Errorf("got %q", got)
 	}
 }

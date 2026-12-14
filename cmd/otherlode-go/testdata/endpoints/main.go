@@ -124,7 +124,6 @@ func concurrent() {
 	wg.Wait()
 }
 
-// behave prints what an application can observe of net/http.
 func behave() {
 	setup()
 	mux := http.DefaultServeMux

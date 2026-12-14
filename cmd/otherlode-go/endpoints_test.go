@@ -25,8 +25,6 @@ type endpoint struct {
 	hits int64
 }
 
-// endpointsIn returns the latest location of each endpoint and its largest
-// reported total, keyed by "verb route".
 func endpointsIn(got []payload) map[string]*endpoint {
 	byID := map[int64]*endpoint{}
 	keys := map[int64]string{}
@@ -207,7 +205,6 @@ func checkNaming(t *testing.T, got []payload) {
 			t.Errorf("endpoint %q: class %q method %q descriptor %q registrant %q, want %+v", k, l.Str(7), l.Str(8), l.Str(9), l.Str(11), w)
 		}
 	}
-	// The closure that a library returns is renamed after its caller when the compiler inlines it.
 	if l := eps["* /m/mw"].loc; l.Str(7) != "example.com/endpoints/wrap/wrap.go" || (l.Has(8) && l.Str(8) != "Mw.func1") || l.Str(11) != mainPkg {
 		t.Errorf("wrapper closure %v", l)
 	}
