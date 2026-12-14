@@ -295,3 +295,58 @@ func TestClassReferencesMappingsAndFileReferencesEncode(t *testing.T) {
 		t.Errorf("nothing to probe %v", n)
 	}
 }
+
+func TestEndpointFieldsOnTheManifest(t *testing.T) {
+	mf := probeManifest{
+		resource: resource{serviceName: "s", runID: "r"},
+		endpoints: []endpointLocation{
+			{id: 3, verb: "GET", route: "/a/*", verbatim: "GET example.com/a/", framework: "net-http",
+				handlerClass: ptr("example.com/a/h.go"), handlerMethod: ptr("hello"), handlerDescriptor: ptr("func(net/http.ResponseWriter, *net/http.Request)"), registrant: ptr("example.com/a")},
+			{id: 4, verb: "*", route: "/b", verbatim: "/b", framework: "net-http", handlerClass: ptr("x.T")},
+		},
+		disabled: []disabledModule{{module: "net-http", reason: "why", at: 77, kind: disabledTooManyRoutes}},
+		markers:  []frameworkMarker{{id: "go-gin", classes: []string{"github.com/gin-gonic/gin"}, seenAt: 88}},
+		include:  []string{"example.com/a", "example.com/b"},
+		exclude:  []string{"example.com/a/gen"},
+	}
+	m := pbtest.MustParse(mf.marshal())
+	eps := m.Msgs(6)
+	if len(eps) != 2 {
+		t.Fatalf("endpoints %v", eps)
+	}
+	a, b := eps[0], eps[1]
+	if a.Int(1) != 3 || a.Str(2) != "GET" || a.Str(3) != "/a/*" || a.Str(4) != "GET example.com/a/" || a.Str(5) != "net-http" || a.Uint(6) != 1 ||
+		a.Str(7) != "example.com/a/h.go" || a.Str(8) != "hello" || a.Str(9) != "func(net/http.ResponseWriter, *net/http.Request)" || a.Uint(10) != 1 || a.Str(11) != "example.com/a" {
+		t.Errorf("endpoint %v", a)
+	}
+	if b.Str(7) != "x.T" || b.Has(8) || b.Has(9) || b.Has(11) {
+		t.Errorf("endpoint without a join %v", b)
+	}
+	d := m.Msgs(7)
+	if len(d) != 1 || d[0].Str(1) != "net-http" || d[0].Str(2) != "why" || d[0].Int(3) != 77 || d[0].Uint(4) != 8 {
+		t.Errorf("disabled %v", d)
+	}
+	fm := m.Msgs(22)
+	if len(fm) != 1 || fm[0].Str(1) != "go-gin" || !slices.Equal(fm[0].Strs(2), []string{"github.com/gin-gonic/gin"}) || fm[0].Int(3) != 88 {
+		t.Errorf("markers %v", fm)
+	}
+	rules := m.Msg(27)
+	if !slices.Equal(rules.Strs(1), []string{"example.com/a", "example.com/b"}) || !slices.Equal(rules.Strs(2), []string{"example.com/a/gen"}) {
+		t.Errorf("include rules %v", rules)
+	}
+}
+
+func TestEndpointDeltasRideTheDeltaBatch(t *testing.T) {
+	b := deltaBatch{resource: resource{serviceName: "s"}, endpointDeltas: []endpointDelta{{id: 5, firstSeenAt: 10, hitsTotal: 6}}}
+	d := pbtest.MustParse(b.marshal()).Msgs(3)
+	if len(d) != 1 || d[0].Int(1) != 5 || d[0].Int(2) != 10 || d[0].Int(3) != 6 {
+		t.Fatalf("endpoint deltas %v", d)
+	}
+}
+
+func TestAManifestWithoutRulesCarriesNone(t *testing.T) {
+	m := pbtest.MustParse((&probeManifest{resource: resource{serviceName: "s"}}).marshal())
+	if m.Has(27) || m.Has(6) || m.Has(7) || m.Has(22) {
+		t.Fatalf("manifest %v", m)
+	}
+}

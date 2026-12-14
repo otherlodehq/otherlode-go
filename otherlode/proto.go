@@ -20,6 +20,14 @@ const (
 
 	identityGoModule   = 4
 	discoveryBuildInfo = 3
+
+	discoveryRegistration = 1
+	templatePath          = 1
+
+	disabledAdviceFailed   = 2
+	disabledHookUnmatched  = 5
+	disabledRoutesNotCount = 7
+	disabledTooManyRoutes  = 8
 )
 
 type resource struct {
@@ -46,6 +54,7 @@ type probeDelta struct {
 type deltaBatch struct {
 	resource           resource
 	deltas             []probeDelta
+	endpointDeltas     []endpointDelta
 	payloadSequence    int64
 	countsPendingSince int64
 	flushComplete      bool
@@ -97,6 +106,10 @@ type probeManifest struct {
 	dependencies       []dependency
 	externals          []externalClass
 	nothing            []nothingToProbe
+	endpoints          []endpointLocation
+	disabled           []disabledModule
+	markers            []frameworkMarker
+	include, exclude   []string
 	listed             bool
 	payloadSequence    int64
 	countsPendingSince int64
@@ -185,6 +198,14 @@ func (b *deltaBatch) marshal() []byte {
 			e.varint(3, d.kind)
 			e.int64(4, d.firstSeenAt)
 			e.int64(5, d.hitsTotal)
+		})
+	}
+	for i := range b.endpointDeltas {
+		d := &b.endpointDeltas[i]
+		e.msg(3, func(e *enc) {
+			e.int64(1, int64(d.id))
+			e.int64(2, d.firstSeenAt)
+			e.int64(3, d.hitsTotal)
 		})
 	}
 	e.int64(6, b.payloadSequence)
@@ -278,6 +299,51 @@ func (m *probeManifest) marshal() []byte {
 		e.msg(12, func(e *enc) {
 			e.always(1, x.name)
 			e.present(2, uint64(x.dependencyID))
+		})
+	}
+	for i := range m.endpoints {
+		l := &m.endpoints[i]
+		e.msg(6, func(e *enc) {
+			e.int64(1, int64(l.id))
+			e.str(2, l.verb)
+			e.str(3, l.route)
+			e.str(4, l.verbatim)
+			e.str(5, l.framework)
+			e.varint(6, discoveryRegistration)
+			e.optional(7, l.handlerClass)
+			e.optional(8, l.handlerMethod)
+			e.optional(9, l.handlerDescriptor)
+			e.varint(10, templatePath)
+			e.optional(11, l.registrant)
+		})
+	}
+	for i := range m.disabled {
+		d := &m.disabled[i]
+		e.msg(7, func(e *enc) {
+			e.str(1, d.module)
+			e.str(2, d.reason)
+			e.int64(3, d.at)
+			e.varint(4, d.kind)
+		})
+	}
+	for i := range m.markers {
+		k := &m.markers[i]
+		e.msg(22, func(e *enc) {
+			e.str(1, k.id)
+			for _, c := range k.classes {
+				e.always(2, c)
+			}
+			e.int64(3, k.seenAt)
+		})
+	}
+	if len(m.include) > 0 || len(m.exclude) > 0 {
+		e.msg(27, func(e *enc) {
+			for _, p := range m.include {
+				e.always(1, p)
+			}
+			for _, p := range m.exclude {
+				e.always(2, p)
+			}
 		})
 	}
 	e.bool(13, true)

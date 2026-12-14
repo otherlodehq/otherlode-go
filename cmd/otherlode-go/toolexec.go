@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.otherlode.dev/go/internal/httpweave"
 	"go.otherlode.dev/go/internal/manifest"
 	"go.otherlode.dev/go/internal/weave"
 )
@@ -119,6 +120,16 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	}
 	c := parseCompile(args)
 	if c.std {
+		if path, variant := importPath(); path == "net/http" && !variant && c.pkg == path {
+			dir := filepath.Join(filepath.Dir(c.out), "otherlode")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, err
+			}
+			if args, err = weaveHTTP(toolPath, c, args, dir); err != nil {
+				return nil, err
+			}
+			return writeArgs(dir, args, resp)
+		}
 		return raw, nil
 	}
 	r := loadRules()
@@ -149,6 +160,27 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		args = append(args, gen)
 	}
 	return writeArgs(dir, args, resp)
+}
+
+// httpLine overrides the Go release line that net/http is matched against.
+// A test sets it with -ldflags.
+var httpLine string
+
+func weaveHTTP(toolPath string, c compileCfg, args []string, dir string) ([]string, error) {
+	files, _ := readImportcfg(c.importcfg)
+	major, minor := compilerRelease(toolPath)
+	line := fmt.Sprintf("go%d.%d", major, minor)
+	if httpLine != "" {
+		line = httpLine
+	}
+	res, err := httpweave.Weave(httpweave.Input{
+		Args: args, Files: c.files, Line: line, Race: c.race, Dir: dir,
+		Imports: func(p string) bool { _, ok := files[p]; return ok },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
 }
 
 func weavePackage(toolPath string, c compileCfg, args []string, path, dir string, r rules) ([]string, error) {
