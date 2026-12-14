@@ -28,15 +28,17 @@ A creation edge reaches its target the way a call does. A closure's own referenc
 
 ## Calls through interfaces
 
-A call through an interface declared in your include rules reaches every method in your code that could run. The agent sends, for each type, the interfaces whose methods it declares. An interface call then reaches the method of each such type with the same name and the same signature. A type counts when its method set, including the pointer receiver's methods and the methods it promotes from embedded types, covers the interface. The edge names the type that declares the method body.
+The agent sends, for each type in your code, the interfaces declared in your include rules that the type implements. A call through such an interface reaches the method of each of those types with the same name and the same signature. A type implements an interface when its method set covers it, including the pointer receiver's methods and the methods it promotes from embedded types. The edge names the type that declares the method body.
 
 The agent lists every interface the type checker finds for a type, and some more. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
 
-A call through an interface with no name to list, or that no type in your code implements, sends an edge to every method in your code with the same name and a matching signature. That covers an anonymous interface, a function-local interface, a generic interface, and a named interface that only code outside your include rules makes a type satisfy. A signature matches when its parameter types and result types are equal. When either signature holds a type parameter, it matches when the parameter count, the result count and the variadic form are equal. These edges can name more methods than the call can reach.
+A call through an interface that has no name in your include rules sends an edge to every method in your code with the same name and a matching signature. That covers an anonymous interface, a function-local interface, a generic interface, an interface from outside your include rules such as `io.Writer`, and a named interface that no type in your code implements. A promoted call, such as `w.Name()` where `w` embeds an interface that gets `Name` from an outside interface, goes through the embedded interface. It reaches that interface's implementers when your code declares it, and otherwise matches by name and signature.
 
-A method called on a value of a type-parameter type sends an edge in the same way, unless a named interface in your code declares the method and so lists its implementers. That covers a constraint written inline, a constraint with a type term, such as `~int`, and a constraint from outside your include rules, such as `fmt.Stringer` or `error`.
+A signature matches when its parameter types and result types are equal. When either signature holds a type parameter, it matches when the parameter count, the result count and the variadic form are equal. An unexported method name matches only within its own package. These edges can name more methods than the call can reach.
 
-A call through an interface declared outside your include rules, such as `io.Writer`, sends no edge. The methods that call can reach get their caller from the conversion that put the value behind the interface.
+A method called on a value of a type-parameter type sends an edge in the same way. It reaches the implementers of a named interface in your code that declares or embeds the method. It matches by name and signature for a constraint written inline, a constraint with a type term such as `~int`, and a constraint from outside your include rules such as `fmt.Stringer` or `error`.
+
+The remaining gap is an interface in your code that some type of yours implements, when code outside your include rules also builds a value from your types that satisfies it, such as a struct embedding two of them. A call through that interface reaches the types that implement it, and the parts of the composed value get no caller from the call.
 
 ## Values converted to an interface
 
@@ -55,7 +57,6 @@ Each method is reached once per function. A conversion in a package-level initia
 - **A reference in code the compiler drops**, such as the body of `if false` or a statement after `return`. That code is not part of your binary.
 - **A call through a variable that holds a function.** The callee is whatever the variable holds when the call runs, so the edge is the one that created the value.
 - **A method that only reflection reaches**, when no conversion of its type to an interface sits in your code.
-- **An interface that a package outside your include rules implements for your types.** The agent does not see that package's code.
 
 Because of these gaps, an empty list of callers does not mean nothing calls a Go function. The [unreached clusters](/docs/server/unreached-clusters) page says how Otherlode reads a Go function with no callers.
 
