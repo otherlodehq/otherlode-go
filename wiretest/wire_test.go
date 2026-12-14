@@ -4,6 +4,7 @@
 package wiretest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -26,10 +27,16 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
+type rawPayload struct {
+	path string
+	body []byte
+}
+
 type sink struct {
 	mu        sync.Mutex
 	manifests []*pb.ProbeManifest
 	batches   []*pb.DeltaBatch
+	raws      []rawPayload
 	note      chan struct{}
 }
 
@@ -158,6 +165,11 @@ func ingestServer(t *testing.T) (*sink, *httptest.Server, func() []int) {
 	var statusMu sync.Mutex
 	var statuses []int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		s.mu.Lock()
+		s.raws = append(s.raws, rawPayload{r.URL.Path, body})
+		s.mu.Unlock()
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, r)
 		statusMu.Lock()
