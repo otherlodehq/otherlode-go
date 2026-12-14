@@ -59,11 +59,11 @@ For each route the agent records the handler, when it knows it, and the package 
 
 A route whose registrations name two handler classes or two registrant packages carries no handler and no registrant. Registering one route twice with the same handler and registrant is one answer.
 
-The agent sends the include rules the binary was built with on every report. Together with the registrant, they let Otherlode tell a route your code registers from one a library registers, such as `/debug/pprof/`.
+The agent sends the include rules the binary was built with in every manifest. Together with the registrant, they let Otherlode tell a route your code registers from one a library registers, such as `/debug/pprof/`.
 
 ## Frameworks the agent doesn't count
 
-The agent counts the routes of `net/http`'s `ServeMux` and no other router. When the binary links one of these packages, the agent reports a framework marker, so that Otherlode doesn't read the service as one that serves no routes:
+The agent counts the routes of `net/http`'s `ServeMux` and no other router. When the binary links one of these packages, the agent reports a framework marker:
 
 | Marker | Package |
 |---|---|
@@ -89,8 +89,8 @@ Routes the module declared before it switched off stay in Otherlode's list, and 
 |---|---|---|
 | `HOOK_UNMATCHED` | The build left `net/http` as it was, because its source isn't the one this release of otherlode-go read. A new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release. Name your own packages in `-coverpkg` instead of `all`. |
 | `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. | Remove the setting to count routes. |
-| `TOO_MANY_ROUTES` | The binary registered more than 8,191 distinct routes. The module can't count the last one, so it switches off whole and counts none. The route that found no slot may be absent from the declared routes. | Register fewer distinct verb and template pairs. |
-| `ADVICE_FAILED` | Recording a registration failed. The module switches off, and the registration itself goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
+| `TOO_MANY_ROUTES` | The binary registered more than 8,191 distinct routes. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
+| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http` goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
 
 To see the second case, run a binary the agent built with the setting:
 

@@ -4,7 +4,7 @@ description: How a Go test binary reports to Otherlode, what its instance ID and
 order: 70
 ---
 
-A test binary built with `otherlode-go test` reports as a test run. Each tested package is a service of its own, so its test counts never mix with a production service's. This page covers the binary's settings, its final report at exit and the cases that report nothing.
+A test binary built with `otherlode-go test` reports as a test run, with the tested package's import path as its instance ID, so its test counts never mix with a production service's. This page covers the binary's settings, its final report at exit and the cases that report nothing.
 
 ## Make a test binary report
 
@@ -37,9 +37,9 @@ OTHERLODE_INCLUDE_PACKAGES=example.com/shop otherlode-go test -c -o shop.bin ./s
 ./shop.bin
 ```
 
-A cached result sends nothing, because the go command doesn't run the binary. A scheduled test run passes `-count=1`, so each run executes and reports.
+A cached result sends nothing, because the go command doesn't run the binary. Pass `-count=1` in a scheduled run, so each run executes and reports.
 
-A test that imports [`otherlodetest`](testkit) links the runtime without the blank import. From the attach on, the binary sends nothing to `OTHERLODE_EXPORT_URL`. A payload sent before the attach reaches it, and that run then never ends cleanly there.
+A test that imports [`otherlodetest`](testkit) links the runtime without the blank import. From the attach on, the binary sends nothing to `OTHERLODE_EXPORT_URL`. A payload sent before the attach still reaches it, and that run never sends its final report.
 
 ## What the agent decides for a test binary
 
@@ -58,7 +58,7 @@ A test that starts its own binary again, such as a helper process, starts a seco
 
 ## What the agent sends when the test process exits
 
-A test usually ends before the first flush, which happens within the flush interval (60 seconds by default). So a test binary sends a final report when the process exits. It covers a passing run, `t.FailNow`, `os.Exit` inside a test and a `TestMain` that calls `os.Exit` itself. It doesn't cover `os.Exit` inside a `synctest` bubble, which sends nothing.
+The first flush runs at a random moment within the flush interval (60 seconds by default), so a short test can end before it. A test binary therefore sends a final report when the process exits. It covers a passing run, `t.FailNow`, `os.Exit` inside a test and a `TestMain` that calls `os.Exit` itself. It doesn't cover `os.Exit` inside a `synctest` bubble, which sends nothing.
 
 The final report is the manifest if it hasn't gone yet, then the counts that changed, then an empty batch marked `final_flush`. That batch carries `flush_complete` when every earlier payload was confirmed. The agent tries each payload once and stops at the first failure.
 
@@ -101,4 +101,4 @@ The agent still prints what isn't about delivery:
 
 A test that compares a child's output byte for byte sees the same bytes with and without the agent only when none of these apply.
 
-A test binary built with plain `go test`, without `otherlode-go`, stays off. It prints no delivery warning and no exit report, but it reads its settings first, so a rejected setting still prints its warning.
+A test binary built with plain `go test`, without `otherlode-go`, stays off. It sends no exit report and prints no delivery warning, but it reads its settings first, so a rejected setting still prints its warning.
