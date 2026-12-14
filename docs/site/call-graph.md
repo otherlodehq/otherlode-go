@@ -26,13 +26,32 @@ Each of these records an edge from the function that contains it.
 
 A creation edge reaches its target the way a call does. A closure's own references are edges from the closure, not from the function that contains it. A function that refers to one callee twice, once by a call and once as a value, sends both edges.
 
+## Calls through interfaces
+
+A call through an interface reaches every method in your code that could run. The agent sends, for each type, the interfaces whose methods it declares. An interface call then reaches the method of each such type with the same name and the same signature. A type counts when its method set, including the pointer receiver's methods and the methods it promotes from embedded types, covers the interface. The edge names the type that declares the method body.
+
+The agent sends a few extra interfaces. It never sends fewer than the type checker finds. When a method is promoted from an embedded interface field, the agent cannot tell which type the field holds, so every method of that name and signature counts.
+
+A call through an anonymous interface, a function-local interface or a type constraint has no name to list. The agent sends an edge to every method in your code with the same name and a matching signature. A generic interface matches by name and parameter count. These edges can name more methods than the call can reach.
+
+## Values converted to an interface
+
+Code can call a method of a value without naming it, after the value has been converted to an interface and passed on. Reflection, `encoding/json`, `fmt` and a handler registry do this. To keep those methods from reading as unused, a conversion of a value to an interface gives the converting function a creation edge to every exported method of the value's type, and of the types of its fields and elements, and so on through your types. These conversions count:
+
+- an assignment, a `var` declaration, a return value or a call argument
+- a composite literal's field, element, map key or map value
+- a conversion written out, a channel send, a comparison with an interface, a `switch` case or a map index
+- a value used as a type argument of a generic function or type outside your include rules
+
+Each method is reached once per function. A conversion in a package-level initialiser has no function to carry the edge.
+
 ## What makes no edge
 
-- **A call through an interface.** The agent sends the call, but no type says which interfaces it implements, so the edge reaches no method.
-- **A call through an anonymous interface or a type constraint.** The agent sends no edge.
 - **A reference in a package-level variable's initialiser**, such as `var _ = register(handler)`. The reference sits in no function, so it has no caller.
 - **A reference in code the compiler drops**, such as the body of `if false` or a statement after `return`. That code is not part of your binary.
 - **A call through a variable that holds a function.** The callee is whatever the variable holds when the call runs, so the edge is the one that created the value.
+- **A method that only reflection reaches**, when no conversion of its type to an interface sits in your code.
+- **An interface that a package outside your include rules implements for your types.** The agent does not see that package's code.
 
 Because of these gaps, an empty list of callers does not mean nothing calls a Go function. The [unreached clusters](/docs/server/unreached-clusters) page says how Otherlode reads a Go function with no callers.
 
@@ -50,4 +69,4 @@ When a type or a file's functions fit the ingest limits only without their call 
 otherlode: warning: example.com/shop/internal/store.Store is reported without its call edges: with them its manifest entries exceed the ingest limits on encoded bytes or elements
 ```
 
-The first warning means the agent named a function differently from its own counter, which is a bug in the agent. The second needs a type or file far larger than any in the Go standard library, whose largest type uses under 5% of the limits.
+The first warning means the agent named a function differently from its own counter, which is a bug in the agent. The second needs a type or file larger than any in the Go standard library. Its largest type, `go/types.Checker`, uses about a quarter of the element limit and 7% of the byte limit.
