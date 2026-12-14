@@ -20,9 +20,11 @@ type refTarget struct {
 
 func (w *weaver) track(fn *fnRec, node ast.Node) {
 	ci := fn.class
-	w.targets = append(w.targets, refTarget{ci, len(w.m.Classes[ci].Probes) - 1, node})
+	t := refTarget{ci, len(w.m.Classes[ci].Probes) - 1, node}
+	w.targets = append(w.targets, t)
 	if lit, ok := node.(*ast.FuncLit); ok {
 		w.probed[lit] = true
+		w.lits[lit] = t
 	}
 }
 

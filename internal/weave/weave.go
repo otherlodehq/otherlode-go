@@ -179,13 +179,13 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 			return nil, fmt.Errorf("%s: identifier %s starts with %s, which the weave reserves", o.Fset.Position(clash.Pos()), clash.Name, Prefix)
 		}
 	}
-	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	conf := types.Config{Importer: o.Importer, GoVersion: o.GoVersion}
 	if _, err := conf.Check(o.Path, o.Fset, files, info); err != nil {
 		return nil, fmt.Errorf("type-checking %s: %w", o.Path, err)
 	}
 
-	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, probed: map[*ast.FuncLit]bool{}, ext: map[string]bool{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
+	w := &weaver{o: o, info: info, m: &manifest.Package{Path: o.Path, Name: files[0].Name.Name}, classes: map[string]int{}, probed: map[*ast.FuncLit]bool{}, lits: map[*ast.FuncLit]refTarget{}, ext: map[string]bool{}, dropped: map[ast.Node]bool{}, place: map[ast.Stmt]place{}}
 	w.in, w.files, w.generated, w.lead = in, files, generated, lead
 	w.pkgInit = &scope{name: "init", top: true, static: true}
 	w.edits = make([][]edit, len(files))
@@ -213,6 +213,7 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		w.walk(init.Rhs, w.pkgInit)
 	}
 	w.references(names)
+	w.edges()
 	res := &Result{Manifest: w.m}
 	for i := range files {
 		slices.SortStableFunc(w.edits[i], func(a, b edit) int {
@@ -281,6 +282,7 @@ type weaver struct {
 	pkgs      []map[string]string
 	targets   []refTarget
 	probed    map[*ast.FuncLit]bool
+	lits      map[*ast.FuncLit]refTarget
 	ext       map[string]bool
 	generated []bool
 	lead      map[*token.File]int
