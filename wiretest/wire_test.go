@@ -540,3 +540,70 @@ func TestDependenciesAndReferencesPassTheCollector(t *testing.T) {
 		t.Errorf("nothing to probe %v", m.GetNothingToProbeClasses())
 	}
 }
+
+func TestEndpointsPassTheCollector(t *testing.T) {
+	s := runFixture(t, "endpoints", "example.com/endpoints", 1).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.manifests[0]
+	if unknownIn(m.ProtoReflect()) {
+		t.Errorf("manifest carries fields the schema does not know")
+	}
+	if m.GetResource().GetFieldsStripped() {
+		t.Errorf("the collector stripped fields from the manifest")
+	}
+	if !slices.Equal(m.GetIncludeRules().GetIncludePackages(), []string{"example.com/endpoints"}) {
+		t.Errorf("include rules %q", m.GetIncludeRules().GetIncludePackages())
+	}
+	ids := map[string]int32{}
+	for _, e := range m.GetEndpoints() {
+		if e.GetTemplateKind() != pb.EndpointTemplateKind_PATH || e.GetDiscoverySource() != pb.EndpointDiscoverySource_REGISTRATION || e.GetFramework() != "net-http" || e.GetVerbatimTemplate() == "" {
+			t.Errorf("endpoint %v", e)
+		}
+		ids[e.GetVerb()+" "+e.GetRouteTemplate()] = e.GetEndpointId()
+	}
+	if ids["GET /orders/{id}"] == 0 || ids["* /static/*"] == 0 || ids["* /debug/pprof/*"] == 0 {
+		t.Fatalf("endpoints %v", m.GetEndpoints())
+	}
+	for _, e := range m.GetEndpoints() {
+		if e.GetVerbatimTemplate() == "/debug/pprof/" && e.GetVerb() == "*" && e.GetRegistrantPackage() != "example.com/endpoints" {
+			t.Errorf("registrant %q", e.GetRegistrantPackage())
+		}
+	}
+	hits := map[int32]int64{}
+	for _, b := range s.batches {
+		if unknownIn(b.ProtoReflect()) {
+			t.Errorf("batch carries fields the schema does not know")
+		}
+		for _, d := range b.GetEndpointDeltas() {
+			hits[d.GetEndpointId()] = d.GetHitsTotal()
+		}
+	}
+	if hits[ids["GET /orders/{id}"]] != 2 || hits[ids["* /static/*"]] != 1 || len(hits) != 2 {
+		t.Errorf("endpoint hits %v", hits)
+	}
+}
+
+func TestADisabledEndpointModulePassesTheCollector(t *testing.T) {
+	s := runFixture(t, "endpointsfull", "example.com/endpointsfull", 2).sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var disabled []*pb.DisabledEndpointModule
+	endpoints := 0
+	for i, m := range s.manifests {
+		if unknownIn(m.ProtoReflect()) || m.GetResource().GetFieldsStripped() {
+			t.Errorf("manifest %d lost fields", i)
+		}
+		if !slices.Equal(m.GetIncludeRules().GetIncludePackages(), []string{"example.com/endpointsfull"}) {
+			t.Errorf("manifest %d include rules %q", i, m.GetIncludeRules().GetIncludePackages())
+		}
+		disabled = append(disabled, m.GetDisabledEndpointModules()...)
+		endpoints += len(m.GetEndpoints())
+	}
+	if len(disabled) != 1 || disabled[0].GetModule() != "net-http" || disabled[0].GetKind() != pb.DisabledEndpointModuleKind_TOO_MANY_ROUTES || disabled[0].GetReason() == "" {
+		t.Fatalf("disabled modules %v", disabled)
+	}
+	if endpoints == 0 {
+		t.Errorf("the routes declared before the module switched off were not sent")
+	}
+}

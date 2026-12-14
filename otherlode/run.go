@@ -315,6 +315,10 @@ func (r *run) flush() {
 	r.flushStart = start
 	if r.http != nil {
 		r.http.poll(start)
+		if d := r.http.disabled; d != nil && !r.http.warned {
+			r.http.warned = true
+			r.warn("endpoint module " + d.module + " disabled itself: " + d.reason)
+		}
 	}
 	pendingAtStart := r.pendingSince() != 0
 	hitsWerePending := r.hitsPendingSince != 0

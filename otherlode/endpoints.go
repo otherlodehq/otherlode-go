@@ -89,6 +89,7 @@ type httpModule struct {
 	order    []*endpointState
 	disabled *disabledModule
 	sentOff  bool
+	warned   bool
 	index    func() map[string]map[string]string
 	indexed  bool
 }

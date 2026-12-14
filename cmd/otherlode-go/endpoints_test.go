@@ -352,3 +352,40 @@ func TestNetHTTPThatDoesNotMatchStaysUnwoven(t *testing.T) {
 		})
 	}
 }
+
+func TestFrameworkMarkersNameTheLinkedPackages(t *testing.T) {
+	dir := fixture(t, "frameworks")
+	buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/frameworks"}, "build", "-o", "app", ".")
+	col, url := newCollector(t)
+	startApp(t, filepath.Join(dir, "app"), appEnv(url))
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	markers := map[string][]string{}
+	for _, p := range got {
+		if p.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		for _, m := range p.msg.Msgs(22) {
+			markers[m.Str(1)] = m.Strs(2)
+			if m.Int(3) == 0 {
+				t.Errorf("marker %s has no time", m.Str(1))
+			}
+		}
+	}
+	want := map[string][]string{
+		"go-gin":         {"github.com/gin-gonic/gin"},
+		"go-chi":         {"github.com/go-chi/chi/v5"},
+		"go-echo":        {"github.com/labstack/echo/v4"},
+		"go-gorilla-mux": {"github.com/gorilla/mux"},
+	}
+	if len(markers) != len(want) {
+		t.Errorf("markers %v, want %v", markers, want)
+	}
+	for id, classes := range want {
+		if !slices.Equal(markers[id], classes) {
+			t.Errorf("marker %s names %v, want %v", id, markers[id], classes)
+		}
+	}
+	if d := disabledIn(got); len(d) != 0 {
+		t.Errorf("disabled modules %v", d)
+	}
+}

@@ -371,3 +371,18 @@ func TestACounterThatFellIsNotSentBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAModuleThatSwitchesOffWarnsOnce(t *testing.T) {
+	f := newFakeSeam()
+	f.reason = "otherlode-go has read no net/http source for go1.99"
+	sink, clock := &fakeSink{}, int64(1000)
+	r := endpointRun(t, f, sink, &clock)
+	var warns []string
+	r.warn = func(s string) { warns = append(warns, s) }
+	r.flush()
+	r.flush()
+	want := "endpoint module net-http disabled itself: " + f.reason
+	if len(warns) != 1 || warns[0] != want {
+		t.Fatalf("warnings %q, want one %q", warns, want)
+	}
+}
