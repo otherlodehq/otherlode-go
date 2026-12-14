@@ -179,9 +179,6 @@ func (w *weaver) abstractEdge(f *types.Func, kind manifest.EdgeKind, sel *types.
 	}
 	sig := f.Type().(*types.Signature)
 	via := types.Unalias(through(sel))
-	if p, ok := via.(*types.Pointer); ok {
-		via = types.Unalias(p.Elem())
-	}
 	if tp, ok := via.(*types.TypeParam); ok {
 		via = types.Unalias(tp.Constraint())
 	}

@@ -42,6 +42,7 @@ func readOut(r io.Reader)                { r.Read(nil) }
 func anon(x interface{ M() })            { x.M() }
 func methodExpr() func(fmt.Stringer) string { return fmt.Stringer.String }
 func typeParam[T fmt.Stringer](x T) string { return x.String() }
+func inScopeConstraint[T I4](x T) string { return x.String() }
 func local() string {
 	type L interface{ fmt.Stringer }
 	var l L
@@ -108,6 +109,7 @@ func TestEverySelectionOfAnAbstractMethodGivesAnInterfaceOrUnnamedEdge(t *testin
 	for method, want := range map[string]string{
 		"viaEmbedded": "example.com/p.I4", "viaPointer": "example.com/p.I4", "twoLevels": "example.com/p.I4",
 		"viaError": "example.com/p.E4", "viaCode": "example.com/p.E4", "genericValue[...]": "example.com/p.I4",
+		"inScopeConstraint[...]": "example.com/p.I4",
 	} {
 		pr := probe(t, m, file, method)
 		if len(pr.Edges) != 1 || pr.Edges[0].Form != manifest.FormInterface || pr.Edges[0].Owner != want {
