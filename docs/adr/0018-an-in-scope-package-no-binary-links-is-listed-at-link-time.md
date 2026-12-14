@@ -46,3 +46,14 @@ Go has no class loading: a package is in the binary because the build linked it,
 ## Amends ADR 0005
 
 The link's `-V=full` answer adds the listing's input hash to the settings digest, for `go build` only.
+
+## Amended on 2026-12-14: the listing reads files only
+
+A resolver that reads files replaces `go list` wherever the rules above use it.
+
+- **No command and no request.** The listing runs no `go` command and makes no request. It reads `go.mod`, `go.work`, `vendor/modules.txt`, the module cache and the walked files.
+- **`go list` is rejected as the resolver.** `GOPRIVATE` and `GONOPROXY` bypass `GOPROXY=off`, so it can fetch. In workspace mode it writes `go.work.sum`. Its error text cannot tell a package that is unbuildable in every configuration from one that is not loaded in this configuration. It answers for one module configuration only.
+- **Each external import resolves under the `go.mod` that governs the importing file.** A nested module resolves under its own `require` and `replace` lines, and also under the main build when the main build includes it. Required source that is absent from disk fails the listing. An import with no module prefix cannot be built, so it reaches nothing.
+- **The claim covers every `GOOS`, `GOARCH`, tag and cgo configuration** of each `go.mod` on disk, not the build's own. `-mod=mod`, `-modfile`, a `go` directive below 1.17 and any other case the resolver cannot read exactly fail the listing.
+- **A failed listing hashes its outcome,** so it does not relink on every build. The warning names the missing module and says to run `go mod download`.
+

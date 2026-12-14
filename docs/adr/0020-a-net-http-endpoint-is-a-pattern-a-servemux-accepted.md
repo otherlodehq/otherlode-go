@@ -12,7 +12,7 @@ The Java agent's endpoints map onto Go's `ServeMux`: a pattern is declared when 
 
 - **Declared.** Every pattern a `ServeMux` accepts is declared, once it has passed the conflict check: on `DefaultServeMux`, on a mux the adopter builds and on one a library builds. The discovery source is `REGISTRATION`. A `Server.Handler` that is not a `ServeMux` declares nothing, so it has nothing to report.
 - **A hit.** `ServeHTTP` counts a request when `findHandler` returned a matched pattern (`r.pat != nil`). A redirect, for a missing trailing slash or an unclean path, is not a call of the route and counts nothing. Nor does a 404.
-- **`ServeMux.Handler` counts too.** A caller that looks up the handler and calls it itself never passes through `ServeHTTP`, and its routes must not read never called. `ServeHTTP` does not call `Handler`, so a served request counts once.
+- **`ServeMux.Handler` counts too.** A caller that looks up the handler and calls it itself never passes through `ServeHTTP`, and its routes must not read never called. `ServeHTTP` does not call `Handler`, so a served request counts once. A caller that uses both counts twice. That can only hide a never-called route, never invent one.
 - **`GODEBUG=httpmuxgo121=1`** makes `ServeMux` match by Go 1.21's rules, with no pattern to count. The module declares nothing and reports itself disabled with `ROUTES_NOT_COUNTED`.
 
 ## Identity
@@ -25,7 +25,7 @@ The Java agent's endpoints map onto Go's `ServeMux`: a pattern is declared when 
 
 - **One slot per identity** (verb, route template, template kind), assigned at registration. Two muxes that register the same pattern share a slot, so a test suite that builds muxes over and over uses no new ones.
 - **Slot 0 is no slot.** A pattern without a slot counts into slot 0, which nothing reports, so it never counts into a real route.
-- **The array has a fixed size** and is never grown or replaced. When a new identity finds no free slot, the module is reported disabled, never left counting part of its routes.
+- **The array has a fixed size** and is never grown or replaced. When a new identity finds no free slot, the module is reported disabled with `TOO_MANY_ROUTES` (agent ADR 0102), never left counting part of its routes. `ROUTES_NOT_COUNTED` would say the module declared nothing.
 
 ## Handlers
 
@@ -37,7 +37,7 @@ The Java agent's endpoints map onto Go's `ServeMux`: a pattern is declared when 
 
 ## Framework markers
 
-When the binary links gin, chi, echo, gorilla/mux or grpc-go and otherlode-go has no endpoint module for it, the run reports a framework marker for it, found from the packages the link holds. The claim is narrow: the binary links that package, not that it serves routes. The server words it (server ADR 0071).
+When the binary links gin, chi, echo, gorilla/mux or grpc-go, the run reports a framework marker for it, found from the packages the link holds. It is sent whatever endpoint modules exist, as agent ADR 0072 sets for markers, and the server decides whether that framework's routes are covered. The claim is narrow: the binary links that package, not that it serves routes. The server words it (server ADR 0071).
 
 ## Considered options
 
@@ -53,6 +53,7 @@ When the binary links gin, chi, echo, gorilla/mux or grpc-go and otherlode-go ha
 - **No handler class for a handler outside the include rules.** Rejected: the server could not tell `pprof`'s routes from the adopter's.
 - **The registering caller as the handler class.** Rejected: it mixes two facts in one field. With the handler class alone, a wrapper such as `otelhttp.NewHandler(h)` names the wrapper's package, which would move the adopter's route out of the service's own count. The registrant package settles that case.
 - **No markers.** Rejected: a gin service would read as serving nothing.
+- **A marker only when otherlode-go has no module for the framework.** Rejected: coverage changes as modules ship, and the wire has no retraction. The server decides it from the agent version and the modules on the wire.
 
 ## Consequences
 
