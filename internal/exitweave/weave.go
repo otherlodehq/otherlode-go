@@ -82,9 +82,10 @@ func Weave(in Input) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	reason = strings.ReplaceAll(reason, NoteClose, ")")
 	src := added
 	if reason != "" {
-		note := NoteOpen + strings.ReplaceAll(reason, NoteClose, ")") + NoteClose
+		note := NoteOpen + reason + NoteClose
 		src = fmt.Sprintf(stamp, strconv.Quote(note))
 	}
 	p := filepath.Join(in.Dir, "otherlode_exithook_add.go")
