@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -130,6 +131,9 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		r.addPackage(p, counters, started)
 	}
 	r.callees = nil
+	if n := r.edges.unresolved; n > 0 {
+		warn(strconv.Itoa(n) + " call edges name a function the manifests do not declare, so they are not reported")
+	}
 	for _, p := range decoded {
 		if p != nil {
 			for _, c := range p.Classes {

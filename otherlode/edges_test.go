@@ -286,3 +286,46 @@ func TestAClassOverTheLimitsWithoutEdgesIsSkipped(t *testing.T) {
 		t.Fatalf("warned %q", *warned)
 	}
 }
+
+func TestNewRunWarnsOnceWhenAnEdgeIsUnresolved(t *testing.T) {
+	ca, cb := [1]uint64{}, [1]uint64{}
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "Gone", "func()", 0),
+		call(manifest.FormFunction, "example.com/b", "AlsoGone", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	ma, mb := manifest.Encode(a), manifest.Encode(b)
+	tbl := &linkedTable{format: tableFormat, entries: []tableEntry{
+		{path: "example.com/a", counters: unsafe.Pointer(&ca), manifest: &ma},
+		{path: "example.com/b", counters: unsafe.Pointer(&cb), manifest: &mb},
+	}}
+	var warned []string
+	newRun(tbl, resource{}, (&fakeSink{}).send, func() int64 { return 7 }, func(s string) { warned = append(warned, s) }, nil)
+	n := 0
+	for _, w := range warned {
+		if strings.HasPrefix(w, "2 call edges") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("warned %q", warned)
+	}
+}
+
+func TestNewRunWarnsOfNothingWhenEveryEdgeResolves(t *testing.T) {
+	ca, cb := [1]uint64{}, [1]uint64{}
+	a := pkg("example.com/a", fileClass("example.com/a/a.go", method("run", "func()",
+		call(manifest.FormFunction, "example.com/b", "F", "func()", 0))))
+	b := pkg("example.com/b", fileClass("example.com/b/b.go", method("F", "func()")))
+	ma, mb := manifest.Encode(a), manifest.Encode(b)
+	tbl := &linkedTable{format: tableFormat, entries: []tableEntry{
+		{path: "example.com/a", counters: unsafe.Pointer(&ca), manifest: &ma},
+		{path: "example.com/b", counters: unsafe.Pointer(&cb), manifest: &mb},
+	}}
+	var warned []string
+	newRun(tbl, resource{}, (&fakeSink{}).send, func() int64 { return 7 }, func(s string) { warned = append(warned, s) }, nil)
+	for _, w := range warned {
+		if strings.Contains(w, "call edge") {
+			t.Fatalf("warned %q", warned)
+		}
+	}
+}
