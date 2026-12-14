@@ -33,12 +33,17 @@ type config struct {
 	refusal          string
 }
 
-func loadConfig(getenv func(string) string, mainPath string, warn func(string)) config {
+// loadConfig reads the settings. testPkg is the import path of the package
+// a test binary tests, and is empty in any other binary.
+func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(string)) config {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	c := config{
 		enabled:       parseBool(warn, "OTHERLODE_ENABLED", get("OTHERLODE_ENABLED"), true),
-		testRun:       parseBool(warn, "OTHERLODE_TEST_RUN", get("OTHERLODE_TEST_RUN"), false),
+		testRun:       true,
 		flushInterval: parseInterval(warn, get("OTHERLODE_FLUSH_INTERVAL_SECONDS")),
+	}
+	if testPkg == "" {
+		c.testRun = parseBool(warn, "OTHERLODE_TEST_RUN", get("OTHERLODE_TEST_RUN"), false)
 	}
 	attrs := parseAttributes(warn, getenv("OTEL_RESOURCE_ATTRIBUTES"))
 	pick := func(check func(func(string), string, string) *string, sources ...[2]string) *string {
@@ -75,8 +80,18 @@ func loadConfig(getenv func(string) string, mainPath string, warn func(string)) 
 		c.environment = &env
 	}
 	c.instanceID = deref(pick(withinLimit, [2]string{"OTHERLODE_SERVICE_INSTANCE_ID", get("OTHERLODE_SERVICE_INSTANCE_ID")}))
-	if c.instanceID == "" {
+	switch {
+	case testPkg == "" && c.instanceID == "":
 		c.instanceID = newUUID()
+	case testPkg != "" && c.instanceID == "":
+		c.instanceID = validUTF8(testPkg)
+	case testPkg != "":
+		if id := c.instanceID + "/" + validUTF8(testPkg); len(id) <= maxValueBytes {
+			c.instanceID = id
+		} else {
+			warn(fmt.Sprintf("ignoring OTHERLODE_SERVICE_INSTANCE_ID, since it and the package path '%s' are longer than %d bytes together", testPkg, maxValueBytes))
+			c.instanceID = validUTF8(testPkg)
+		}
 	}
 
 	rawURL := get("OTHERLODE_EXPORT_URL")

@@ -17,7 +17,7 @@ import (
 
 const (
 	modulePath  = "go.otherlode.dev/go"
-	tableFormat = 2
+	tableFormat = 3
 )
 
 // tableEntry and linkedTable must match the layout of the table that
@@ -37,15 +37,20 @@ type linkedTable struct {
 	http    func() unsafe.Pointer
 	markers string
 	dirs    string
+	test    string
+	exit    func(func())
 }
 
 var table linkedTable
 
 func init() {
-	start(os.Getenv, os.Stderr)
+	start(os.Getenv, os.Stderr, os.Args)
 }
 
-func start(getenv func(string) string, out *os.File) (r *run) {
+func start(getenv func(string) string, out *os.File, args []string) (r *run) {
+	if table.test != "" && fuzzWorker(args) {
+		return nil
+	}
 	warn := func(s string) { fmt.Fprintln(out, "otherlode: warning: "+s) }
 	fail := func(s string) { fmt.Fprintln(out, "otherlode: error: "+s) }
 	defer func() {
@@ -62,7 +67,7 @@ func start(getenv func(string) string, out *os.File) (r *run) {
 	} else {
 		bi = nil
 	}
-	cfg := loadConfig(getenv, mainPath, warn)
+	cfg := loadConfig(getenv, mainPath, table.test, warn)
 	if !cfg.enabled {
 		return nil
 	}
@@ -101,8 +106,21 @@ func start(getenv func(string) string, out *os.File) (r *run) {
 	}
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
 	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
+	r.once = s.sendOnce
 	go r.loop(cfg.flushInterval)
+	if table.test != "" && table.exit != nil {
+		table.exit(r.exitHook)
+	}
 	return r
+}
+
+func fuzzWorker(args []string) bool {
+	for _, a := range args[min(1, len(args)):] {
+		if a == "-test.fuzzworker" || a == "--test.fuzzworker" || a == "-test.fuzzworker=true" || a == "--test.fuzzworker=true" {
+			return true
+		}
+	}
+	return false
 }
 
 func moduleVersion(bi *debug.BuildInfo) string {

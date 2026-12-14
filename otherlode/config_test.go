@@ -7,8 +7,12 @@ import (
 )
 
 func load(env map[string]string, mainPath string) (config, []string) {
+	return loadTest(env, mainPath, "")
+}
+
+func loadTest(env map[string]string, mainPath, testPkg string) (config, []string) {
 	var logs []string
-	c := loadConfig(func(k string) string { return env[k] }, mainPath, func(s string) { logs = append(logs, s) })
+	c := loadConfig(func(k string) string { return env[k] }, mainPath, testPkg, func(s string) { logs = append(logs, s) })
 	return c, logs
 }
 
@@ -162,5 +166,60 @@ func TestIllFormedBytesBecomeOneReplacementEach(t *testing.T) {
 		if got := validUTF8(in); got != want {
 			t.Errorf("%q: got %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestATestBinaryIsATestRunWhateverTheEnvironmentSays(t *testing.T) {
+	for _, v := range []string{"", "false", "FALSE", "banana", "true"} {
+		c, logs := loadTest(map[string]string{"OTHERLODE_TEST_RUN": v}, "example.com/shop.test", "example.com/shop")
+		if !c.testRun || c.environment == nil || *c.environment != "test" || len(logs) != 0 {
+			t.Errorf("OTHERLODE_TEST_RUN=%q: test run %v environment %v logs %q", v, c.testRun, c.environment, logs)
+		}
+	}
+	c, _ := loadTest(map[string]string{"OTHERLODE_ENVIRONMENT": "ci"}, "example.com/shop.test", "example.com/shop")
+	if *c.environment != "ci" {
+		t.Errorf("environment %q", *c.environment)
+	}
+}
+
+func TestATestBinaryKeepsTheServiceNameItWouldHave(t *testing.T) {
+	c, logs := loadTest(nil, "example.com/shop.test", "example.com/shop")
+	if c.serviceName != "shop.test" || len(logs) != 0 {
+		t.Fatalf("service %q logs %q", c.serviceName, logs)
+	}
+	c, _ = loadTest(map[string]string{"OTHERLODE_SERVICE_NAME": "shop"}, "example.com/shop.test", "example.com/shop")
+	if c.serviceName != "shop" {
+		t.Fatalf("service %q", c.serviceName)
+	}
+}
+
+func TestATestBinaryInstanceIDIsItsPackage(t *testing.T) {
+	for _, tc := range []struct {
+		pinned, want string
+	}{
+		{"", "example.com/shop"},
+		{"  ", "example.com/shop"},
+		{"ci-7", "ci-7/example.com/shop"},
+		{" ci-7 ", "ci-7/example.com/shop"},
+	} {
+		c, logs := loadTest(map[string]string{"OTHERLODE_SERVICE_INSTANCE_ID": tc.pinned}, "example.com/shop.test", "example.com/shop")
+		if c.instanceID != tc.want || len(logs) != 0 {
+			t.Errorf("pinned %q: instance %q logs %q, want %q", tc.pinned, c.instanceID, logs, tc.want)
+		}
+	}
+}
+
+func TestAPinnedInstanceIDThatLeavesNoRoomForThePackageIsDropped(t *testing.T) {
+	pinned := strings.Repeat("a", maxValueBytes-3)
+	c, logs := loadTest(map[string]string{"OTHERLODE_SERVICE_INSTANCE_ID": pinned}, "example.com/shop.test", "example.com/shop")
+	if c.instanceID != "example.com/shop" || len(logs) != 1 || !strings.Contains(logs[0], "OTHERLODE_SERVICE_INSTANCE_ID") {
+		t.Fatalf("instance %q logs %q", c.instanceID, logs)
+	}
+}
+
+func TestABinaryThatIsNoTestKeepsItsInstanceAndTestRunSettings(t *testing.T) {
+	c, _ := load(map[string]string{"OTHERLODE_TEST_RUN": "false", "OTHERLODE_SERVICE_INSTANCE_ID": "i-1"}, "example.com/shop")
+	if c.testRun || c.instanceID != "i-1" {
+		t.Fatalf("test run %v instance %q", c.testRun, c.instanceID)
 	}
 }

@@ -350,3 +350,13 @@ func TestAManifestWithoutRulesCarriesNone(t *testing.T) {
 		t.Fatalf("manifest %v", m)
 	}
 }
+
+func TestFinalFlushIsSentOnlyWhenSet(t *testing.T) {
+	m := pbtest.MustParse((&deltaBatch{resource: resource{serviceName: "s"}, finalFlush: true, flushComplete: true}).marshal())
+	if m.Uint(4) != 1 || m.Uint(8) != 1 || m.Has(2) || m.Has(3) {
+		t.Fatalf("final batch %v", m)
+	}
+	if m := pbtest.MustParse((&deltaBatch{resource: resource{serviceName: "s"}}).marshal()); m.Has(4) {
+		t.Fatalf("batch %v", m)
+	}
+}

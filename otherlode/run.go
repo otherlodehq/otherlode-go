@@ -36,14 +36,19 @@ type classState struct {
 	elements   int
 }
 
+const finalWait = 10 * time.Second
+
 type run struct {
-	res      resource
-	send     func(path string, body []byte) error
-	now      func() int64
-	warn     func(string)
-	classes  []*classState
-	skipped  []skippedClass
-	skipDone bool
+	res       resource
+	send      func(path string, body []byte) error
+	once      func(path string, body []byte) error
+	final     chan chan struct{}
+	finalWait time.Duration
+	now       func() int64
+	warn      func(string)
+	classes   []*classState
+	skipped   []skippedClass
+	skipDone  bool
 
 	listing      bool
 	listed       bool
@@ -73,7 +78,7 @@ type run struct {
 }
 
 func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string), bi *debug.BuildInfo) *run {
-	r := &run{res: res, send: send, now: now, warn: warn, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
+	r := &run{res: res, send: send, now: now, warn: warn, final: make(chan chan struct{}, 1), finalWait: finalWait, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
 	r.include, r.exclude = splitRules(t.include), splitRules(t.exclude)
@@ -277,12 +282,89 @@ func refused(err error) bool {
 }
 
 func (r *run) loop(interval time.Duration) {
-	time.Sleep(rand.N(interval))
+	jitter := time.NewTimer(rand.N(interval))
+	select {
+	case <-jitter.C:
+	case done := <-r.final:
+		r.safeFinalFlush(done)
+		return
+	}
 	t := time.NewTicker(interval)
 	for {
+		select {
+		case done := <-r.final:
+			r.safeFinalFlush(done)
+			return
+		default:
+		}
 		r.safeFlush()
-		<-t.C
+		select {
+		case <-t.C:
+		case done := <-r.final:
+			r.safeFinalFlush(done)
+			return
+		}
 	}
+}
+
+// exitHook asks the loop for the final flush and waits for it, at most
+// r.finalWait. It prints nothing and never panics.
+func (r *run) exitHook() {
+	defer func() { recover() }()
+	wait := time.NewTimer(r.finalWait)
+	defer wait.Stop()
+	done := make(chan struct{})
+	select {
+	case r.final <- done:
+	default:
+		return
+	}
+	select {
+	case <-done:
+	case <-wait.C:
+	}
+}
+
+func (r *run) safeFinalFlush(done chan struct{}) {
+	defer close(done)
+	defer func() { recover() }()
+	r.finalFlush()
+}
+
+// finalFlush sends what a flush sends, each payload once and silently, and
+// stops at the first failure. The empty final_flush batch that ends it
+// claims the flush complete, since every batch before it was confirmed.
+func (r *run) finalFlush() {
+	if r.once != nil {
+		r.send = r.once
+	}
+	start := r.now()
+	r.flushStart = start
+	if r.http != nil {
+		r.http.poll(start)
+	}
+	for _, ch := range r.manifestChunks() {
+		if r.sendManifest(ch, start) != nil {
+			return
+		}
+	}
+	r.manifestPendingSince = 0
+	for _, b := range r.hitBatches(start) {
+		if b.size() == 0 {
+			continue
+		}
+		if r.sendDelta(b.deltas, b.eps, false) != nil {
+			return
+		}
+		for _, h := range b.hits {
+			h.class.baseline[h.probe] = h.value
+		}
+		for _, h := range b.epHits {
+			h.ep.baseline = h.value
+		}
+	}
+	r.hitsPendingSince = 0
+	r.sendBatch(nil, nil, true, true)
 }
 
 func (r *run) safeFlush() {
@@ -615,8 +697,12 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 func (r *run) heartbeat(complete bool) error { return r.sendDelta(nil, nil, complete) }
 
 func (r *run) sendDelta(deltas []probeDelta, eps []endpointDelta, complete bool) error {
+	return r.sendBatch(deltas, eps, complete, false)
+}
+
+func (r *run) sendBatch(deltas []probeDelta, eps []endpointDelta, complete, final bool) error {
 	r.seq++
-	b := deltaBatch{resource: r.res, deltas: deltas, endpointDeltas: eps, payloadSequence: r.seq, countsPendingSince: r.pendingSince(), flushComplete: complete}
+	b := deltaBatch{resource: r.res, deltas: deltas, endpointDeltas: eps, payloadSequence: r.seq, countsPendingSince: r.pendingSince(), flushComplete: complete, finalFlush: final}
 	if err := r.send(deltaPath, b.marshal()); err != nil {
 		return err
 	}

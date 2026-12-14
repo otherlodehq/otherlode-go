@@ -59,6 +59,14 @@ func newHTTPSender(base, token string, warn func(string)) *httpSender {
 	}
 }
 
+// sendOnce is send with one attempt and no notices printed.
+func (s *httpSender) sendOnce(path string, body []byte) error {
+	once := *s
+	once.maxAttempts = 1
+	once.warn = func(string) {}
+	return once.send(path, body)
+}
+
 // send returns nil only when the receiver answered 202.
 func (s *httpSender) send(path string, body []byte) error {
 	uri := s.base + path

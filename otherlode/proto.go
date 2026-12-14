@@ -58,6 +58,7 @@ type deltaBatch struct {
 	payloadSequence    int64
 	countsPendingSince int64
 	flushComplete      bool
+	finalFlush         bool
 }
 
 type probeLocation struct {
@@ -208,6 +209,7 @@ func (b *deltaBatch) marshal() []byte {
 			e.int64(3, d.hitsTotal)
 		})
 	}
+	e.bool(4, b.finalFlush)
 	e.int64(6, b.payloadSequence)
 	e.int64(7, b.countsPendingSince)
 	e.bool(8, b.flushComplete)
