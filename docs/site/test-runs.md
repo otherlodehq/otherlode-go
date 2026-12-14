@@ -56,7 +56,7 @@ A test that starts its own binary again, such as a helper process, starts a seco
 
 ## What the agent sends when the test process exits
 
-A test usually ends before the first flush, which happens within the flush interval (60 seconds by default). So a test binary sends a final report when the process exits. It covers a passing run, `t.FailNow`, `os.Exit` inside a test and a `TestMain` that calls `os.Exit` itself.
+A test usually ends before the first flush, which happens within the flush interval (60 seconds by default). So a test binary sends a final report when the process exits. It covers a passing run, `t.FailNow`, `os.Exit` inside a test and a `TestMain` that calls `os.Exit` itself. It doesn't cover `os.Exit` inside a `synctest` bubble, which sends nothing.
 
 The final report is the manifest if it hasn't gone yet, then the counts that changed, then an empty batch marked `final_flush`. That batch carries `flush_complete` when every earlier payload was confirmed. The agent tries each payload once and stops at the first failure.
 
@@ -81,6 +81,22 @@ The scheduled flush still runs. For a release `otherlode-go` doesn't read, updat
 
 ## Output
 
-A test process prints nothing from the agent when `OTHERLODE_EXPORT_URL` is unset. A test that compares the output of a child process byte for byte sees the same bytes with and without the agent. With the variable set, a scheduled flush that can't deliver prints a warning, as it does in a production binary. The exit report never prints.
+With `OTHERLODE_EXPORT_URL` unset, a test binary prints no delivery warning. A scheduled flush that can't deliver stays silent, so the output of a test that runs its own children matches a run without the agent. With the variable set, a flush that can't deliver prints a warning, as it does in a production binary. The exit report never prints.
 
-A test binary built with plain `go test`, without `otherlode-go`, stays off and prints nothing, even with the blank import.
+The agent still prints what isn't about delivery:
+
+- A setting it rejects or questions, such as `OTHERLODE_AUTH_TOKEN` set with no `OTHERLODE_EXPORT_URL`:
+
+  ```text
+  otherlode: warning: OTHERLODE_AUTH_TOKEN is set but OTHERLODE_EXPORT_URL is not, so the token goes to the default http://localhost:4319
+  ```
+
+- A warning about what it can't count. A `-coverpkg=all` test binary prints this when its first scheduled flush runs:
+
+  ```text
+  otherlode: warning: endpoint module net-http disabled itself: net/http server.go, pattern.go and csrf.go are not among the files the compiler received
+  ```
+
+A test that compares a child's output byte for byte sees the same bytes with and without the agent only when none of these apply.
+
+A test binary built with plain `go test`, without `otherlode-go`, stays off. It prints no delivery warning and no exit report, but it reads its settings first, so a rejected setting still prints its warning.
