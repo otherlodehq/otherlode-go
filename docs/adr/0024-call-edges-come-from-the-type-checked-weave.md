@@ -4,7 +4,7 @@ status: accepted
 
 # Call edges come from the type-checked weave and are resolved before they are sent
 
-Decided on 2026-12-15 in the chunk 9 grilling, with agent ADR 0103 and server ADR 0112. The advisor approved it in Luke's place; the choices that shape a dead-code claim wait for his look in `GO-STATUS.md`.
+Decided on 2026-12-14 in the chunk 9 grilling, with agent ADR 0103 and server ADR 0112. The advisor approved it in Luke's place; the choices that shape a dead-code claim wait for his look in `GO-STATUS.md`.
 
 The server reads a never-hit function as uncalled when no edge reaches it, and it drops an edge whose callee it cannot find. So a missing or misnamed edge invents dead code, while an extra edge only hides some. Every choice here takes the side that hides: where the weave is unsure, it widens.
 

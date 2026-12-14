@@ -29,7 +29,7 @@ A test asks what the agent counted, the way the Java testkit answers. The Java t
 - A test that imports `otherlodetest` links the runtime, so its binary reports without a blank import.
 - Each new server rule for Go needs the same rule in the testkit before a zero-count query covers it.
 
-## Amended on 2026-12-15: what counts as not counted
+## Amended on 2026-12-14: what counts as not counted
 
 Decided in the chunk 8 build. The rule above names generated and routine probes as not counted, but the runtime counts them. Only the server's claims leave them out.
 

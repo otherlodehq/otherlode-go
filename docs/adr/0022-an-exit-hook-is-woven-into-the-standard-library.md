@@ -33,7 +33,7 @@ The runtime flushes on a timer, so a short test sends nothing. A hook after `m.R
 - With the endpoint unreachable and connections dropped, a test process can take up to 10 seconds longer to exit.
 - A patch release that changes a matched body turns the final flush off until a release of the tool reads it.
 
-## Amended on 2026-12-15: the seam is always added
+## Amended on 2026-12-14: the seam is always added
 
 Decided in the chunk 8 build review, after a `-coverpkg=all` build failed to link. The compiler receives a coverage-rewritten `hooks.cover.go` there, so the bodies do not match.
 

@@ -33,7 +33,7 @@ A test binary that reports as a production run makes its package a production se
 - Every unnamed test package is a service of its own. A service that only test runs reach is not listed and makes no claim.
 - A test that starts its own binary again, the helper-process pattern, starts a second process on the same instance. Its counts are a run of their own, since a run is one process.
 
-## Amended on 2026-12-15: what a test process prints
+## Amended on 2026-12-14: what a test process prints
 
 Decided in the chunk 8 build review. The advisor's rule of no added output under the default settings stands, and the build showed what it covers.
 
