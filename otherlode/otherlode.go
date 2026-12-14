@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -43,6 +44,8 @@ type linkedTable struct {
 
 var table linkedTable
 
+var readBuildInfo = debug.ReadBuildInfo
+
 func init() {
 	start(os.Getenv, os.Stderr, os.Args)
 }
@@ -57,7 +60,7 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 		}
 	}()
 	var mainPath, agentVersion string
-	bi, ok := debug.ReadBuildInfo()
+	bi, ok := readBuildInfo()
 	if ok {
 		mainPath = bi.Path
 		agentVersion = moduleVersion(bi)
@@ -76,6 +79,8 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 		return nil
 	}
 	switch {
+	case table.format == 0 && strings.HasSuffix(mainPath, ".test"):
+		return nil
 	case table.format == 0:
 		fail("this binary was not built with otherlode-go, so nothing is counted and the agent is off")
 		return nil
@@ -111,6 +116,8 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
 	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
 	r.once = s.sendOnce
+	r.stopSending = s.stop
+	r.quiet = testPkg != "" && strings.TrimSpace(getenv("OTHERLODE_EXPORT_URL")) == ""
 	go r.loop(cfg.flushInterval)
 	if testPkg != "" && table.exit != nil {
 		table.exit(r.exitHook)
@@ -120,13 +127,18 @@ func start(getenv func(string) string, out *os.File, args []string) (r *run) {
 
 func fuzzWorker(args []string) bool {
 	for _, a := range args[min(1, len(args)):] {
-		if a == "-test.fuzzworker" || a == "--test.fuzzworker" || a == "-test.fuzzworker=true" || a == "--test.fuzzworker=true" {
+		switch a {
+		case "-test.fuzzworker", "--test.fuzzworker", "-test.fuzzworker=true", "--test.fuzzworker=true":
 			return true
+		case "--":
+			return false
+		}
+		if !strings.HasPrefix(a, "-") {
+			return false
 		}
 	}
 	return false
 }
-
 func moduleVersion(bi *debug.BuildInfo) string {
 	m := &bi.Main
 	if m.Path != modulePath {

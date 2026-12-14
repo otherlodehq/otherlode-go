@@ -2,6 +2,7 @@ package otherlode
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -33,6 +34,8 @@ type httpSender struct {
 	maxRetryAfter  time.Duration
 	sleep          func(time.Duration)
 	warn           func(string)
+	ctx            context.Context
+	stop           context.CancelFunc
 }
 
 func newHTTPSender(base, token string, warn func(string)) *httpSender {
@@ -44,7 +47,10 @@ func newHTTPSender(base, token string, warn func(string)) *httpSender {
 		IdleConnTimeout:       90 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second,
 	}
-	return &httpSender{
+	ctx, stop := context.WithCancel(context.Background())
+	s := &httpSender{
+		ctx:   ctx,
+		stop:  stop,
 		base:  base,
 		token: token,
 		client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -54,14 +60,23 @@ func newHTTPSender(base, token string, warn func(string)) *httpSender {
 		initialBackoff: 200 * time.Millisecond,
 		maxBackoff:     30 * time.Second,
 		maxRetryAfter:  2 * time.Second,
-		sleep:          time.Sleep,
 		warn:           warn,
 	}
+	s.sleep = func(d time.Duration) {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-s.ctx.Done():
+		}
+	}
+	return s
 }
 
 func (s *httpSender) sendOnce(path string, body []byte) error {
 	once := *s
 	once.maxAttempts = 1
+	once.ctx = context.Background()
 	once.warn = func(string) {}
 	return once.send(path, body)
 }
@@ -72,6 +87,9 @@ func (s *httpSender) send(path string, body []byte) error {
 	backoff := s.initialBackoff
 	var last error
 	for attempt := 1; attempt <= s.maxAttempts; attempt++ {
+		if s.ctx.Err() != nil {
+			return &sendError{msg: "sending to " + uri + " stopped"}
+		}
 		status, retryAfter, err := s.attempt(uri, body)
 		switch {
 		case err != nil:
@@ -101,7 +119,7 @@ func (s *httpSender) send(path string, body []byte) error {
 }
 
 func (s *httpSender) attempt(uri string, body []byte) (int, time.Duration, error) {
-	req, err := http.NewRequest(http.MethodPost, uri, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, uri, bytes.NewReader(body))
 	if err != nil {
 		return 0, 0, err
 	}

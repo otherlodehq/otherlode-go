@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -345,7 +346,7 @@ func TestTheExitHookStartAddsSendsTheFinalFlush(t *testing.T) {
 }
 
 func TestAnOtherFormatTableIsNotReadForItsTestFlag(t *testing.T) {
-	for _, format := range []int{0, tableFormat - 1, tableFormat + 1} {
+	for _, format := range []int{tableFormat - 1, tableFormat + 1} {
 		tbl, added := startTable(t)
 		tbl.format = format
 		withTable(t, tbl)
@@ -353,6 +354,102 @@ func TestAnOtherFormatTableIsNotReadForItsTestFlag(t *testing.T) {
 		r := start(env(nil), out, []string{"x.test", "-test.fuzzworker"})
 		if r != nil || *added != 0 || !strings.Contains(printed(t, out), "otherlode: error:") {
 			t.Errorf("format %d: run %v, hooks added %d, printed %q", format, r, *added, printed(t, out))
+		}
+	}
+}
+
+func TestExitHookStopsTheScheduledSender(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, _ := finalRun(t, sink, &clock)
+	stops := 0
+	r.stopSending = func() { stops++ }
+	r.exitHook()
+	if stops != 1 || !r.exiting.Load() {
+		t.Fatalf("stops %d exiting %v", stops, r.exiting.Load())
+	}
+}
+
+func TestDeliveryWarningsAreHeldBackWhenQuietAndAtExit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*run)
+		want  int
+	}{
+		{"loud", func(*run) {}, 2},
+		{"quiet", func(r *run) { r.quiet = true }, 0},
+		{"exiting", func(r *run) { r.exiting.Store(true) }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, clock := &fakeSink{fail: []error{outage, outage}}, int64(1000)
+			r, counters := finalRun(t, sink, &clock)
+			counters[0][0] = 1
+			var warned []string
+			r.warn = func(s string) { warned = append(warned, s) }
+			tc.setup(r)
+			r.flush()
+			if len(warned) != tc.want {
+				t.Fatalf("warned %q", warned)
+			}
+		})
+	}
+}
+
+func TestStartIsQuietAboutDeliveryOnlyInATestBinaryWithNoExportURL(t *testing.T) {
+	for _, tc := range []struct {
+		test string
+		env  map[string]string
+		want bool
+	}{
+		{"example.com/a", nil, true},
+		{"example.com/a", map[string]string{"OTHERLODE_EXPORT_URL": "http://127.0.0.1:1"}, false},
+		{"", nil, false},
+	} {
+		tbl, _ := startTable(t)
+		tbl.test = tc.test
+		withTable(t, tbl)
+		r := start(env(tc.env), quiet(t), []string{"x"})
+		if r == nil || r.quiet != tc.want {
+			t.Errorf("test %q env %v: quiet %v, want %v", tc.test, tc.env, r != nil && r.quiet, tc.want)
+		}
+	}
+}
+
+func TestATestBinaryWithNoTableStaysOffAndPrintsNothing(t *testing.T) {
+	old := readBuildInfo
+	t.Cleanup(func() { readBuildInfo = old })
+	for _, tc := range []struct {
+		path      string
+		wantError bool
+	}{
+		{"example.com/shop.test", false},
+		{"example.com/shop", true},
+	} {
+		readBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{Path: tc.path}, true }
+		withTable(t, linkedTable{})
+		out := quiet(t)
+		if r := start(env(nil), out, []string{"x"}); r != nil {
+			t.Errorf("%s: run %v", tc.path, r)
+		}
+		if got := strings.Contains(printed(t, out), "not built with otherlode-go"); got != tc.wantError {
+			t.Errorf("%s: printed %q", tc.path, printed(t, out))
+		}
+	}
+}
+
+func TestAFuzzWorkerFlagCountsOnlyWhereTheFlagParserReads(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"x.test", "-test.fuzzworker"}, true},
+		{[]string{"x.test", "-test.run=X", "-test.fuzzworker", "arg"}, true},
+		{[]string{"x.test", "-test.run=X", "--", "-test.fuzzworker"}, false},
+		{[]string{"x.test", "arg", "-test.fuzzworker"}, false},
+		{[]string{"x.test"}, false},
+		{nil, false},
+	} {
+		if got := fuzzWorker(tc.args); got != tc.want {
+			t.Errorf("%q: got %v, want %v", tc.args, got, tc.want)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -39,16 +40,19 @@ type classState struct {
 const finalWait = 10 * time.Second
 
 type run struct {
-	res       resource
-	send      func(path string, body []byte) error
-	once      func(path string, body []byte) error
-	final     chan chan struct{}
-	finalWait time.Duration
-	now       func() int64
-	warn      func(string)
-	classes   []*classState
-	skipped   []skippedClass
-	skipDone  bool
+	res         resource
+	send        func(path string, body []byte) error
+	once        func(path string, body []byte) error
+	stopSending func()
+	exiting     atomic.Bool
+	quiet       bool
+	final       chan chan struct{}
+	finalWait   time.Duration
+	now         func() int64
+	warn        func(string)
+	classes     []*classState
+	skipped     []skippedClass
+	skipDone    bool
 
 	listing      bool
 	listed       bool
@@ -309,6 +313,10 @@ func (r *run) loop(interval time.Duration) {
 
 func (r *run) exitHook() {
 	defer func() { recover() }()
+	r.exiting.Store(true)
+	if r.stopSending != nil {
+		r.stopSending()
+	}
 	wait := time.NewTimer(r.finalWait)
 	defer wait.Stop()
 	done := make(chan struct{})
@@ -409,7 +417,7 @@ func (r *run) flush() {
 		}
 		manifestOK, allConfirmed = false, false
 		manifestOutage = !refused(err)
-		r.warn("manifest export failed, will retry next flush: " + err.Error())
+		r.deliveryWarn("manifest export failed, will retry next flush: " + err.Error())
 		if r.manifestPendingSince == 0 {
 			r.manifestPendingSince = start
 		}
@@ -422,7 +430,7 @@ func (r *run) flush() {
 	deltaOutage := r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed)
 	if !manifestOutage && !deltaOutage && r.acceptedSeq != 0 && (r.pendingSince() == 0) != (r.acceptedPending == 0) {
 		if err := r.heartbeat(false); err != nil {
-			r.warn("heartbeat export failed, will retry next flush: " + err.Error())
+			r.deliveryWarn("heartbeat export failed, will retry next flush: " + err.Error())
 		}
 	}
 }
@@ -648,7 +656,7 @@ func (r *run) sendHits(start int64, pendingAtStart, hitsWerePending bool, allCon
 		if hits && r.hitsPendingSince == 0 {
 			r.hitsPendingSince = start
 		}
-		r.warn(what + " export failed, will retry next flush: " + err.Error())
+		r.deliveryWarn(what + " export failed, will retry next flush: " + err.Error())
 		return !refused(err)
 	}
 	if pendingAtStart {
@@ -703,4 +711,10 @@ func (r *run) sendBatch(deltas []probeDelta, eps []endpointDelta, complete, fina
 	}
 	r.accepted(b.payloadSequence, b.countsPendingSince)
 	return nil
+}
+
+func (r *run) deliveryWarn(s string) {
+	if !r.quiet && !r.exiting.Load() {
+		r.warn(s)
+	}
 }

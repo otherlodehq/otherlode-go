@@ -210,3 +210,55 @@ func TestHTTPDateReadsWhatJavaReads(t *testing.T) {
 		}
 	}
 }
+
+func TestStopCutsTheBackoffOfASendInFlight(t *testing.T) {
+	rec := &recorder{statuses: []int{503, 503, 503, 503, 503}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := newHTTPSender(srv.URL, "", func(string) {})
+	done := make(chan error, 1)
+	go func() { done <- s.send("/p", nil) }()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	s.stop()
+	if err := <-done; err == nil {
+		t.Fatal("the send succeeded")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the send ended %v after the stop", took)
+	}
+	if err := s.send("/p", nil); err == nil || len(rec.requests) > 2 {
+		t.Fatalf("a stopped sender sent again: %v after %d requests", err, len(rec.requests))
+	}
+}
+
+func TestStopCancelsARequestWaitingForAnAnswer(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-block }))
+	defer srv.Close()
+	defer close(block)
+	s := newHTTPSender(srv.URL, "", func(string) {})
+	done := make(chan error, 1)
+	go func() { done <- s.send("/p", nil) }()
+	time.Sleep(100 * time.Millisecond)
+	s.stop()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the send succeeded")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the send did not end")
+	}
+}
+
+func TestSendOnceIgnoresAStop(t *testing.T) {
+	rec := &recorder{}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := newHTTPSender(srv.URL, "", func(string) {})
+	s.stop()
+	if err := s.sendOnce("/p", nil); err != nil {
+		t.Fatal(err)
+	}
+}
