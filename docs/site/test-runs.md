@@ -79,7 +79,7 @@ The manifest of a test binary grows by the probes and edges of its test files.
 
 ### Test files the agent skips
 
-The agent skips a test file that starts with a `//line` directive naming a `.go` file, or that uses an identifier starting with `otherlode_`. Apart from the one case below, the tests run as they do without the agent, and the skip is reported under the test file's class, such as `example.com/shop/lined_test.go`, with the reason.
+The agent skips a test file whose name holds a line break, that starts with a `//line` directive naming a `.go` file, or that uses an identifier starting with `otherlode_`. Apart from the one case below, the tests run as they do without the agent, and the skip is reported under the test file's class, such as `example.com/shop/lined_test.go`, with the reason.
 
 - In an internal test file, the agent skips that file only. The rest of the package stays woven. An internal test file that declares a name the agent generates at package level, such as `otherlode_m`, still fails the build, since the agent declares that name in the same package.
 - In an external test package, the agent skips every file of the package. Each file is reported with the reason, or with "not woven" and the name of the file that caused the skip.

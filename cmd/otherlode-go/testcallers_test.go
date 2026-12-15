@@ -288,7 +288,7 @@ func TestAPlainPackageNamedLikeAnExternalTestPackageStillLinks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "shop_test"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tcWrite(t, filepath.Join(dir, "shop_test"), "helper.go", "package helper\n\nfunc One() int { return 1 }\n")
+	tcWrite(t, filepath.Join(dir, "shop_test"), "helper.go", "package helper\n\nvar otherlode_cache = 1\n\nfunc One() int { return otherlode_cache }\n")
 	tcWrite(t, filepath.Join(dir, "shop"), "helper_test.go",
 		"package shop\n\nimport (\n\t\"testing\"\n\n\thelper \""+tcShop+"_test\"\n)\n\nfunc TestHelper(t *testing.T) {\n\tif helper.One() != 1 {\n\t\tt.Fatal(\"one\")\n\t}\n}\n")
 	if out, err := runIn(dir, goEnv(), "go", "test", "-count=1", "./shop"); err != nil {
@@ -317,4 +317,51 @@ func TestAnExternalTestFileWithACommaInItsNameBuilds(t *testing.T) {
 		t.Fatalf("plain go test: %v\n%s", err, out)
 	}
 	buildWith(t, dir, []string{tcRules}, "test", "-count=1", "./shop")
+}
+
+func TestAnExternalTestPackageTheListingMissesFailsTheLink(t *testing.T) {
+	for _, c := range []struct{ name, extra string }{
+		{"woven", ""},
+		{"skipped", "package shop_test\n\nvar otherlode_z = 1\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := fixture(t, "tcallers")
+			for _, f := range []string{"ext_test.go", "example_test.go"} {
+				src, err := os.ReadFile(filepath.Join(dir, "shop", f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tcWrite(t, filepath.Join(dir, "shop"), f, "//go:build x\n\n"+string(src))
+			}
+			if c.extra != "" {
+				tcWrite(t, filepath.Join(dir, "shop"), "res_test.go", "//go:build x\n\n"+c.extra)
+			}
+			out, err := runIn(dir, goEnv(tcRules), "go", "test", "-tags=x", "-toolexec="+toolBin, "-c", "-o", filepath.Join(t.TempDir(), "shop.test"), "./shop")
+			if err == nil || !strings.Contains(out, tcShop+"_test") || !strings.Contains(out, "did not list it") {
+				t.Fatalf("want the link to fail on %s_test, got %v\n%s", tcShop, err, out)
+			}
+		})
+	}
+}
+
+func TestATestFileWithALineBreakInItsNameIsSkipped(t *testing.T) {
+	for _, pkg := range []string{"shop", "shop_test"} {
+		t.Run(pkg, func(t *testing.T) {
+			dir := fixture(t, "tcallers")
+			tcWrite(t, filepath.Join(dir, "shop"), "nl\nb_test.go", "package "+pkg+"\n\nimport \"testing\"\n\nfunc TestBreak(t *testing.T) {}\n")
+			if out, err := runIn(dir, goEnv(), "go", "test", "-count=1", "./shop"); err != nil {
+				t.Fatalf("plain go test: %v\n%s", err, out)
+			}
+			buildWith(t, dir, []string{tcRules}, "test", "-count=1", "./shop")
+		})
+	}
+}
+
+func TestAnOverlaidExternalTestFileIsATestFileWhateverItsName(t *testing.T) {
+	dir := fixture(t, "tcallers")
+	ov := filepath.Join(t.TempDir(), "ov.go")
+	tcWrite(t, filepath.Dir(ov), "ov.go", "package shop_test\n\nimport \"testing\"\n\nvar otherlode_z = 1\n\nfunc TestOverlay(t *testing.T) { _ = otherlode_z }\n")
+	cfg := filepath.Join(t.TempDir(), "overlay.json")
+	tcWrite(t, filepath.Dir(cfg), "overlay.json", `{"Replace":{"`+filepath.Join(dir, "shop", "ext_test.go")+`":"`+ov+`"}}`)
+	buildWith(t, dir, []string{tcRules}, "test", "-overlay="+cfg, "-count=1", "./shop")
 }

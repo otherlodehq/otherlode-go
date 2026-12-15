@@ -244,7 +244,7 @@ func weavePackage(toolPath string, c compileCfg, args []string, path string, ext
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasSuffix(name, "_test.go") {
+		if external || strings.HasSuffix(name, "_test.go") {
 			tests = append(tests, testFile{name, skipReason(name, src)})
 			inputs = append(inputs, weave.Input{Name: name, Src: src, Entry: true, Skip: tests[len(tests)-1].reason})
 			slots = append(slots, i)
@@ -318,6 +318,9 @@ func weavePackage(toolPath string, c compileCfg, args []string, path string, ext
 type testFile struct{ name, reason string }
 
 func skipReason(name string, src []byte) string {
+	if strings.ContainsAny(filepath.Base(name), "\r\n") {
+		return "has a line break in its name"
+	}
 	if namesGoFile(src) {
 		return "starts with a //line directive, so another tool may have rewritten it"
 	}

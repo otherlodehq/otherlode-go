@@ -16,7 +16,7 @@ A spike wove `_test.go` files on go1.26.12 and go1.27.5. `go test` output stayed
 
 - **Test files get entry probes and edges,** with the same edge rules as production code, conversions and widened calls included *(revisit)*. They get no branch sites, since nothing reads a test file's branches.
 - **Scope.** An include rule that covers a package covers its external test package, matched on the test variant (`x_test [x.test]`), not on a `_test` suffix.
-- **A test file the weave cannot take is skipped with a reason,** never refused: a file whose first line is a `//line` naming a `.go` file, or one that uses an `otherlode_` identifier. In an external test package, such a file skips the package's weave, since the woven files would add `otherlode_` identifiers to the same package. A skip names the test file's class only, never a production type. A test build that built before still builds.
+- **A test file the weave cannot take is skipped with a reason,** never refused: a file whose name holds a line break, one whose first line is a `//line` naming a `.go` file, or one that uses an `otherlode_` identifier. Every file of an external test package counts as a test file, whatever its name. In an external test package, such a file skips the package's weave, since the woven files would add `otherlode_` identifiers to the same package. A skip names the test file's class only, never a production type. A test build that built before still builds.
 - **Methods a test file declares on a production type** are declared in the test run as probes of that class. The server reads them as part of a production class, so they are never test callers, and calls made through them name none.
 - **The gate is unchanged.** A test binary never sets `call_edges_recorded`.
 - **Service name** *(revisit)*. A test run keeps ADR 0021's default, `<package>.test`. Test callers reach a production service only when its name is set in the test run, and the docs say so.
@@ -28,6 +28,7 @@ A spike wove `_test.go` files on go1.26.12 and go1.27.5. `go test` output stayed
 - A benchmark of a function a test file declares pays one increment per call.
 - About 360 of 820 never-hit production methods in the server's tests gain a test caller only through a conversion (measured without a database).
 - A function or method that a skipped test file declares has no probe, yet a call to it from a woven test file leaves an edge, and a method it declares appears in its type's method set. The skip names no class the server can tie these to. A test run claims nothing, so this hides nothing.
+- An `-overlay` that adds an external test file not on disk fails the link, since the listing does not read the overlay and so does not list the package.
 - An internal test file that declares a package-level name the weave generates, such as `otherlode_m`, fails the build, as it did before test files were woven. Skipping the file cannot help, since it shares the package with the generated file.
 
 ## Consequences
