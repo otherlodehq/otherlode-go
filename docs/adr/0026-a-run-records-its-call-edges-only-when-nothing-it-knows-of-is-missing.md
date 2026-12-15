@@ -10,7 +10,7 @@ The server reads a never-hit Go method as uncalled only when every Go run in sco
 
 ## Evidence
 
-A hit oracle built the Go demo, the collector and the server with the build tool and ran each under load. It listed every method that ran but had no recorded caller and no reason. It found none in 20 of 31, 147 of 215 and 1,567 of 2,358 methods that ran. A second fact-find found one shape that does lose a caller: an in-scope type used as a type argument of an out-of-scope generic, where the instantiation is written outside any function body and in-scope code calls a method of the instance. A `types.Implements` check found no miss among the calls that widened to nothing.
+A hit oracle built the Go demo, the collector and the server with the build tool and ran each under load. It listed every method that ran but had no recorded caller and no reason. It found none in 20 of 31, 147 of 215 and 1,567 of 2,358 methods that ran. A second fact-find found one shape that does lose a caller: an in-scope type used as a type argument of an out-of-scope generic, where the instantiation is written outside any function body and in-scope code calls a method of the instance. The review's adversarial fixtures found two more: the same with an in-scope generic, and a method called on a type-parameter value in a package that converted none. A `types.Implements` check found no miss among the calls that widened to nothing.
 
 ## The gate
 
@@ -25,8 +25,8 @@ When the gate fails, the runtime warns once at start-up and names each failing r
 
 ## Gaps closed before the signal
 
-- **A generic instance from out of scope.** A function body that converts, selects on or passes a value whose type holds an instance of an out-of-scope generic type converts the instance's in-scope type arguments, as an instantiation written in the body does (ADR 0025).
-- **A reference through an interface in an initialiser.** A call, method value or method expression through an interface in a package-level initialiser labels what the same reference would reach in a function body with `PACKAGE_VARIABLE`.
+- **A generic instance written outside a body.** A function body that selects on or converts a value whose type holds an instance of a generic type converts the instance's type arguments, as an instantiation written in the body does (ADR 0025): always for an out-of-scope generic, and on a selection for an in-scope one only when its package converts type parameters. A method selected on a type-parameter value counts as converting it; a selection on a value of the package's own generic type does not. Passing such a value as an argument adds nothing: it reaches out-of-scope code only through a conversion, an inferred instantiation or a selection in the callee, each of which converts already.
+- **A reference through an interface in an initialiser.** A call, method value or method expression through an in-scope or anonymous interface in a package-level initialiser labels what the same reference would reach in a function body with `PACKAGE_VARIABLE`.
 - **`//go:linknamestd`** reads as `//go:linkname`.
 
 ## Accepted

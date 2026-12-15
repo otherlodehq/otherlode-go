@@ -522,3 +522,77 @@ func TestNewRunDropsAnEdgeIntoAnOversizeClass(t *testing.T) {
 		t.Errorf("stats %+v", r.edges)
 	}
 }
+
+func runIface() manifest.Interface {
+	return iface(pkgA+".I", imethod("Run", msig(nil), "func()"))
+}
+
+func runTypes(b *manifest.Package) {
+	b.Types = []manifest.Type{
+		typeSet(pkgB+".W", nil, tmethod("Run", msig(nil), pkgB+".W"), tmethod("Other", msig(nil), pkgB+".W")),
+		typeSet(pkgB+".X", nil, tmethod("Run", msig([]string{"int"}), pkgB+".X")),
+		typeSet(pkgB+".Y", nil, tmethod("Stop", msig(nil), pkgB+".Y")),
+	}
+}
+
+func runClasses() []manifest.Class {
+	return []manifest.Class{
+		typeClass(pkgB+".W", method("Run", "func()"), method("Other", "func()")),
+		typeClass(pkgB+".X", method("Run", "func(int)")),
+		typeClass(pkgB+".Y", method("Stop", "func()")),
+	}
+}
+
+func TestAReferenceThroughAnInScopeInterfaceInAnInitialiserLabelsTheMethodsOfTheTypesThatListIt(t *testing.T) {
+	for name, kind := range map[string]manifest.EdgeKind{"call": manifest.EdgeCall, "value": manifest.EdgeCreates} {
+		t.Run(name, func(t *testing.T) {
+			a := pkg(pkgA, fileClass(pkgA+"/a.go", method("main", "func()")))
+			a.Interfaces = []manifest.Interface{runIface()}
+			a.InitRefs = []manifest.InitRef{{Var: pkgA + ".v", Edges: []manifest.Edge{{Kind: kind, Form: manifest.FormInterface, Owner: pkgA + ".I", Name: "Run", Descriptor: "func()"}}}}
+			b := pkg(pkgB, runClasses()...)
+			runTypes(b)
+			r, sink := linked(t, a, b)
+			wantLabels(t, outsideCallers(t, r, sink), map[string]string{pkgB + ".W Run": `3 "example.com/a.v"`})
+			if r.edges.unlabelled != 0 {
+				t.Errorf("stats %+v", r.edges)
+			}
+		})
+	}
+}
+
+func TestAReferenceThroughAnInterfaceNoTypeListsInAnInitialiserLabelsEveryMethodThatMatches(t *testing.T) {
+	a := pkg(pkgA, fileClass(pkgA+"/a.go", method("main", "func()")))
+	a.Interfaces = []manifest.Interface{iface(pkgA+".I", imethod("Run", msig(nil), "func()"), imethod("Missing", msig(nil), "func()"))}
+	a.InitRefs = []manifest.InitRef{{Var: pkgA + ".v", Edges: []manifest.Edge{{Kind: manifest.EdgeCall, Form: manifest.FormInterface, Owner: pkgA + ".I", Name: "Run", Descriptor: "func()"}}}}
+	b := pkg(pkgB, runClasses()...)
+	runTypes(b)
+	r, sink := linked(t, a, b)
+	wantLabels(t, outsideCallers(t, r, sink), map[string]string{pkgB + ".W Run": `3 "example.com/a.v"`})
+}
+
+func TestAReferenceThroughAnAnonymousInterfaceInAnInitialiserLabelsEveryMethodThatMatches(t *testing.T) {
+	a := pkg(pkgA, fileClass(pkgA+"/a.go", method("main", "func()")))
+	a.InitRefs = []manifest.InitRef{
+		{Var: pkgA + ".call", Edges: []manifest.Edge{{Kind: manifest.EdgeCall, Form: manifest.FormUnnamed, Owner: "interface{Run()}", Name: "Run", Descriptor: "func()", Sig: msig(nil)}}},
+		{Var: pkgA + ".value", Edges: []manifest.Edge{{Kind: manifest.EdgeCreates, Form: manifest.FormUnnamed, Owner: "interface{Stop()}", Name: "Stop", Descriptor: "func()", Sig: msig(nil)}}},
+	}
+	b := pkg(pkgB, runClasses()...)
+	runTypes(b)
+	r, sink := linked(t, a, b)
+	wantLabels(t, outsideCallers(t, r, sink), map[string]string{
+		pkgB + ".W Run":  `3 "example.com/a.call"`,
+		pkgB + ".Y Stop": `3 "example.com/a.value"`,
+	})
+}
+
+func TestAReferenceThroughAnInterfaceOutsideTheRulesInAnInitialiserLabelsNothingAndIsNotUnlabelled(t *testing.T) {
+	a := pkg(pkgA, fileClass(pkgA+"/a.go", method("main", "func()")))
+	a.InitRefs = []manifest.InitRef{{Var: pkgA + ".v", Edges: []manifest.Edge{{Kind: manifest.EdgeCall, Form: manifest.FormInterface, Owner: "example.com/out.I", Name: "Run", Descriptor: "func()"}}}}
+	b := pkg(pkgB, runClasses()...)
+	runTypes(b)
+	r, sink := linked(t, a, b)
+	wantLabels(t, outsideCallers(t, r, sink), nil)
+	if r.edges.unlabelled != 0 {
+		t.Errorf("stats %+v", r.edges)
+	}
+}

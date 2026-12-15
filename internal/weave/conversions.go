@@ -41,6 +41,18 @@ func (c *converter) add(t types.Type, via string) {
 	}
 }
 
+func (c *converter) held(t types.Type) {
+	for _, arg := range c.w.heldArgs(t) {
+		if arg.via == c.w.o.Path {
+			flag := c.w.m.ConvertsTypeParams
+			c.add(arg.t, arg.via)
+			c.w.m.ConvertsTypeParams = flag
+			continue
+		}
+		c.add(arg.t, arg.via)
+	}
+}
+
 func (c *converter) from(src, target types.Type) {
 	if src == nil || !isInterface(target) {
 		return
@@ -87,6 +99,13 @@ func (c *converter) node(n ast.Node) {
 			}
 			for i := 0; i < inst.TypeArgs.Len(); i++ {
 				c.add(inst.TypeArgs.At(i), via)
+			}
+		}
+	case *ast.SelectorExpr:
+		if sel := info.Selections[n]; sel != nil {
+			c.held(sel.Recv())
+			if _, ok := types.Unalias(sel.Recv()).(*types.TypeParam); ok {
+				c.w.m.ConvertsTypeParams = true
 			}
 		}
 	case *ast.AssignStmt:
@@ -342,5 +361,81 @@ func (c *converter) rangeAssign(n *ast.RangeStmt) {
 	}
 	if n.Value != nil {
 		c.from(value, c.w.info.TypeOf(n.Value))
+	}
+}
+
+type heldArg struct {
+	t   types.Type
+	via string
+}
+
+type heldWalk struct {
+	w    *weaver
+	seen map[*types.Named]bool
+	out  []heldArg
+}
+
+func (w *weaver) heldArgs(t types.Type) []heldArg {
+	if t == nil {
+		return nil
+	}
+	t = types.Unalias(t)
+	if p, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(p.Elem())
+	}
+	n, named := t.(*types.Named)
+	if named {
+		if out, ok := w.held[n]; ok {
+			return out
+		}
+	}
+	h := heldWalk{w: w, seen: map[*types.Named]bool{}}
+	h.walk(t, 0)
+	if named {
+		if w.held == nil {
+			w.held = map[*types.Named][]heldArg{}
+		}
+		w.held[n] = h.out
+	}
+	return h.out
+}
+
+func (h *heldWalk) walk(t types.Type, depth int) {
+	if depth > maxLeafDepth {
+		return
+	}
+	depth++
+	switch t := types.Unalias(t).(type) {
+	case *types.Named:
+		if h.seen[t] {
+			return
+		}
+		h.seen[t] = true
+		obj := t.Obj()
+		if obj.Pkg() == nil || !h.w.inScope(obj.Pkg().Path()) {
+			for i := 0; i < t.TypeArgs().Len(); i++ {
+				h.out = append(h.out, heldArg{t.TypeArgs().At(i), ""})
+			}
+			return
+		}
+		for i := 0; i < t.TypeArgs().Len(); i++ {
+			h.out = append(h.out, heldArg{t.TypeArgs().At(i), obj.Pkg().Path()})
+		}
+		h.walk(t.Underlying(), depth)
+	case *types.Pointer:
+		h.walk(t.Elem(), depth)
+	case *types.Slice:
+		h.walk(t.Elem(), depth)
+	case *types.Array:
+		h.walk(t.Elem(), depth)
+	case *types.Chan:
+		h.walk(t.Elem(), depth)
+	case *types.Map:
+		h.walk(t.Key(), depth)
+		h.walk(t.Elem(), depth)
+	case *types.Struct:
+		for i := 0; i < t.NumFields(); i++ {
+			h.walk(t.Field(i).Type(), depth)
+		}
 	}
 }

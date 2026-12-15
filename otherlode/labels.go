@@ -98,9 +98,11 @@ func (x *calleeIndex) initTargets(ref manifest.InitRef) []body {
 	x.unlabelled += st.unresolved
 	var out []body
 	for _, t := range tagged {
-		if !t.virtual {
-			out = append(out, body{t.class, t.method, t.descriptor})
+		if t.virtual {
+			out = append(out, x.bodies[ifaceKey{t.class, t.method}]...)
+			continue
 		}
+		out = append(out, body{t.class, t.method, t.descriptor})
 	}
 	for _, c := range ref.Converted {
 		if c.Via != "" && !x.convertsViaPackage(c.Via) {

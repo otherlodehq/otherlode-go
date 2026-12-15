@@ -217,6 +217,22 @@ func f[T comparable](xs []T, v T) bool { return slices.Contains(xs, v) }
 	if m := edgesOf(t, forwarded, Options{InRules: onlyThePackage}); !m.ConvertsTypeParams {
 		t.Error("a type parameter passed to an outside generic did not set the flag")
 	}
+	const selected = `package p
+
+func run[T interface{ Run() }](v T) { v.Run() }
+`
+	if m := edgesOf(t, selected, Options{InRules: onlyThePackage}); !m.ConvertsTypeParams {
+		t.Error("a method called on a type parameter did not set the flag")
+	}
+	const ownReceiver = `package p
+
+type Pointer[T any] struct{ v *T }
+
+func (x *Pointer[T]) Load() *T { return x.v }
+`
+	if m := edgesOf(t, ownReceiver, Options{InRules: onlyThePackage}); m.ConvertsTypeParams {
+		t.Error("a generic type's method that selects on its own receiver set the flag")
+	}
 }
 
 const typeParamSrc = `package p
@@ -259,5 +275,112 @@ func TestACallOnATypeParameterThatNamesNoListableInterfaceIsAnUnnamedEdge(t *tes
 	}
 	if pr := probe(t, m, file, "plain"); len(pr.Edges) != 1 || pr.Edges[0].Form != manifest.FormUnnamed {
 		t.Errorf("a call on an out-of-scope interface value sends %+v, want an unnamed edge", pr.Edges)
+	}
+}
+
+const heldSrc = `package p
+
+import "sync/atomic"
+
+type A struct{}
+type B struct{}
+type D struct{}
+type E struct{}
+type F struct{}
+type G struct{}
+type H struct{}
+type J struct{}
+type K struct{}
+type L struct{}
+type N struct{}
+type P struct{}
+type Q struct{}
+
+func (A) M() {}
+
+var vb atomic.Pointer[A]
+
+type holder struct{ b atomic.Pointer[B] }
+
+type Exported struct{ B atomic.Pointer[D] }
+
+type named struct{ Exported }
+
+type embeds struct{ atomic.Pointer[E] }
+
+type viaMap struct{ m map[string][]chan *atomic.Pointer[F] }
+
+type recursive struct {
+	next *recursive
+	v    atomic.Pointer[G]
+}
+
+func mk() *atomic.Pointer[H] { return nil }
+
+func global()                  { vb.Load() }
+func field(h *holder)          { h.b.Load() }
+func result()                  { mk().Load() }
+func otherType(x *named)       { x.B.Load() }
+func promoted(x *embeds)       { x.Load() }
+func throughMap(x viaMap)      { _ = x.m }
+func throughRecursive(r *recursive) { _ = r.next.next }
+func methodValue()             { f := vb.Load; _ = f }
+func methodExpr()              { f := (*atomic.Pointer[A]).Load; _ = f }
+func local()                   { type l struct{ b atomic.Pointer[J] }; var x l; x.b.Load() }
+func nested()                  { var p atomic.Pointer[[]*K]; p.Load() }
+func nestedGeneric()           { var p atomic.Pointer[atomic.Pointer[L]]; p.Load() }
+func tparam[X any]()           { var p atomic.Pointer[X]; p.Load() }
+func tparamUse()               { tparam[N]() }
+func argument(p *atomic.Pointer[B]) any { return take(p) }
+func take(p any) any           { return p }
+func plain(a A, h *holder)     { a.M(); _ = h }
+
+type phantom[X any] struct{ n int }
+
+func (phantom[X]) do() {}
+
+var ph phantom[atomic.Pointer[P]]
+
+type wrapPh struct{ p phantom[atomic.Pointer[Q]] }
+
+func inScopeInstance()          { ph.do() }
+func inScopeField(w *wrapPh)    { w.p.do() }
+`
+
+func TestASelectionOnAValueThatHoldsAnInstanceOfAnOutOfScopeGenericConvertsItsTypeArguments(t *testing.T) {
+	m := edgesOf(t, heldSrc, Options{InRules: onlyThePackage})
+	file := edgesPath + "/p.go"
+	q := func(n ...string) []string {
+		var out []string
+		for _, s := range n {
+			out = append(out, edgesPath+"."+s)
+		}
+		return out
+	}
+	for method, want := range map[string][]string{
+		"global":           q("A"),
+		"field":            q("B"),
+		"result":           q("H"),
+		"otherType":        q("D"),
+		"promoted":         q("E"),
+		"throughMap":       q("F"),
+		"throughRecursive": q("G"),
+		"methodValue":      q("A"),
+		"methodExpr":       q("A"),
+		"local":            q("J"),
+		"nested":           q("K"),
+		"nestedGeneric":    q("L"),
+		"tparamUse":        {edgesPath + ".N via " + edgesPath},
+		"argument":         q("B"),
+		"plain":            nil,
+		"inScopeInstance":  {edgesPath + ".P via " + edgesPath},
+		"inScopeField":     {edgesPath + ".Q via " + edgesPath},
+	} {
+		if got := converted(probe(t, m, file, method)); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", method, got, want)
+		}
+	}
+	if !m.ConvertsTypeParams {
+		t.Error("tparam holds an instance whose argument is a type parameter, and the flag is not set")
 	}
 }

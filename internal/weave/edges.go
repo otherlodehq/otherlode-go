@@ -20,11 +20,11 @@ func (w *weaver) edges() {
 			sig, _ = w.info.Types[n].Type.(*types.Signature)
 		}
 		p := &w.m.Classes[t.class].Probes[t.probe]
-		p.Edges, p.Converted = w.edgesIn(body, sig, nil)
+		p.Edges, p.Converted = w.edgesIn(body, sig, nil, nil)
 	}
 }
 
-func (w *weaver) edgesIn(body ast.Node, sig *types.Signature, pre func(*converter)) ([]manifest.Edge, []manifest.Converted) {
+func (w *weaver) edgesIn(body ast.Node, sig *types.Signature, pre func(*converter), skip func(*types.Func, *types.Selection) bool) ([]manifest.Edge, []manifest.Converted) {
 	conv := &converter{w: w, sig: sig, seen: map[manifest.Converted]bool{}}
 	if pre != nil {
 		pre(conv)
@@ -73,7 +73,7 @@ func (w *weaver) edgesIn(body ast.Node, sig *types.Signature, pre func(*converte
 		case *ast.SelectorExpr:
 			selector[n.Sel] = true
 			if sel := w.info.Selections[n]; sel != nil {
-				if f, ok := sel.Obj().(*types.Func); ok {
+				if f, ok := sel.Obj().(*types.Func); ok && (skip == nil || !skip(f, sel)) {
 					add(w.callee(f, kind(n), sel))
 				}
 			} else if x, ok := ast.Unparen(n.X).(*ast.Ident); ok {
@@ -206,4 +206,16 @@ func (w *weaver) abstractEdge(f *types.Func, kind manifest.EdgeKind, sel *types.
 		Descriptor: descriptor(sig, map[string]string{}),
 		Sig:        canonSig(f.Name(), f.Pkg(), sig),
 	}, true
+}
+
+func (w *weaver) foreignInterface(f *types.Func, sel *types.Selection) bool {
+	if sel == nil || !isInterfaceMethod(f) {
+		return false
+	}
+	via := types.Unalias(through(sel))
+	if tp, ok := via.(*types.TypeParam); ok {
+		via = types.Unalias(tp.Constraint())
+	}
+	n, ok := via.(*types.Named)
+	return ok && (n.Obj().Pkg() == nil || !w.inScope(n.Obj().Pkg().Path()))
 }

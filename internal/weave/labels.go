@@ -22,17 +22,11 @@ func (w *weaver) initRefs() {
 				return nil
 			})
 		}
-		edges, converted := w.edgesIn(init.Rhs, nil, pre)
-		var named []manifest.Edge
-		for _, e := range edges {
-			if e.Form == manifest.FormFunction || e.Form == manifest.FormMethod {
-				named = append(named, e)
-			}
-		}
-		if len(named) == 0 && len(converted) == 0 {
+		edges, converted := w.edgesIn(init.Rhs, nil, pre, w.foreignInterface)
+		if len(edges) == 0 && len(converted) == 0 {
 			continue
 		}
-		ref := manifest.InitRef{Edges: named, Converted: converted}
+		ref := manifest.InitRef{Edges: edges, Converted: converted}
 		if v := init.Lhs[0]; v.Name() != "_" {
 			ref.Var = w.o.Path + "." + v.Name()
 		}
@@ -45,6 +39,9 @@ func (w *weaver) linknames() {
 		for _, group := range f.Comments {
 			for _, c := range group.List {
 				rest, ok := strings.CutPrefix(c.Text, "//go:linkname")
+				if std, found := strings.CutPrefix(rest, "std"); ok && found {
+					rest = std
+				}
 				if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
 					continue
 				}

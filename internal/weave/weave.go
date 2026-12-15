@@ -276,6 +276,7 @@ type weaver struct {
 	next      int
 	inits     int
 	pkgInit   *scope
+	held      map[*types.Named][]heldArg
 	edits     [][]edit
 	cur       int
 	fileClass string

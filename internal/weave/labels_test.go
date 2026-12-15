@@ -221,3 +221,94 @@ func TestAPackageNotedForAssemblyIsMarkedInItsManifest(t *testing.T) {
 		t.Error("a package compiled with assembly is not marked")
 	}
 }
+
+const initIfaceSrc = `package p
+
+import "io"
+
+type I interface {
+	Run()
+	Count() int
+}
+
+type R struct{}
+
+func (R) Run()       {}
+func (R) Count() int { return 0 }
+
+var iv I
+var anon interface{ Count2() int }
+var w io.Writer
+
+var called = iv.Count()
+var value = iv.Run
+var expr = I.Run
+var anonCalled = anon.Count2()
+var anonValue = anon.Count2
+var anonExpr = interface{ Count2() int }.Count2
+var foreign, _ = w.Write(nil)
+var foreignValue = w.Write
+var foreignExpr = io.Writer.Write
+`
+
+func TestAnInitialiserRecordsAReferenceThroughAnInScopeOrAnonymousInterface(t *testing.T) {
+	refs := initRefsOf(t, initIfaceSrc)
+	for _, tc := range []struct {
+		v    string
+		want manifest.Edge
+	}{
+		{"called", manifest.Edge{Kind: manifest.EdgeCall, Form: manifest.FormInterface, Owner: "example.com/p.I", Name: "Count"}},
+		{"value", manifest.Edge{Kind: manifest.EdgeCreates, Form: manifest.FormInterface, Owner: "example.com/p.I", Name: "Run"}},
+		{"expr", manifest.Edge{Kind: manifest.EdgeCreates, Form: manifest.FormInterface, Owner: "example.com/p.I", Name: "Run"}},
+		{"anonCalled", manifest.Edge{Kind: manifest.EdgeCall, Form: manifest.FormUnnamed, Name: "Count2"}},
+		{"anonValue", manifest.Edge{Kind: manifest.EdgeCreates, Form: manifest.FormUnnamed, Name: "Count2"}},
+		{"anonExpr", manifest.Edge{Kind: manifest.EdgeCreates, Form: manifest.FormUnnamed, Name: "Count2"}},
+	} {
+		got := refsOf(refs, "example.com/p."+tc.v)
+		if len(got) != 1 || len(got[0].Edges) != 1 {
+			t.Errorf("%s: %+v, want one edge", tc.v, got)
+			continue
+		}
+		e := got[0].Edges[0]
+		if e.Kind != tc.want.Kind || e.Form != tc.want.Form || e.Name != tc.want.Name || (tc.want.Owner != "" && e.Owner != tc.want.Owner) || (tc.want.Form == manifest.FormUnnamed && e.Sig == "") {
+			t.Errorf("%s: edge %+v, want %+v", tc.v, e, tc.want)
+		}
+	}
+}
+
+func TestAnInitialiserRecordsNoReferenceThroughAnInterfaceOutsideTheRules(t *testing.T) {
+	refs := initRefsOf(t, initIfaceSrc)
+	for _, v := range []string{"foreign", "foreignValue", "foreignExpr"} {
+		if got := refsOf(refs, "example.com/p."+v); len(got) != 0 {
+			t.Errorf("%s: %+v, want no entry", v, got)
+		}
+	}
+}
+
+func TestALinknamestdDirectiveRecordsLikeALinknameDirective(t *testing.T) {
+	const src = `package p
+
+import _ "unsafe"
+
+//go:linknamestd pushed example.com/q.Pushed
+func pushed() {}
+
+//go:linknamestd pulled example.com/q.Real
+func pulled()
+
+//go:linknamestd marked
+func marked() {}
+
+//go:linknamestdx nope example.com/q.X
+func nope() {}
+`
+	m := edgesOf(t, src, Options{})
+	want := []manifest.Linkname{
+		{Local: "pushed", Target: "example.com/q.Pushed"},
+		{Target: "example.com/q.Real"},
+		{Local: "marked"},
+	}
+	if !slices.Equal(m.Linknames, want) {
+		t.Errorf("got %+v\nwant %+v", m.Linknames, want)
+	}
+}

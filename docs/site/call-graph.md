@@ -47,9 +47,11 @@ Code can call a method of a value without naming it, after the value has been co
 - an assignment, including a `for ... = range` assignment, a `var` declaration, a return value or a call argument
 - a composite literal's field, element, map key or map value
 - a conversion written out, a channel send, a comparison with an interface, a `switch` case or a map index
-- a value used as a type argument of a generic function or type. The generic can sit outside your include rules, or inside them when its package converts a value of a type-parameter type to an interface.
+- a value used as a type argument of a generic function or type. The generic can sit outside your include rules, or inside them when a function of its package converts a value whose type holds a type parameter, selects a method on a type-parameter value, or uses a type parameter as a type argument of another generic.
 
 Each method is reached once per function. A conversion in a package-level initialiser has no function to carry the edge, so the agent labels the methods it reaches instead. [Outside callers](#outside-callers) says how.
+
+A value whose type holds an instance of a generic type from outside your include rules, such as `atomic.Pointer[Config]`, gives the same edges even when the function does not write the instantiation. A function that selects a field or method on such a value, or converts it, gets a creation edge to every exported method of each type argument and of the types it holds, as if it had written the instantiation itself. A type holds an instance through a pointer, slice, array, map, channel or struct field, an embedded field included, or as a type argument of another instance. An instance of a generic type inside your include rules passes its type arguments on in the same way, under the rule above for a generic inside them. So a package-level `var cache atomic.Pointer[Config]` with `cache.Load()` in a function gives that function an edge to the exported methods of `Config`.
 
 ## Outside callers
 
@@ -58,8 +60,8 @@ Code the agent records no edge from can still call some of your functions and me
 | Reason | When the agent sends it |
 |---|---|
 | Overrides a method of an interface | A method of your code implements a method of a named interface from a package not built with the agent, such as `fmt.Stringer` or `io.Writer`, or of the built-in `error`. The code of some package built with the agent must name the interface, and the method must match by name and signature. The reason names the interface. When a method implements several, the first by name wins. |
-| Set in a package variable | A function or method is named in a package-level variable's initialiser, such as `var handlers = map[string]func(){"a": handleA}`, or is reached by a conversion there, such as `var _ io.Writer = (*T)(nil)`. The reason names the first variable in initialisation order that refers to it, and names none when that variable is `_`. When variables in several packages refer to it, the package whose import path sorts first wins. A closure in an initialiser makes edges from its own body. A reference to the closure itself from the initialiser labels the closure. |
-| Named by `//go:linkname` | A function is the local name in a `//go:linkname` directive in its own package, or the target of a directive in another package built with the agent. The agent finds the target by its package path and function name. |
+| Set in a package variable | A function or method is named in a package-level variable's initialiser, such as `var handlers = map[string]func(){"a": handleA}`, or is reached by a conversion there, such as `var _ io.Writer = (*T)(nil)`. A call, method value or method expression in the initialiser through an interface your code declares, or through an anonymous interface, gives the reason to every method the same reference would reach in a function. The reason names the first variable in initialisation order that refers to it, and names none when that variable is `_`. When variables in several packages refer to it, the package whose import path sorts first wins. A closure in an initialiser makes edges from its own body. A reference to the closure itself from the initialiser labels the closure. |
+| Named by `//go:linkname` | A function is the local name in a `//go:linkname` or `//go:linknamestd` directive in its own package, or the target of a directive in another package built with the agent. The agent finds the target by its package path and function name. |
 | In a package with assembly | The package was compiled with assembly files. Every function and method of the package gets the reason, and it names the package. A closure does not. |
 
 A function or method named in a package-level variable's initialiser and also in a `//go:linkname` directive carries the variable reason. The reasons are for functions and methods. A branch carries none.
@@ -69,7 +71,6 @@ A cgo package is not built with the agent, so a function it exports to C sends n
 These cases get no reason:
 
 - A method that implements an interface from a package not built with the agent, when the code of no package built with the agent names the interface.
-- A call, method value or method expression in a package-level initialiser, through an anonymous interface or one that a package built with the agent declares.
 - A `//go:linkname` target written as a method, such as `pkg.(*T).M`, as a variable, or in the `main` package.
 - A method that only reflection reaches.
 
