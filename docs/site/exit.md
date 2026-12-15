@@ -1,14 +1,14 @@
 ---
 title: What the agent sends when the process exits
 description: When the agent sends a final report as your process ends, what the report holds, which exits send none, how long the exit waits, and how to turn the report off.
-order: 25
+order: 65
 ---
 
-The agent sends its counts on a timer. When the process ends, it sends one more report, so the counts made since the last flush are not lost. This page covers which exits send it, what it costs and how to turn it off.
+The agent sends its counts on a timer. When the process ends, it sends one more report, so the counts made since the last flush are not lost.
 
 ## When the final report goes
 
-The final report goes when `main` returns or the app calls `os.Exit`. `log.Fatal` calls `os.Exit`, so it sends the report too. A test binary sends it as well, as [Test runs](test-runs#what-the-agent-sends-when-the-test-process-exits) describes.
+The final report goes when `main` returns or your app calls `os.Exit`. `log.Fatal` calls `os.Exit`, so it sends the report too. A test binary sends it as well, as [Test runs](test-runs#what-the-agent-sends-when-the-test-process-exits) describes.
 
 The report holds:
 
@@ -20,7 +20,7 @@ The agent sends each payload once, with no retry, and stops at the first failure
 
 ## Exits that send no report
 
-These exits run no exit hook, so the agent sends nothing:
+The agent sends nothing when the process ends in one of these ways:
 
 - a signal that kills the process, such as SIGTERM with no handler, or SIGKILL;
 - `syscall.Exit`;
@@ -68,17 +68,19 @@ The exit waits at most 5 seconds for the whole report.
 - With a large first manifest, the wait is longer. An app with 11,800 probes sent an 8 MB manifest at exit and took about 250 ms more.
 - With an endpoint that accepts connections and never answers, the exit takes 5 seconds longer.
 
-Your app's goroutines keep running during the wait. A goroutine that uses something `main` closed, such as a channel it sends on or an object it shut down, can panic. The process then exits with status 2 where it would have exited with 0 without the agent, and the panic's output appears. A goroutine's panic during the wait also loses the report. A goroutine that calls `os.Exit` or `log.Fatal` during the wait can set the exit status in place of `main`'s. A goroutine that prints during the wait prints as well.
+Your app's goroutines keep running during the wait:
+
+- A goroutine that uses something `main` closed, such as a channel it sends on or an object it shut down, can panic. The process then exits with status 2 where it would have exited with 0 without the agent, the panic's output appears, and the report is lost.
+- A goroutine that calls `os.Exit` or `log.Fatal` can set the exit status in place of `main`'s.
+- A goroutine's output appears.
 
 ## Short runs
 
-A binary that exits before its first flush sends its full manifest and makes a run that ended cleanly. A startup failure, `--help` and a health check subcommand all do this. For a command that runs often, such as a health check, set `OTHERLODE_FINAL_FLUSH=false`.
+A binary that exits before its first flush sends its full manifest, and its run reads as ended cleanly. A startup failure, `--help` and a health check subcommand all do this. For a command that runs often, such as a health check, set `OTHERLODE_FINAL_FLUSH=false`.
 
 ## Turn the final report off
 
-`OTHERLODE_FINAL_FLUSH` is `true` by default. With `false`, no binary registers the exit hook, so the process exits as it does without the agent: no wait and no goroutine window.
-
-The cost is the report. Counts made since the last flush are lost, and a test run shorter than the flush interval reports nothing. The setting ignores case and surrounding spaces, and an empty value counts as `true`. A value that is neither `true` nor `false` prints a warning and leaves the setting `true`:
+`OTHERLODE_FINAL_FLUSH` is `true` by default. With `false`, the agent sends no final report and the exit adds no wait. Counts made since the last flush are then lost, and a test run shorter than the flush interval reports nothing. The setting ignores case and surrounding spaces, and an empty value counts as `true`. A value that is neither `true` nor `false` prints a warning and leaves the setting `true`:
 
 ```text
 otherlode: warning: OTHERLODE_FINAL_FLUSH must be true or false, not 'maybe', so it stays true
@@ -88,10 +90,10 @@ A test that leaks a goroutine can fail under `otherlode-go test` where plain `go
 
 ## A build that cannot send it
 
-`otherlode-go` reads the Go release's `internal/runtime/exithook` package to add the exit hook. It reads Go 1.26 and Go 1.27. A build that covers every package, such as `-coverpkg=all`, rewrites that package, and so does a changed Go release. The binary then links and runs, and the link prints a warning:
+`otherlode-go` reads the Go release's `internal/runtime/exithook` package to add the exit hook. It reads Go 1.26 and Go 1.27. A build that covers every package, such as `-coverpkg=all`, rewrites that package, and another Go release can change it. The binary then links and runs without the final report, and the link prints a warning:
 
 ```text
 otherlode-go: warning: example.com/shop/cmd/orders sends no final flush when it exits, so it loses the counts made since its last flush: internal/runtime/exithook hooks.go is not among the files the compiler received
 ```
 
-The scheduled flush still runs. For a release `otherlode-go` doesn't read, update `otherlode-go`.
+The scheduled flush still runs. For a Go release `otherlode-go` doesn't read, update `otherlode-go` to a version that reads it.
