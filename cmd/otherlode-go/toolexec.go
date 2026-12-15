@@ -168,9 +168,10 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		return nil, errors.New(noRulesMessage())
 	}
 	path, variant := importPath()
+	_, external := externalTest(os.Getenv("TOOLEXEC_IMPORTPATH"))
 	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
-	woven := !testMain && r.match(path)
+	woven := !testMain && r.matchPackage(path, external)
 	if !woven && !isMain && !testMain {
 		return raw, nil
 	}
@@ -179,7 +180,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		return nil, err
 	}
 	if woven {
-		if args, err = weavePackage(toolPath, c, args, path, dir, r); err != nil {
+		if args, err = weavePackage(toolPath, c, args, path, external, dir, r); err != nil {
 			return nil, err
 		}
 	}
@@ -225,10 +226,11 @@ func weaveHTTP(toolPath string, c compileCfg, args []string, dir string) ([]stri
 	return res.Args, nil
 }
 
-func weavePackage(toolPath string, c compileCfg, args []string, path, dir string, r rules) ([]string, error) {
+func weavePackage(toolPath string, c compileCfg, args []string, path string, external bool, dir string, r rules) ([]string, error) {
 	var inputs []weave.Input
 	var slots []int
 	pkgName := ""
+	var tests []testFile
 	for _, i := range c.files {
 		name := args[i]
 		if filepath.Base(name) == "_cgo_gotypes.go" {
@@ -238,12 +240,15 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		if pkgName == "" {
 			pkgName = pkgNameOf(name)
 		}
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
 		src, err := os.ReadFile(name)
 		if err != nil {
 			return nil, err
+		}
+		if strings.HasSuffix(name, "_test.go") {
+			tests = append(tests, testFile{name, skipReason(name, src)})
+			inputs = append(inputs, weave.Input{Name: name, Src: src, Entry: true, Skip: tests[len(tests)-1].reason})
+			slots = append(slots, i)
+			continue
 		}
 		coverOutput := c.cover && filepath.Dir(name) == filepath.Dir(c.out)
 		if !coverOutput && namesGoFile(src) {
@@ -263,6 +268,11 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		}
 		inputs = append(inputs, in)
 		slots = append(slots, i)
+	}
+	if external && skipExternal(path, tests) != nil {
+		// The table in main declares this package's manifest, so the package
+		// must declare no generated name.
+		return args, nil
 	}
 	if len(inputs) == 0 {
 		return writeGen(args, dir, pkgName, &manifest.Package{Path: path})
@@ -289,6 +299,9 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		return nil, err
 	}
 	for k, i := range slots {
+		if res.Files[k] == nil {
+			continue
+		}
 		p := filepath.Join(dir, "src", filepath.Base(args[i]))
 		if err := os.WriteFile(p, res.Files[k], 0o644); err != nil {
 			return nil, err
@@ -300,6 +313,40 @@ func weavePackage(toolPath string, c compileCfg, args []string, path, dir string
 		return nil, err
 	}
 	return append(args, gen), nil
+}
+
+type testFile struct{ name, reason string }
+
+func skipReason(name string, src []byte) string {
+	if namesGoFile(src) {
+		return "starts with a //line directive, so another tool may have rewritten it"
+	}
+	if id := weave.ReservedIdentifier(name, src); id != "" {
+		return "uses the identifier " + id + ", which the weave reserves"
+	}
+	return ""
+}
+
+func skipExternal(path string, tests []testFile) *manifest.Package {
+	var first *testFile
+	for i := range tests {
+		if tests[i].reason != "" {
+			first = &tests[i]
+			break
+		}
+	}
+	if first == nil {
+		return nil
+	}
+	p := &manifest.Package{Path: path}
+	for _, t := range tests {
+		reason := t.reason
+		if reason == "" {
+			reason = "not woven, since the package's file " + filepath.Base(first.name) + " is skipped"
+		}
+		p.Skipped = append(p.Skipped, manifest.Skipped{Class: path + "/" + filepath.Base(t.name), Reason: reason})
+	}
+	return p
 }
 
 func importReferences(args []string, files []int, path string, cover bool, r rules, std func(string) bool) []manifest.ClassReferences {

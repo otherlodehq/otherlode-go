@@ -38,3 +38,16 @@ func TestUnwovenImportersAreTheOutOfScopePackagesThatImportOneInScope(t *testing
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestAnExternalTestPackageOfAnInScopePackageIsNoUnwovenImporter(t *testing.T) {
+	pkgs := []listed{
+		{path: "ex.com/m/x", imports: []string{"fmt"}},
+		{path: "ex.com/m/x_test", imports: []string{"ex.com/m/x"}, xtest: true},
+		{path: "ex.com/m/y_test", imports: []string{"ex.com/m/x"}, xtest: true},
+		{path: "ex.com/m/z_test", imports: []string{"ex.com/m/x"}},
+	}
+	want := []string{"ex.com/m/y_test", "ex.com/m/z_test"}
+	if got := unwovenImporters(pkgs, rules{include: []string{"ex.com/m/x"}}); !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

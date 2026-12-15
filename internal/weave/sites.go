@@ -146,6 +146,13 @@ func (w *weaver) outcome(role manifest.Role, label []manifest.Part) *outRec {
 }
 
 func (w *weaver) ifStmt(n *ast.IfStmt, s *scope) {
+	if w.entry {
+		w.walk(n.Body, s)
+		if n.Else != nil {
+			w.walk(n.Else, s)
+		}
+		return
+	}
 	sr := w.newSite(s, n, n.If, canon("if", n.Init, "cond", n.Cond), w.parts(n.Cond.Pos(), n.Cond.End(), n.Cond))
 	ft := w.outcome(manifest.RoleFallThrough, nil)
 	taken := w.outcome(manifest.RoleTaken, nil)
@@ -176,6 +183,13 @@ func (w *weaver) ifStmt(n *ast.IfStmt, s *scope) {
 }
 
 func (w *weaver) loop(st ast.Stmt, kw token.Pos, body *ast.BlockStmt, s, bodyScope *scope, cond []manifest.Part, fp string, post func()) {
+	if w.entry {
+		if post != nil {
+			post()
+		}
+		w.walk(body, bodyScope)
+		return
+	}
 	sr := w.newSite(s, st, kw, fp, cond)
 	o := w.outcome(manifest.RoleLoopBody, nil)
 	w.edit(w.off(body.Lbrace)+1, w.off(kw), w.inc(o.counter))
@@ -235,6 +249,18 @@ func (w *weaver) selectStmt(n *ast.SelectStmt, s *scope) {
 }
 
 func (w *weaver) clauses(st ast.Stmt, s *scope, kw token.Pos, body *ast.BlockStmt, cl []clauseInfo, fp string, cond []manifest.Part, isSelect bool, comms map[int]ast.Stmt) {
+	if w.entry {
+		for i, c := range cl {
+			for _, e := range c.list {
+				w.walk(e, s)
+			}
+			if comm := comms[i]; comm != nil {
+				w.walk(comm, s)
+			}
+			w.stmts(c.body, s)
+		}
+		return
+	}
 	sr := w.newSite(s, st, kw, fp, cond)
 	owner := w.off(kw)
 	var specs []outSpec

@@ -7,10 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.otherlode.dev/go/internal/exitweave"
 	"go.otherlode.dev/go/internal/httpweave"
+	"go.otherlode.dev/go/internal/manifest"
 	"go.otherlode.dev/go/internal/weave"
 )
 
@@ -32,13 +34,14 @@ type listed struct {
 	replVer  string
 	mainMod  bool
 	xtest    bool
+	files    []string
 }
 
 // goList lists the packages the build links into path, with the build's
 // list flags.
 func goList(toolPath, path string, test bool) ([]listed, error) {
 	target := path
-	args := []string{"list", "-deps", "-f", "{{.ImportPath}}\t{{.Standard}}\t{{.Dir}}\t{{join .Imports \",\"}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Main}}\t{{with .Replace}}y\t{{.Version}}{{end}}{{end}}"}
+	args := []string{"list", "-deps", "-f", "{{.ImportPath}}\t{{.Standard}}\t{{.Dir}}\t{{join .Imports \",\"}}\t{{range .GoFiles}}{{printf \"%q\" .}}{{end}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Main}}\t{{with .Replace}}y\t{{.Version}}{{end}}{{end}}"}
 	if test {
 		target = strings.TrimSuffix(path, ".test")
 		args = append(args, "-test")
@@ -69,16 +72,22 @@ func goList(toolPath, path string, test bool) ([]listed, error) {
 			continue
 		}
 		seen[p] = true
-		l := listed{path: p, std: len(f) > 1 && f[1] == "true", xtest: strings.HasSuffix(p, "_test") && strings.Contains(f[0], " [")}
+		_, xtest := externalTest(f[0])
+		l := listed{path: p, std: len(f) > 1 && f[1] == "true", xtest: xtest}
 		if len(f) >= 4 {
 			l.dir = f[2]
 			l.imports = strings.Split(f[3], ",")
 		}
-		if len(f) >= 7 {
-			l.modPath, l.modVer, l.mainMod = f[4], f[5], f[6] == "true"
+		if len(f) >= 5 {
+			if l.files, err = unquoteAll(f[4]); err != nil {
+				return nil, err
+			}
 		}
-		if len(f) >= 9 {
-			l.replaced, l.replVer = f[7] == "y", f[8]
+		if len(f) >= 8 {
+			l.modPath, l.modVer, l.mainMod = f[5], f[6], f[7] == "true"
+		}
+		if len(f) >= 10 {
+			l.replaced, l.replVer = f[8] == "y", f[9]
 		}
 		res = append(res, l)
 	}
@@ -138,7 +147,7 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 	}
 	var scope []string
 	for _, p := range pkgs {
-		if !r.match(p.path) {
+		if !r.matchPackage(p.path, p.xtest) {
 			continue
 		}
 		if p.std {
@@ -160,16 +169,29 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 	exit, tested := "nil", ""
 	if testMain {
 		tested = strings.TrimSuffix(path, ".test")
-		fmt.Fprintf(&b, "var otherlode_test_flag = %q\n\n", testOpen+scopeClose)
+		xtest := ""
+		if i := slices.IndexFunc(pkgs, func(p listed) bool { return p.xtest }); i >= 0 {
+			xtest = pkgs[i].path
+		}
+		fmt.Fprintf(&b, "var otherlode_test_flag = %q\n\n", testOpen+xtest+scopeClose)
 	}
 	if slices.ContainsFunc(pkgs, func(p listed) bool { return p.path == exitweave.Path }) {
 		fmt.Fprintf(&b, "//go:linkname otherlode_exit %s.%s\nfunc otherlode_exit(func())\n\n", exitweave.Path, exitweave.Seam)
 		exit = "otherlode_exit"
 	}
+	skips, err := externalSkips(pkgs, r)
+	if err != nil {
+		return "", err
+	}
 	var entries []string
 	for i, p := range scope {
 		if p == path && woven {
 			entries = append(entries, fmt.Sprintf("\t{%q, unsafe.Pointer(&%s), &%s},", p, weave.Counters, weave.Manifest))
+			continue
+		}
+		if m, ok := skips[p]; ok {
+			fmt.Fprintf(&b, "var otherlode_c%d [0]uint64\n\nvar otherlode_m%d = %s\n\n", i, i, strconv.Quote(manifest.Encode(m)))
+			entries = append(entries, fmt.Sprintf("\t{%q, unsafe.Pointer(&otherlode_c%d), &otherlode_m%d},", p, i, i))
 			continue
 		}
 		fmt.Fprintf(&b, "//go:linkname otherlode_c%d %s.%s\nvar otherlode_c%d [0]uint64\n\n", i, p, weave.Counters, i)
@@ -183,10 +205,46 @@ func mainTable(toolPath string, c compileCfg, path string, testMain, woven bool,
 	return gen, os.WriteFile(gen, []byte(b.String()), 0o644)
 }
 
+func unquoteAll(s string) ([]string, error) {
+	var out []string
+	for s != "" {
+		q, err := strconv.QuotedPrefix(s)
+		if err != nil {
+			return nil, err
+		}
+		u, _ := strconv.Unquote(q)
+		out = append(out, u)
+		s = s[len(q):]
+	}
+	return out, nil
+}
+
+func externalSkips(pkgs []listed, r rules) (map[string]*manifest.Package, error) {
+	out := map[string]*manifest.Package{}
+	for _, p := range pkgs {
+		if !p.xtest || !r.matchPackage(p.path, true) {
+			continue
+		}
+		var tests []testFile
+		for _, f := range p.files {
+			name := filepath.Join(p.dir, f)
+			src, err := os.ReadFile(name)
+			if err != nil {
+				return nil, err
+			}
+			tests = append(tests, testFile{name, skipReason(name, src)})
+		}
+		if m := skipExternal(p.path, tests); m != nil {
+			out[p.path] = m
+		}
+	}
+	return out, nil
+}
+
 func unwovenImporters(pkgs []listed, r rules) []string {
 	var out []string
 	for _, p := range pkgs {
-		if p.std || r.match(p.path) {
+		if p.std || r.matchPackage(p.path, p.xtest) {
 			continue
 		}
 		for _, imp := range p.imports {
@@ -231,11 +289,18 @@ func checkLink(raw []string) error {
 			scope[p] = true
 		}
 	}
+	xtest := ""
+	if k := bytes.Index(data, []byte(testOpen)); k >= 0 {
+		t := data[k+len(testOpen):]
+		if e := bytes.Index(t, []byte(scopeClose)); e >= 0 {
+			xtest = string(t[:e])
+		}
+	}
 	r := loadRules()
 	linked, _ := importPath()
 	var missing []string
 	for p := range files {
-		if r.match(p) && !scope[p] && p != linked {
+		if r.matchPackage(p, p == xtest) && !scope[p] && p != linked {
 			missing = append(missing, p)
 		}
 	}

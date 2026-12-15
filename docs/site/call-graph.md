@@ -26,6 +26,10 @@ Each of these records an edge from the function that contains it.
 
 A creation edge reaches its target the way a call does. A closure's own references are edges from the closure, not from the function that contains it. A function that refers to one callee twice, once by a call and once as a value, sends both edges.
 
+## Edges from test files
+
+A test run also records edges from the functions of your `_test.go` files, under the same rules. Otherlode shows them as test callers of a function in the same service. [Test runs](test-runs#test-files) says how a test run reaches a production service and what the edges leave out.
+
 ## Calls through interfaces
 
 The agent sends, for each type in your code, the interfaces declared in your include rules that the type implements. A call through such an interface reaches the method of each of those types with the same name and the same signature. A type implements an interface when its method set covers it, including the pointer receiver's methods and the methods it promotes from embedded types. The edge names the type that declares the method body.

@@ -24,3 +24,41 @@ func TestRulesMatchOnSegments(t *testing.T) {
 		t.Error("the runtime's module matched")
 	}
 }
+
+func TestARuleOnAPackageCoversItsExternalTestPackageAndNoOtherPath(t *testing.T) {
+	r := rules{include: []string{"ex.com/p"}}
+	if !r.matchPackage("ex.com/p_test", true) {
+		t.Error("the rule on p does not cover p_test, its external test package")
+	}
+	if r.matchPackage("ex.com/p_test", false) {
+		t.Error("a plain package named p_test is covered by the rule on p")
+	}
+	if (rules{include: []string{"ex.com/q"}}).matchPackage("ex.com/p_test", true) {
+		t.Error("the rule on a sibling covers p_test")
+	}
+	if !(rules{include: []string{"ex.com"}}).matchPackage("ex.com/p_test", true) {
+		t.Error("the rule on a parent does not cover p_test")
+	}
+	if (rules{include: []string{"ex.com"}, exclude: []string{"ex.com/p"}}).matchPackage("ex.com/p_test", true) {
+		t.Error("p_test is covered although p is excluded")
+	}
+}
+
+func TestExternalTestNamesThePackageOnlyForTheTestVariant(t *testing.T) {
+	cases := []struct {
+		full   string
+		tested string
+		ok     bool
+	}{
+		{"ex.com/p_test [ex.com/p.test]", "ex.com/p", true},
+		{"ex.com/p_test", "", false},
+		{"ex.com/p [ex.com/p.test]", "", false},
+		{"ex.com/p_test [ex.com/q.test]", "", false},
+		{"ex.com/p_test [ex.com/p.test]x", "", false},
+	}
+	for _, c := range cases {
+		if tested, ok := externalTest(c.full); tested != c.tested || ok != c.ok {
+			t.Errorf("externalTest(%q) = %q, %v", c.full, tested, ok)
+		}
+	}
+}

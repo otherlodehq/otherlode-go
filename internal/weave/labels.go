@@ -10,6 +10,9 @@ import (
 
 func (w *weaver) initRefs() {
 	for _, init := range w.info.InitOrder {
+		if w.skipped(w.initFile(init)) {
+			continue
+		}
 		pre := func(c *converter) {
 			if len(init.Lhs) == 1 {
 				c.to(init.Rhs, init.Lhs[0].Type())
@@ -35,7 +38,10 @@ func (w *weaver) initRefs() {
 }
 
 func (w *weaver) linknames() {
-	for _, f := range w.files {
+	for i, f := range w.files {
+		if w.skipped(i) {
+			continue
+		}
 		for _, group := range f.Comments {
 			for _, c := range group.List {
 				rest, ok := strings.CutPrefix(c.Text, "//go:linkname")
@@ -65,7 +71,10 @@ func (w *weaver) localFunction(name string) string {
 	if fn, ok := w.pkg.Scope().Lookup(name).(*types.Func); !ok || fn == nil {
 		return ""
 	}
-	for _, f := range w.files {
+	for i, f := range w.files {
+		if w.skipped(i) {
+			continue
+		}
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Recv != nil || fd.Name.Name != name || fd.Body == nil {

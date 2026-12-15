@@ -35,7 +35,7 @@ A relative replacement directory is sent as `go.mod` writes it, relative to the 
 
 ## How the agent records references
 
-The agent records references only in the packages your include rules select, and test files are never woven. So a module that only packages outside your include rules use, or only your tests use, has no reference, and Otherlode reads it as unreferenced. So does a module that only another dependency imports.
+The agent records references only in the packages your include rules select, and a production binary holds no test file. So a module that only packages outside your include rules use, or only your tests use, has no reference, and Otherlode reads it as unreferenced. So does a module that only another dependency imports.
 
 When it weaves a function, the agent records each package that the function names outside your include rules and the standard library: the package of a function, type, variable, constant, field or method it uses. A reference names the package's import path. The agent then finds the module in build info whose path is the longest prefix of that import path, at a `/`. When that module is a dependency, the reference maps to it. A path whose module is not a dependency, such as the main module, maps to none.
 

@@ -27,11 +27,14 @@ A spike wove `_test.go` files on go1.26.12 and go1.27.5. `go test` output stayed
 - A generated test file, such as a mock, gives no test callers, since the server drops edges from generated probes.
 - A benchmark of a function a test file declares pays one increment per call.
 - About 360 of 820 never-hit production methods in the server's tests gain a test caller only through a conversion (measured without a database).
+- A function or method that a skipped test file declares has no probe, yet a call to it from a woven test file leaves an edge, and a method it declares appears in its type's method set. The skip names no class the server can tie these to. A test run claims nothing, so this hides nothing.
+- An internal test file that declares a package-level name the weave generates, such as `otherlode_m`, fails the build, as it did before test files were woven. Skipping the file cannot help, since it shares the package with the generated file.
 
 ## Consequences
 
 - Test-run manifests grow. The server's `store.test` goes from 4.33 MB to about 9.6 MB with entry probes only.
 - The server stores a conversion as a CREATES edge, like a closure or a method value. A filter on the server could later drop CREATES test edges, but not conversions alone.
+- Test files also send module and initialiser references, so a test run can name a module only its tests import. The server reads dependencies from production runs only.
 - ADR 0026's test-binary reason changes: test files are woven, but the listing still reads a test binary's production imports only, and the generated test main is not woven.
 
 ## Considered options

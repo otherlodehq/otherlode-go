@@ -88,6 +88,9 @@ func (w *weaver) references(names []string) {
 	var order []string
 	sets := map[string]map[string]bool{}
 	for i, f := range w.files {
+		if w.skipped(i) {
+			continue
+		}
 		class := w.o.Path + "/" + names[i]
 		set := sets[class]
 		if set == nil {

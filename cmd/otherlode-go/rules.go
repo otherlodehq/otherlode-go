@@ -64,3 +64,22 @@ func (r rules) match(path string) bool {
 	}
 	return true
 }
+
+func externalTest(full string) (string, bool) {
+	path, rest, ok := strings.Cut(full, " [")
+	if !ok {
+		return "", false
+	}
+	tested, ok := strings.CutSuffix(path, "_test")
+	if !ok || rest != tested+".test]" {
+		return "", false
+	}
+	return tested, true
+}
+
+func (r rules) matchPackage(path string, external bool) bool {
+	if external {
+		path = strings.TrimSuffix(path, "_test")
+	}
+	return r.match(path)
+}

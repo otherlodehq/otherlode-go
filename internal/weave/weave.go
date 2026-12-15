@@ -60,10 +60,18 @@ type Input struct {
 	Name string
 	Src  []byte
 	Orig []byte
+	// Entry limits the file to entry probes and edges: it gets no branch
+	// sites.
+	Entry bool
+	// Skip, when non-empty, leaves the file as it is. The weave still
+	// type-checks it, and the manifest lists its class as skipped with
+	// this reason. It may hold identifiers that start with Prefix.
+	Skip string
 }
 
 // Result holds the woven files, in input order, and one generated file
-// that declares the package's counters and manifest.
+// that declares the package's counters and manifest. The entry of a
+// skipped file in Files is nil.
 type Result struct {
 	Files    [][]byte
 	Gen      []byte
@@ -169,15 +177,11 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		}
 		generated[i] = ast.IsGenerated(head)
 	}
-	for _, f := range files {
-		var clash *ast.Ident
-		ast.Inspect(f, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && clash == nil && strings.HasPrefix(id.Name, Prefix) {
-				clash = id
-			}
-			return clash == nil
-		})
-		if clash != nil {
+	for i, f := range files {
+		if in[i].Skip != "" {
+			continue
+		}
+		if clash := reserved(f); clash != nil {
 			return nil, fmt.Errorf("%s: identifier %s starts with %s, which the weave reserves", o.Fset.Position(clash.Pos()), clash.Name, Prefix)
 		}
 	}
@@ -198,12 +202,23 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		fileOf[o.Fset.File(f.Pos())] = i
 		names[i] = filepath.Base(in[i].Name)
 	}
+	w.fileOf = fileOf
 	at := func(i int) {
 		w.cur, w.fileName, w.src, w.file = i, names[i], in[i].Src, files[i]
 		w.fileClass = o.Path + "/" + names[i]
+		w.entry = in[i].Entry
 	}
 	for i, f := range files {
 		at(i)
+		if in[i].Skip != "" {
+			w.m.Skipped = append(w.m.Skipped, manifest.Skipped{Class: w.fileClass, Reason: in[i].Skip})
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "init" {
+					w.inits++
+				}
+			}
+			continue
+		}
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
 				w.funcDecl(fd)
@@ -211,7 +226,18 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 		}
 	}
 	for _, init := range info.InitOrder {
-		at(fileOf[o.Fset.File(init.Rhs.Pos())])
+		i := w.initFile(init)
+		if in[i].Skip != "" {
+			ast.Inspect(init.Rhs, func(n ast.Node) bool {
+				if _, ok := n.(*ast.FuncLit); ok {
+					w.pkgInit.funcs++
+					return false
+				}
+				return true
+			})
+			continue
+		}
+		at(i)
 		w.pkgInit.class, w.pkgInit.kind = w.fileClass, manifest.KindFile
 		w.walk(init.Rhs, w.pkgInit)
 	}
@@ -223,6 +249,10 @@ func weaveOnce(in []Input, o Options) (*Result, error) {
 	w.typeTables()
 	res := &Result{Manifest: w.m}
 	for i := range files {
+		if in[i].Skip != "" {
+			res.Files = append(res.Files, nil)
+			continue
+		}
 		slices.SortStableFunc(w.edits[i], func(a, b edit) int {
 			if a.off != b.off {
 				return a.off - b.off
@@ -297,6 +327,41 @@ type weaver struct {
 	generated []bool
 	lead      map[*token.File]int
 	toks      map[int]*fileToks
+	fileOf    map[*token.File]int
+	entry     bool
+}
+
+func (w *weaver) initFile(init *types.Initializer) int {
+	return w.fileOf[w.o.Fset.File(init.Rhs.Pos())]
+}
+
+func (w *weaver) skipped(i int) bool { return w.in[i].Skip != "" }
+
+func reserved(f *ast.File) *ast.Ident {
+	var clash *ast.Ident
+	ast.Inspect(f, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && clash == nil && strings.HasPrefix(id.Name, Prefix) {
+			clash = id
+		}
+		return clash == nil
+	})
+	return clash
+}
+
+// ReservedIdentifier returns the first identifier in src that starts with
+// Prefix, or "" when there is none or src does not parse.
+func ReservedIdentifier(name string, src []byte) string {
+	if !bytes.Contains(src, []byte(Prefix)) {
+		return ""
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
+	if err != nil {
+		return ""
+	}
+	if id := reserved(f); id != nil {
+		return id.Name
+	}
+	return ""
 }
 
 func (w *weaver) funcDecl(d *ast.FuncDecl) {

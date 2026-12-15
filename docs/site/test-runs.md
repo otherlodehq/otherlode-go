@@ -56,6 +56,34 @@ A test that imports [`otherlodetest`](testkit) links the runtime without the bla
 
 A test that starts its own binary again, such as a helper process, starts a second process with the same instance ID. The agent counts it as a run of its own.
 
+## Test files
+
+`otherlode-go` weaves the `_test.go` files of every package your include rules select, so a test, an example, a benchmark, a fuzz target and `TestMain` each get an entry probe and send call edges, by the same [rules as production code](call-graph). A test that passes a value as an interface, such as a handler to `httptest.NewServer(h)`, is named as a caller of the exported methods of the value's type, as [values converted to an interface](call-graph#values-converted-to-an-interface) describes. Test files get no branch sites. Production files of the same package are woven as in any other build.
+
+A rule that selects a package selects its external test package too. The rule `example.com/shop` covers `example.com/shop_test` and covers no sibling such as `example.com/shopx`.
+
+A test caller reaches a production service only when the test run reports as that service. The default service name of a test binary is `shop.test`, a service of its own, so set the name of the production service:
+
+```sh
+OTHERLODE_INCLUDE_PACKAGES=example.com/shop OTHERLODE_SERVICE_NAME=shop otherlode-go test -count=1 ./shop
+```
+
+What the edges from test files leave out:
+
+- A call through a variable that `export_test.go` sets, such as `var Helper = helper`, names no test caller.
+- A generated test file, such as a mock, names none, since its probes are marked generated.
+- A method that a test file declares on a production type is reported as a probe of that type's class, so it is never a test caller.
+- A benchmark of a function that a test file declares pays one counter increment per call.
+
+The manifest of a test binary grows by the probes and edges of its test files.
+
+### Test files the agent skips
+
+The agent skips a test file that starts with a `//line` directive naming a `.go` file, or that uses an identifier starting with `otherlode_`. Apart from the one case below, the tests run as they do without the agent, and the skip is reported under the test file's class, such as `example.com/shop/lined_test.go`, with the reason.
+
+- In an internal test file, the agent skips that file only. The rest of the package stays woven. An internal test file that declares a name the agent generates at package level, such as `otherlode_m`, still fails the build, since the agent declares that name in the same package.
+- In an external test package, the agent skips every file of the package. Each file is reported with the reason, or with "not woven" and the name of the file that caused the skip.
+
 ## What the agent sends when the test process exits
 
 The first flush runs at a random moment within the flush interval (60 seconds by default), so a short test can end before it. A test binary therefore sends a final report when the process exits. It covers a passing run, `t.FailNow`, `os.Exit` inside a test and a `TestMain` that calls `os.Exit` itself. It doesn't cover `os.Exit` inside a `synctest` bubble, which sends nothing.
