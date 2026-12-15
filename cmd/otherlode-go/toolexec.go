@@ -35,6 +35,9 @@ var goTools = map[string]bool{
 
 func toolexec(toolPath string, args []string) int {
 	tool := strings.TrimSuffix(filepath.Base(toolPath), ".exe")
+	if tool == "go" && isCovData(args) {
+		return run(toolPath, args)
+	}
 	if !goTools[tool] {
 		return fatalf("otherlode-go must be the only -toolexec tool, but it was asked to run %s; it cannot run beside another one, such as otelc or Orchestrion", toolPath)
 	}
@@ -52,6 +55,18 @@ func toolexec(toolPath string, args []string) int {
 		return fatalf("%v", err)
 	}
 	return run(toolPath, args)
+}
+
+func isCovData(args []string) bool {
+	// Only the exact shapes match: a chained tool can put "tool covdata"
+	// before its own arguments.
+	switch {
+	case len(args) == 5:
+		return slices.Equal(args[:4], []string{"tool", "covdata", "percent", "-i"})
+	case len(args) == 7:
+		return slices.Equal(args[:4], []string{"tool", "covdata", "textfmt", "-i"}) && args[5] == "-o"
+	}
+	return false
 }
 
 func run(toolPath string, args []string) int {

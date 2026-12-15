@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -116,13 +117,28 @@ func TestGoTestCoverWithTrimpathWeavesTheCoverOutput(t *testing.T) {
 	}
 }
 
+func TestGoTestCoverpkgWithAPackageWithoutTestFilesWeaves(t *testing.T) {
+	dir := fixture(t, "untested")
+	col, url := newCollector(t)
+	env := append([]string{"OTHERLODE_INCLUDE_PACKAGES=example.com/untested"}, appEnv(url, "BASIC_WAIT=1")...)
+	out := buildWith(t, dir, env, "test", "-count=1", "-coverpkg=./...", "-coverprofile="+filepath.Join(t.TempDir(), "c.out"), "./...")
+	if !regexp.MustCompile(`example.com/untested/extra\s+coverage: `).MatchString(out) {
+		t.Fatalf("test output:\n%s", out)
+	}
+	got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+	hits, _, _ := hitsAfterFirstComplete(got)
+	if hits[probeKey{"example.com/untested/shop/total.go", "Total"}] != 1 {
+		t.Fatalf("hits %v\n%s", hits, out)
+	}
+}
+
 func TestRefusesAnotherToolexec(t *testing.T) {
 	dir := fixture(t, "basic")
 	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"), toolBin, "build", "-o", "app", ".")
 	if err == nil || !strings.Contains(out, "Orchestrion") {
 		t.Fatalf("GOFLAGS: err %v\n%s", err, out)
 	}
-	for _, chain := range []string{toolBin + " /usr/bin/env", toolBin + " otelc"} {
+	for _, chain := range []string{toolBin + " /usr/bin/env", toolBin + " otelc", toolBin + " go", toolBin + " go tool", toolBin + " /x/go tool covdata", toolBin + " /x/go tool covdata percent -i", toolBin + " /x/go tool covdata textfmt -i"} {
 		out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), "go", "build", "-toolexec="+chain, "-o", "app", ".")
 		if err == nil || !strings.Contains(out, "only -toolexec tool") {
 			t.Fatalf("%s: err %v\n%s", chain, err, out)
