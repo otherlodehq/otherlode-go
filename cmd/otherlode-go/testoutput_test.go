@@ -9,7 +9,7 @@ import (
 
 var (
 	timingColumn = regexp.MustCompile(`(?m)^(ok|FAIL)(\s+\S+\s+)[\d.]+s`)
-	durations    = regexp.MustCompile(`\([\d.]+s\)|[\d.]+ ns/op`)
+	durations    = regexp.MustCompile(`\([\d.]+s\)| *[\d.]+ ns/op`)
 	addresses    = regexp.MustCompile(`0x[0-9a-f]+`)
 	goroutines   = regexp.MustCompile(`goroutine \d+`)
 )

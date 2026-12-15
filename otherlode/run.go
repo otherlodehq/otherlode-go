@@ -42,7 +42,7 @@ type classState struct {
 	elements   int
 }
 
-const finalWait = 10 * time.Second
+const finalWait = 5 * time.Second
 
 type run struct {
 	mu          sync.Mutex

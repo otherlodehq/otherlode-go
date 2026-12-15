@@ -32,7 +32,7 @@ Beside the agent, the demo requires four modules, each replaced by a directory u
 - `example.com/wire`, which only `NewClient` in the generated file `shop/client_gen.go` calls, so it reads as without evidence, with its site marked generated.
 
 The demo waits two flush intervals and three seconds before it exits, so it takes about five seconds with the interval at 1.
-It can exit before a failed send prints a warning, so check the service in Otherlode once it ends.
+It sends a final report when `main` returns, and a failed final send prints nothing, so check the service in Otherlode once it ends.
 
 The `shop` package holds test files that reach code the production run never calls: an internal test file, an external test package, a closure in a test, an example, a benchmark, a fuzz target, a `TestMain` and a method on a type a test file declares.
 The production run reports as the service `demo`, so run the tests as a test run of that service, from `demo`:

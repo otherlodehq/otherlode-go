@@ -1,5 +1,5 @@
 ---
-status: accepted, amends ADR 0003
+status: accepted, amends ADR 0003, amended by ADR 0028
 ---
 
 # An exit hook is woven into the standard library, and test binaries flush through it

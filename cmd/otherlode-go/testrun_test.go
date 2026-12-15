@@ -350,7 +350,7 @@ func TestExitWithNothingListeningAddsNoTimeAndPrintsNothing(t *testing.T) {
 	}
 }
 
-func TestExitWithAnEndpointThatNeverAnswersWaitsAtMostTenSeconds(t *testing.T) {
+func TestExitWithAnEndpointThatNeverAnswersWaitsAtMostFiveSeconds(t *testing.T) {
 	bin := testBin(t, ".")
 	url := blackholeURL(t)
 	with := runBin(t, bin, trEnv(url, "TR_CASE=pass"))
@@ -358,8 +358,8 @@ func TestExitWithAnEndpointThatNeverAnswersWaitsAtMostTenSeconds(t *testing.T) {
 	if with.code != 0 || with.out != without.out {
 		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
 	}
-	if extra := with.took - without.took; extra < 9*time.Second || extra > 12*time.Second {
-		t.Errorf("the exit waited %v, want about 10s", extra)
+	if extra := with.took - without.took; extra < 4*time.Second || extra > 7*time.Second {
+		t.Errorf("the exit waited %v, want about 5s", extra)
 	}
 }
 
@@ -393,12 +393,12 @@ func TestAFuzzWorkerReportsNothing(t *testing.T) {
 	}
 }
 
-func TestAMainBuiltThroughTheToolAddsNoHookAndNoExitDelay(t *testing.T) {
+func TestAMainBuiltThroughTheToolAddsTheHookAndSendsAFinalReport(t *testing.T) {
 	app, out := trBuild(t, toolBin, "build", "./cmd/app")
 	if strings.Contains(out, "final flush") {
 		t.Fatalf("the build printed:\n%s", out)
 	}
-	url := blackholeURL(t)
+	url := refusingURL(t)
 	res := runBin(t, app, trEnv(url), "exit")
 	if res.code != 0 || res.took > 3*time.Second || res.out != "3\n" {
 		t.Fatalf("run %+v", res)
@@ -407,8 +407,10 @@ func TestAMainBuiltThroughTheToolAddsNoHookAndNoExitDelay(t *testing.T) {
 	if res := runBin(t, app, trEnv(curl)); res.code != 0 || res.out != "3\n" {
 		t.Fatalf("run %+v", res)
 	}
-	if got := col.snapshot(); len(got) != 0 {
-		t.Errorf("a main that returned sent %d payloads", len(got))
+	got := col.snapshot()
+	hits, _, complete := hitsAfterFirstComplete(got)
+	if len(got) != 3 || hits[probeKey{"example.com/testrun/lib.go", addProbe}] != 1 || !complete || len(finalFlushes(got)) != 1 {
+		t.Errorf("a main that returned sent %d payloads, hits %v, complete %v", len(got), hits, complete)
 	}
 	syms, err := exec.Command("go", "tool", "nm", app).Output()
 	if err != nil || !bytes.Contains(syms, []byte("internal/runtime/exithook.otherlodeExitAdd")) {
@@ -481,8 +483,8 @@ func TestExithookThatDoesNotMatchLinksWithoutAHookAndTheLinkSaysSo(t *testing.T)
 		t.Errorf("a binary with no hook sent %d payloads at exit", len(got))
 	}
 	_, appOut := trBuild(t, tool, "build", "./cmd/app")
-	if strings.Contains(appOut, "final flush") {
-		t.Errorf("a main that is no test binary got the warning:\n%s", appOut)
+	if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final flush when it exits, so it loses the counts made since its last flush: "; !strings.Contains(appOut, want) || !strings.Contains(appOut, "go1.99") || strings.Contains(appOut, "test run") {
+		t.Errorf("a main that is no test binary did not get the production warning:\n%s", appOut)
 	}
 }
 
@@ -497,11 +499,11 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 	t.Helper()
 	bin, out := trBuild(t, toolBin, sub, args...)
 	if sub == "build" {
-		if strings.Contains(out, "final flush") {
-			t.Errorf("%s: a main that is no test binary got the warning:\n%s", name, out)
+		if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final flush when it exits, so it loses the counts made since its last flush: "; !strings.Contains(out, want) || !strings.Contains(out, reason) || strings.Contains(out, "test run") {
+			t.Errorf("%s: the link did not print the production warning %q:\n%s", name, want, out)
 		}
 		col, url := newCollector(t)
-		res := runBin(t, bin, trEnv(url, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "GOCOVERDIR="+t.TempDir()), "exit")
+		res := runBin(t, bin, trEnv(url, "GOCOVERDIR="+t.TempDir()), "exit")
 		if res.code != 0 || res.out != "3\n" || res.took > 2*time.Second {
 			t.Fatalf("%s: run %+v", name, res)
 		}

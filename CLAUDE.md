@@ -35,7 +35,8 @@ A change that breaks one of these needs an ADR first.
   visible, a zero-hit one reads as dead code.
 - **An application with the agent runs as it does without it, apart
   from counting.** Its stack traces keep their line numbers, and its
-  packages gain no exported identifier and no method.
+  packages gain no exported identifier and no method. The wait for the
+  final report at exit is the one exception (ADR 0028).
 - **Shape comes from the original source**, not from what another tool
   rewrote, so other tools never change a result.
 - **The hot path is one array increment.** No lock, map, allocation,

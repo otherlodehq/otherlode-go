@@ -90,10 +90,12 @@ The first flush runs at a random moment within the flush interval (60 seconds by
 
 The final report is the manifest if it hasn't gone yet, then the counts that changed, then an empty batch marked `final_flush`. That batch carries `flush_complete` when every earlier payload was confirmed. The agent tries each payload once and stops at the first failure.
 
-- The exit waits at most 10 seconds for the whole report.
+- The exit waits at most 5 seconds for the whole report.
 - With nothing listening on the export URL, the connection is refused and the exit adds no time, even when a scheduled flush is retrying at that moment. The exit stops that flush and sends the report once.
-- With an endpoint that accepts connections and never answers, the exit takes 10 seconds longer.
-- The agent prints nothing at exit and never changes the exit code.
+- With an endpoint that accepts connections and never answers, the exit takes 5 seconds longer.
+- The agent prints nothing at exit.
+
+Goroutines your tests started keep running during the wait. A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes, for example a goroutine that calls `t.Log` after its test ended. Set `OTHERLODE_FINAL_FLUSH=false` to remove the wait. A test run shorter than the flush interval then reports nothing. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`. [What the agent sends when the process exits](exit) covers the wait, the exits that send no report and the setting.
 
 A panic and a `-timeout` expiry don't run the exit report. Their counts since the last flush are lost.
 

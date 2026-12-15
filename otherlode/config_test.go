@@ -81,6 +81,25 @@ func TestEnabledFalseTurnsOff(t *testing.T) {
 	}
 }
 
+func TestFinalFlushSetting(t *testing.T) {
+	if c, logs := load(nil, "x"); !c.finalFlush || len(logs) != 0 {
+		t.Fatalf("default: final flush %v logs %q", c.finalFlush, logs)
+	}
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x"); c.finalFlush || len(logs) != 0 {
+		t.Fatalf("false: final flush %v logs %q", c.finalFlush, logs)
+	}
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": " TRUE "}, "x"); !c.finalFlush || len(logs) != 0 {
+		t.Fatalf("true: final flush %v logs %q", c.finalFlush, logs)
+	}
+	c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": "nope"}, "x")
+	if !c.finalFlush || len(logs) != 1 || !strings.Contains(logs[0], "OTHERLODE_FINAL_FLUSH must be true or false, not 'nope'") {
+		t.Fatalf("invalid: final flush %v logs %q", c.finalFlush, logs)
+	}
+	if c, _ := loadTest(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x", "example.com/a"); c.finalFlush {
+		t.Fatal("false in a test binary")
+	}
+}
+
 func TestFlushInterval(t *testing.T) {
 	for raw, want := range map[string]time.Duration{"1": time.Second, "86400": 86400 * time.Second, "0": 60 * time.Second, "86401": 60 * time.Second, "x": 60 * time.Second} {
 		if c, _ := load(map[string]string{"OTHERLODE_FLUSH_INTERVAL_SECONDS": raw}, "x"); c.flushInterval != want {

@@ -140,7 +140,7 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 	r.stopSending = s.stop
 	r.quiet = testPkg != "" && strings.TrimSpace(getenv("OTHERLODE_EXPORT_URL")) == ""
 	go r.loop(cfg.flushInterval)
-	if testPkg != "" && table.exit != nil {
+	if cfg.finalFlush && table.exit != nil {
 		table.exit(r.exitHook)
 	}
 	return r, ""

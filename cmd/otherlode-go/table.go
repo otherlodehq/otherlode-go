@@ -310,9 +310,13 @@ func checkLink(raw []string) error {
 	}
 	if _, ok := files[runtimePath]; !ok && strings.HasSuffix(linked, ".test") && len(scope) > 0 {
 		fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s links packages inside the include rules but does not import %s, so it reports nothing\n", linked, runtimePath)
-	} else if ok && bytes.Contains(data, []byte(testOpen)) {
+	} else if ok {
 		if reason := exitNote(files[exitweave.Path]); reason != "" {
-			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final flush when it exits, so a test run shorter than the flush interval reports nothing: %s\n", linked, reason)
+			effect := "so it loses the counts made since its last flush"
+			if bytes.Contains(data, []byte(testOpen)) {
+				effect = "so a test run shorter than the flush interval reports nothing"
+			}
+			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final flush when it exits, %s: %s\n", linked, effect, reason)
 		}
 	}
 	return nil
