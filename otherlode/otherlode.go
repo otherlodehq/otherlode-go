@@ -20,7 +20,7 @@ import (
 
 const (
 	modulePath  = "go.otherlode.dev/go"
-	tableFormat = 3
+	tableFormat = 4
 )
 
 // tableEntry and linkedTable must match the layout of the table that
@@ -42,6 +42,11 @@ type linkedTable struct {
 	dirs    string
 	test    string
 	exit    func(func())
+	// importers lists the packages outside the include rules that import
+	// one inside them, comma separated.
+	importers string
+	overlay   bool
+	wrapped   bool
 }
 
 var table linkedTable
@@ -130,6 +135,7 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 	}
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
 	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
+	gateReport = r.gate.String()
 	r.once = s.sendOnce
 	r.stopSending = s.stop
 	r.quiet = testPkg != "" && strings.TrimSpace(getenv("OTHERLODE_EXPORT_URL")) == ""

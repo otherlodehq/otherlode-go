@@ -56,11 +56,22 @@ func (x *calleeIndex) assignLabels(byName map[string][]*typeRec) {
 				x.label(bodyKey{class, l.Local}, outsideCaller{kind: outLinkname})
 			}
 			if path, name, ok := splitLinkTarget(l.Target); ok {
+				if path == "main" {
+					if x.hasMain {
+						x.linknameMisses++
+					}
+					continue
+				}
+				found := false
 				for _, n := range []string{name, name + "[...]"} {
-					if class, found := x.funcs[path][n]; found {
+					if class, hit := x.funcs[path][n]; hit {
 						x.label(bodyKey{class, n}, outsideCaller{kind: outLinkname})
+						found = true
 						break
 					}
+				}
+				if !found && x.woven[path] && !x.bodyless["f\x00"+path+"\x00"+name] {
+					x.linknameMisses++
 				}
 			}
 		}

@@ -36,6 +36,9 @@ type edgeStats struct {
 	// unlabelled counts the initialiser references that name no probe, so
 	// no label reaches it.
 	unlabelled int
+	// linknameMisses counts the //go:linkname targets in a woven package, or
+	// in main when main is woven, that name no probe.
+	linknameMisses int
 }
 
 type edgeSource uint8
@@ -83,6 +86,7 @@ type calleeIndex struct {
 	funcs    map[string]map[string]string
 	bodyless map[string]bool
 	skipped  map[string]bool
+	hasMain  bool
 
 	dirty      bool
 	ifaces     map[string][]ifaceMethod
@@ -95,6 +99,8 @@ type calleeIndex struct {
 	outIfaces  map[string][]ifaceMethod
 	labels     map[bodyKey]outsideCaller
 	unlabelled int
+
+	linknameMisses int
 }
 
 func newCalleeIndex() *calleeIndex {
@@ -121,6 +127,7 @@ func (x *calleeIndex) add(p *manifest.Package) {
 	x.dirty = true
 	x.pkgs = append(x.pkgs, p)
 	x.woven[p.Path] = true
+	x.hasMain = x.hasMain || p.Name == "main"
 	x.converts[p.Path] = p.ConvertsTypeParams
 	for _, c := range p.Classes {
 		m := x.methods[c.Name]
@@ -165,7 +172,7 @@ func (x *calleeIndex) link() {
 	x.typeByCls = map[string]*typeRec{}
 	x.targets = map[string][]body{}
 	x.labels = map[bodyKey]outsideCaller{}
-	x.unlabelled = 0
+	x.unlabelled, x.linknameMisses = 0, 0
 
 	var types []*typeRec
 	byName := map[string][]*typeRec{}

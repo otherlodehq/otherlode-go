@@ -61,6 +61,7 @@ type run struct {
 	classes     []*classState
 	callees     *calleeIndex
 	edges       edgeStats
+	gate        gate
 	skipped     []skippedClass
 	skipDone    bool
 
@@ -138,6 +139,9 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		r.addPackage(p, counters, started)
 	}
 	r.dropEdgesToUndeclaredClasses()
+	r.callees.link()
+	r.edges.unlabelled, r.edges.linknameMisses = r.callees.unlabelled, r.callees.linknameMisses
+	r.gate = r.computeGate(t)
 	r.callees = nil
 	if n := r.edges.unresolved; n > 0 {
 		warn(strconv.Itoa(n) + " call edges name a function the manifests do not declare, so they are not reported")

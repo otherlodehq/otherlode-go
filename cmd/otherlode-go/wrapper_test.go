@@ -6,8 +6,8 @@ import (
 )
 
 func TestListFlags(t *testing.T) {
-	got := listFlags([]string{"-o", "app", "-tags", "a,b", "--mod=vendor", "-modfile=x.mod", "-race", ".", "-args", "-tags=no"})
-	if want := []string{"-tags=a,b", "-mod=vendor", "-modfile=x.mod"}; !slices.Equal(got, want) {
+	got := listFlags([]string{"-o", "app", "-tags", "a,b", "--mod=vendor", "-modfile=x.mod", "-race", "-msan=false", "--asan", "-racex", ".", "-args", "-tags=no", "-race"})
+	if want := []string{"-tags=a,b", "-mod=vendor", "-modfile=x.mod", "-race", "-msan=false", "-asan"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -18,14 +18,14 @@ func TestGoArgs(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"/bin/ol", []string{"-o", "app", "."}, []string{"build", "-toolexec=/bin/ol", "-o", "app", "."}},
-		{"/bin/ol", []string{"-C", "sub", "."}, []string{"build", "-C", "sub", "-toolexec=/bin/ol", "."}},
-		{"/bin/ol", []string{"-C=sub", "."}, []string{"build", "-C=sub", "-toolexec=/bin/ol", "."}},
-		{"/my tools/ol", nil, []string{"build", `-toolexec="/my tools/ol"`}},
-		{`C:\my tools\ol.exe`, nil, []string{"build", `-toolexec="C:\my tools\ol.exe"`}},
-		{`/a"b/ol`, nil, []string{"build", `-toolexec=/a"b/ol`}},
-		{`/a"b c/ol`, nil, []string{"build", `-toolexec='/a"b c/ol'`}},
-		{"/a\rb/ol", nil, []string{"build", "-toolexec=\"/a\rb/ol\""}},
+		{"/bin/ol", []string{"-o", "app", "."}, []string{"build", "-toolexec=/bin/ol --otherlode-wrapped", "-o", "app", "."}},
+		{"/bin/ol", []string{"-C", "sub", "."}, []string{"build", "-C", "sub", "-toolexec=/bin/ol --otherlode-wrapped", "."}},
+		{"/bin/ol", []string{"-C=sub", "."}, []string{"build", "-C=sub", "-toolexec=/bin/ol --otherlode-wrapped", "."}},
+		{"/my tools/ol", nil, []string{"build", `-toolexec="/my tools/ol" --otherlode-wrapped`}},
+		{`C:\my tools\ol.exe`, nil, []string{"build", `-toolexec="C:\my tools\ol.exe" --otherlode-wrapped`}},
+		{`/a"b/ol`, nil, []string{"build", `-toolexec=/a"b/ol --otherlode-wrapped`}},
+		{`/a"b c/ol`, nil, []string{"build", `-toolexec='/a"b c/ol' --otherlode-wrapped`}},
+		{"/a\rb/ol", nil, []string{"build", "-toolexec=\"/a\rb/ol\" --otherlode-wrapped"}},
 	} {
 		got, err := goArgs("build", c.self, c.args)
 		if err != nil || !slices.Equal(got, c.want) {
@@ -71,6 +71,31 @@ func TestLineFile(t *testing.T) {
 	} {
 		if got := lineFile([]byte(src)); got != want {
 			t.Errorf("%q: got %q want %q", src, got, want)
+		}
+	}
+}
+
+func TestOverlayFlag(t *testing.T) {
+	for _, c := range []struct {
+		goflags string
+		args    []string
+		want    string
+	}{
+		{"", []string{"-o", "app", "."}, ""},
+		{"", []string{"-overlay", "o.json", "."}, "1"},
+		{"", []string{"--overlay=o.json", "."}, "1"},
+		{"", []string{"-overlay=o.json"}, "1"},
+		{"-mod=mod -overlay=o.json", []string{"."}, "1"},
+		{"", []string{"-overlay", "", "."}, ""},
+		{"", []string{"-overlay=", "."}, ""},
+		{"", []string{"-run", "x", "-args", "-overlay", "o.json"}, ""},
+		{"", []string{"-overlays=x", "."}, ""},
+		{"", []string{"-o", "overlay", "."}, ""},
+		{"", []string{"-tags", "overlay", "x"}, ""},
+	} {
+		t.Setenv("GOFLAGS", c.goflags)
+		if got := overlayFlag(c.args); got != c.want {
+			t.Errorf("GOFLAGS %q args %q: got %q, want %q", c.goflags, c.args, got, c.want)
 		}
 	}
 }

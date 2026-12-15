@@ -27,7 +27,11 @@ func main() {
 		fmt.Println("otherlode-go", toolVersion())
 		return
 	}
-	os.Exit(toolexec(os.Args[1], os.Args[2:]))
+	args := os.Args[1:]
+	if args[0] == wrappedArg && len(args) > 1 {
+		wrapped, args = true, args[1:]
+	}
+	os.Exit(toolexec(args[0], args[1:]))
 }
 
 func usage() {

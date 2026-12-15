@@ -9,6 +9,8 @@ const (
 	includeEnv   = "OTHERLODE_INCLUDE_PACKAGES"
 	excludeEnv   = "OTHERLODE_EXCLUDE_PACKAGES"
 	listFlagsEnv = "OTHERLODE_GO_LIST_FLAGS"
+	overlayEnv   = "OTHERLODE_GO_OVERLAY"
+	wrappedArg   = "--otherlode-wrapped"
 	modulePath   = "go.otherlode.dev/go"
 	runtimePath  = modulePath + "/otherlode"
 )

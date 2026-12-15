@@ -53,7 +53,7 @@ func (w *weaver) linknames() {
 				if len(fields) == 2 {
 					l.Target = fields[1]
 				}
-				if l.Local != "" || l.Target != "" {
+				if _, isFunc := w.pkg.Scope().Lookup(fields[0]).(*types.Func); l.Local != "" || (isFunc && l.Target != "") {
 					w.m.Linknames = append(w.m.Linknames, l)
 				}
 			}

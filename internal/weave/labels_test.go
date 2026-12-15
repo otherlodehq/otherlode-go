@@ -199,14 +199,13 @@ var v int
 func plain() {}
 `
 
-func TestALinknameDirectiveRecordsTheLocalFunctionAndTheTarget(t *testing.T) {
+func TestALinknameDirectiveRecordsTheLocalFunctionAndTheTargetButNotAVariablesTarget(t *testing.T) {
 	m := edgesOf(t, linknameSrc, Options{})
 	want := []manifest.Linkname{
 		{Local: "pushed", Target: "example.com/q.Pushed"},
 		{Target: "example.com/q.Real"},
 		{Local: "marked"},
 		{Local: "gen[...]", Target: "example.com/q.Gen"},
-		{Target: "example.com/q.v"},
 	}
 	if !slices.Equal(m.Linknames, want) {
 		t.Errorf("got %+v\nwant %+v", m.Linknames, want)

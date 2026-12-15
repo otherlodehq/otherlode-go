@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestRuntimeVersion(t *testing.T) {
 	cases := []struct {
@@ -16,5 +19,22 @@ func TestRuntimeVersion(t *testing.T) {
 		if got := runtimeVersion(tc.p); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.p, got, tc.want)
 		}
+	}
+}
+
+func TestUnwovenImportersAreTheOutOfScopePackagesThatImportOneInScope(t *testing.T) {
+	r := rules{include: []string{"ex.com/m/app", "ex.com/m/x"}, exclude: []string{"ex.com/m/x/gen"}}
+	pkgs := []listed{
+		{path: "ex.com/m/app", imports: []string{"ex.com/m/x", "fmt"}},
+		{path: "ex.com/m/x", imports: []string{"ex.com/m/q"}},
+		{path: "ex.com/m/q", imports: []string{"ex.com/m/x [ex.com/m/x.test]"}},
+		{path: "ex.com/m/x/gen", imports: []string{"ex.com/m/x"}},
+		{path: "ex.com/m/r", imports: []string{"ex.com/m/q", "ex.com/m/xx"}},
+		{path: "ex.com/m/main", imports: []string{"ex.com/m/app"}},
+		{path: "net/http", std: true, imports: []string{"ex.com/m/x"}},
+	}
+	want := []string{"ex.com/m/main", "ex.com/m/q", "ex.com/m/x/gen"}
+	if got := unwovenImporters(pkgs, r); !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

@@ -26,7 +26,7 @@ func wrap(sub string, args []string) int {
 		return fatalf("%v", err)
 	}
 	cmd := exec.Command("go", goArgs...)
-	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"))
+	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"), overlayEnv+"="+overlayFlag(args))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
@@ -38,7 +38,34 @@ func wrap(sub string, args []string) int {
 	return 0
 }
 
-// listFlags returns the build flags that change which packages a build links.
+func overlayFlag(args []string) string {
+	flags := append(strings.Fields(os.Getenv("GOFLAGS")), args...)
+	if out, err := exec.Command("go", "env", "GOFLAGS").Output(); err == nil {
+		flags = append(strings.Fields(string(out)), flags...)
+	}
+	for i := 0; i < len(flags); i++ {
+		if flags[i] == "-args" || flags[i] == "--args" {
+			break
+		}
+		if !strings.HasPrefix(flags[i], "-") {
+			continue
+		}
+		a := strings.TrimPrefix(strings.TrimPrefix(flags[i], "-"), "-")
+		switch {
+		case a == "overlay" && i+1 < len(flags):
+			if flags[i+1] != "" {
+				return "1"
+			}
+			i++
+		case strings.HasPrefix(a, "overlay=") && a != "overlay=":
+			return "1"
+		}
+	}
+	return ""
+}
+
+// listFlags returns the build flags that change which files and packages a
+// build compiles.
 func listFlags(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -55,6 +82,11 @@ func listFlags(args []string) []string {
 				out = append(out, f+"="+args[i+1])
 				i++
 			case strings.HasPrefix(a, f+"="):
+				out = append(out, a)
+			}
+		}
+		for _, f := range []string{"-race", "-msan", "-asan"} {
+			if a == f || strings.HasPrefix(a, f+"=") {
 				out = append(out, a)
 			}
 		}
@@ -89,5 +121,5 @@ func goArgs(sub, self string, args []string) ([]string, error) {
 	} else if len(args) > 1 && (args[0] == "-C" || args[0] == "--C") {
 		out, args = append(out, args[0], args[1]), args[2:]
 	}
-	return append(append(out, "-toolexec="+self), args...), nil
+	return append(append(out, "-toolexec="+self+" "+wrappedArg), args...), nil
 }

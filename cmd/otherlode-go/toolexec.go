@@ -25,6 +25,8 @@ import (
 	"go.otherlode.dev/go/internal/weave"
 )
 
+var wrapped bool
+
 var goTools = map[string]bool{
 	"addr2line": true, "asm": true, "buildid": true, "cgo": true, "compile": true, "covdata": true,
 	"cover": true, "doc": true, "fix": true, "link": true, "nm": true, "objdump": true, "pack": true,
@@ -102,9 +104,11 @@ func settingsDigest() (string, error) {
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	for _, k := range []string{includeEnv, excludeEnv, listFlagsEnv} {
-		fmt.Fprintf(h, "\x00%s=%s", k, os.Getenv(k))
+	for _, k := range []string{includeEnv, excludeEnv, listFlagsEnv, overlayEnv} {
+		v, set := os.LookupEnv(k)
+		fmt.Fprintf(h, "\x00%s=%t:%s", k, set, v)
 	}
+	fmt.Fprintf(h, "\x00wrapped=%t", wrapped)
 	return hex.EncodeToString(h.Sum(nil)[:16]), nil
 }
 
