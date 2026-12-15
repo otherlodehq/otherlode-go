@@ -28,7 +28,7 @@ A spike wove `_test.go` files on go1.26.12 and go1.27.5. `go test` output stayed
 - A benchmark of a function a test file declares pays one increment per call.
 - About 360 of 820 never-hit production methods in the server's tests gain a test caller only through a conversion (measured without a database).
 - A function or method that a skipped test file declares has no probe, yet a call to it from a woven test file leaves an edge, and a method it declares appears in its type's method set. The skip names no class the server can tie these to. A test run claims nothing, so this hides nothing.
-- An `-overlay` that adds an external test file not on disk fails the link, since the listing does not read the overlay and so does not list the package.
+- An external test package that the listing does not see fails the link *(revisit)*. That happens under an `-overlay` that adds an external test file not on disk, since the listing does not read the overlay, and in a direct `-toolexec` build with `-tags`, since the listing gets no list flags without the wrapper. Such a build worked before test files were woven, so this is the one place a test build that built before stops building.
 - An internal test file that declares a package-level name the weave generates, such as `otherlode_m`, fails the build, as it did before test files were woven. Skipping the file cannot help, since it shares the package with the generated file.
 
 ## Consequences
