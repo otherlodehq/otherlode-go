@@ -1,0 +1,91 @@
+---
+status: accepted, follows ADR 0029, makes one exception to its limits, amends ADR 0003
+---
+
+# chi and gorilla/mux are woven to count endpoints
+
+Decided on 2026-12-16 in the chunk 12 grilling, with ADR 0032 and ADR 0033. A Fable agent approved it in Luke's place. *Revisit* marks a decision that shapes a dead-code claim.
+
+chi and gorilla/mux route requests in their own code, as gin and echo do, so the `net/http` weave sees none of their routes. ADR 0029's rule carries over: a body set, not a version; files matched by content; the completeness check; a stamp on any mismatch; weaving that ignores the include rules for a framework outside them; a CI canary. This record settles where these two packages differ. Neither imports `runtime`, and mux imports no `sync` or `reflect` either. chi imports `reflect` only from v5.3.2. A weave cannot add an import the import config lacks, so the gin and echo glue does not fit.
+
+## Modules and order
+
+- **Three modules,** as echo's majors are: `chi-5` for `github.com/go-chi/chi/v5`, `chi-1` for `github.com/go-chi/chi`, and `gorilla-mux`. One binary can link both chi paths, so one module for both would put two seams under one name and one id base. The server's `goFramework` maps both chi modules to `chi`.
+- **Id bases:** `chi-5` 32768, `gorilla-mux` 40960, `chi-1` 49152. An endpoint's id is its module's base plus its slot.
+- **Build order:** the seam change, `chi-5`, `chi-1`, `gorilla-mux`. Each lands alone after review.
+- **Release floors.**
+  - chi v5: all 27 releases are the target, built newest first. A set below v5.0.8 that needs weave code of its own, not golden files alone, is left `HOOK_UNMATCHED`.
+  - `chi-1`: v1.5.2 to v1.5.5, read through `chi-5`'s v5.0.0 set, since every declaration equals v5.0.0's. It matches by declaration, because `chi.go` differs in a comment. It is built only if the v5.0.0 set is read. When it is built, v1.5.0, v1.5.1 and the v4 line are not read and report `HOOK_UNMATCHED`. Without it the tool leaves the old path alone: no weave, no stamp and no seam in main's table, as for echo before v4. There is no stamp-only `chi-1`.
+  - gorilla/mux: v1.7.0 to v1.8.1. v1.6.x is not read: it has another `Route` type, tagged context files, and no `Use` in v1.6.0.
+- **Read-set scope.** Each set also pins what the walk and the hit read.
+  - chi: `NewMux`, `With`, `Mount`, `ServeHTTP`, `type Mux`, `type node`, `type Context`, `type ChainHandler` and its builders, the `methodTyp` const block and `methodMap`, and the tagged `setPathValue` and `setPattern` files for go1.26 and go1.27.
+  - mux: `type Route`, `type Router`, `type RouteMatch`, `routeRegexp` and its options, the matcher types the walk reads, `NewRoute`, `Route.Handler`, `addMatcher`, `Subrouter` and `setMatch`.
+- **Kill criterion for chi,** as for echo v5: a new chi release parks the module only when reading it needs a change to weave code. chi's last nine releases hold seven body sets.
+
+## The seam carries raw words *(revisit)*
+
+- **chi and mux records carry raw handler words.** For an `http.HandlerFunc` the glue stores the func value's entry PC. For any other handler it stores the interface's type word. It never keeps the data word. The otherlode runtime, which links `runtime` and `reflect`, names the words when it reads the seam. `net/http`, gin and echo records do not change.
+- **Two answers on a slot are compared as raw words.** A stored handler value could not be compared, since func values are not comparable, and it would keep every handler alive. A slot keeps up to 256 distinct answers. Past that it sends no handler class, since raw words cannot be grouped by file as `net/http`'s names are.
+- **Not ADR 0030's closure read.** That option rested on the compiler's layout of a closure's captured variables. The glue reads a func value's first word and an interface's two words, as `reflect` does, and no captured variable. It reads them while the handler is live.
+- **A shape the runtime cannot name sends no handler class,** never a guessed one. A nil handler interface, which chi and mux accept and `net/http` rejects, sends no handler class and does not fail the table, as the echo glue's nil guard does.
+- **chi records the adopter's handler:** the mounted handler for a plain mount, and `ChainHandler.Endpoint` for `With` and `Group`. Never `Mux.Mount.func1`.
+- **No registrant.** Nothing in either package can walk the stack, and declaration comes after registration (ADR 0032, ADR 0033). A Go endpoint with no registrant is never judged outside (`engine_endpoints.go:93-94`), so no chi or mux route is an outside route under server ADR 0111. Nothing registers on an adopter's chi or mux router except code the adopter calls, and a never-called `/debug/pprof` mount is a true observation.
+
+Spike 1 named a plain func, a closure, a method value, a generic func, a named func type with `ServeHTTP`, a pointer handler, a struct handler, a generic type, `http.StripPrefix`, `http.FileServer` and a `*ChainHandler` from the stored words. It ran in chi v5.2.5 and mux v1.8.1 on go1.26.12 and go1.27.5, default and `-race`. Every name equalled `httpweave`'s reflect naming. Every PC lay in the text mapping and every type word in rodata, so no word pins or loses a heap object. The names held after every handler was dropped and collected. A data word kept as `uintptr` read freed memory, and under `-race` checkptr stopped the program.
+
+## mux's lock is a package-level channel *(revisit)*
+
+- mux has no `sync`. Its glue's lock is one package-level `make(chan struct{}, 1)`. chi uses `sync`.
+- **This breaks the letter of "no init work"** (ADR 0019, ADR 0029) **and not its reason.** A lazily made channel races, and the runtime's read needs the same lock. The exception is narrow:
+  - mux already has an init task, because an import has one;
+  - the init work is one `makechan` and one store;
+  - it calls no application code, starts no goroutine and reads no state of another package.
+- **The weave moves no init.** gc gives a package an init task when it has an init function or a direct import with an init task (go1.27.5 `cmd/compile/internal/pkginit/init.go:31-39, 120`). This record amends ADR 0003 to say so. mux imports `net/http`, which has init functions, so unwoven mux has an 8-byte task and every importer of mux has an edge to it. The linker orders tasks by their edges and their names alone (go1.27.5 `cmd/link/internal/ld/inittask.go:113-181`). The weave grows mux's task from 8 to 16 bytes. It adds no task and no edge, so no other package's init moves, the application's included. This was read in the compiler and linker source, not run.
+- **The read guards a nil lock.** The runtime starts in its own package init and does not import mux, so only the linker's order puts `mux.init` before the runtime's first read. That order holds while the runtime's dependencies include every import of mux, since `github.com/gorilla/mux` sorts before `go.otherlode.dev/go/otherlode`. It rests on the runtime's import list and on gc's ordering, and a take on a nil channel blocks for ever. So the seam's read loads the channel first. If it is nil, the read returns no records and takes no lock. Nil means `mux.init` has not run, and no registration can come before it, since a caller of mux imports mux. The load is in a `//go:norace` function, so a `-race` build reports nothing and gains no ordering (ADR 0009). A read that sees a stale nil returns nothing once, and the next read catches up. The final report is ordered, since the exit hook hands off to the loop through a channel. Registration needs no guard.
+- **What still differs from an unwoven build.** `GODEBUG=inittrace=1` prints one more line, for mux. One small channel is allocated before `main`. Both are the agent's own work, as its runtime's init is.
+- **The rule holds elsewhere.** `net/http`, gin, echo and chi keep "no init work." They have no need of it.
+- **Spike 2,** on mux v1.8.1, go1.26.12 and go1.27.5, default and `-race`:
+  - Unwoven mux has no `mux.init` function. The woven init is the `makechan(1)` and one store. The seam stays static data. The spike looked at the function, not the init task.
+  - No goroutine starts. The read through the seam blocks while the lock is held and returns once it is released.
+  - 16 writers and 16 readers ran with no race report. The control without the lock raced and crashed.
+  - A take and release costs about 20 ns more than a `sync.Mutex`. The lock is taken at registration, at a walk and on the runtime's read, never on the hit.
+- **The mux module waits for a spike on init order.** Spike 2 did not test init order. Two spikes come before the `gorilla-mux` build brief, on go1.26.12 and go1.27.5, default and `-race`:
+  - Spike 6 reads the compiled package, never the linked binary, since the linker strips an init task it did not schedule. It passes when `github.com/gorilla/mux..inittask` is 8 bytes unwoven and 16 bytes woven, with the same `R_INITORDER` relocations. A fixture's application packages print a line from `init`. Some import mux and some do not, and their paths sort on both sides of `github.com/gorilla/mux` and of `go.otherlode.dev`. It passes when the printed order is equal, woven and plain, and `GODEBUG=inittrace=1` differs by the mux line alone, before the runtime's line. It then stays as a canary beside `TestCanaryInitOrderAndNoInitInMain`.
+  - Spike 7 is an in-package test that calls the seam's read with the lock nil. It passes when the read returns no records at once. No binary can show the guard firing, since mux's init comes first.
+- **The condition.** mux is last in the build order, so the seam change and both chi modules do not wait for spike 6. If spike 6 shows any application init moved, mux is not built, the `go-gorilla-mux` marker stays uncovered, and this record is amended.
+
+## Slots and concurrency *(revisit)*
+
+- **Slot 0 is never assigned and slot 1 is no route,** as in ADR 0030. Each walk gives every endpoint or route it visits a slot of 1 or more. A hit on slot 0 reports `ADVICE_FAILED`.
+- **Concurrency.** The pool orders chi's first walk. mux's check and chi's late-declaration check (ADR 0032) are read with no lock. A `-race` build reads them through the `//go:norace` path (ADR 0009).
+- **A known limit.** A request that reads the check as done has no ordering with the walk's slot writes. On a weakly ordered CPU it can read slot 0. It then reports `ADVICE_FAILED`, which server ADR 0090 keeps until the environment is deleted. It can withhold a claim, never make one. mux imports no `sync` or `sync/atomic` to order it. The window is the first requests concurrent with one walk, and the walk writes every slot before it marks itself done.
+
+## Considered options
+
+- **One `chi` module for both import paths.** Rejected: two seams under one name and one id base.
+- **Store the handler value.** Rejected: it cannot be compared and keeps every handler alive.
+- **Judge a Go endpoint with a handler class and no registrant by its class alone,** a server rule change. Rejected: a mount's or a middleware's closure is chi's own package, which an include rule never covers, so such routes would read as outside.
+- **Weave the adopter's call sites to find a registrant.** Rejected: it weaves code outside the framework for every caller.
+- **Make mux's channel lazily.** Rejected: it races.
+- **Take and release mux's lock outside mux, by linkname.** Rejected. A test binary without the runtime (ADR 0011) has no one to push the symbols, so main's table would have to carry code, and ADR 0003 keeps it static data. It also ties a registration in mux to a symbol in another package for no gain, since the package-level channel moves no init.
+- **The runtime makes the channel, and the glue skips the lock while it is nil.** Rejected. A package init can register routes on a goroutine it starts, so "no second writer while nil" does not hold. A test binary without the runtime would never lock at all, and the glue's table is shared by every router in the process.
+- **No mux module.** Rejected while the package-level channel is shown to move no init. It withholds a whole framework for a cost the linker source says is nil. It is the fallback if spike 6 fails.
+- **A lock borrowed from the woven `net/http`.** Rejected. mux would need body-less funcs pulled from `net/http`, so a `net/http` left unwoven would have to stamp them too. It couples two modules that ADR 0029 keeps apart.
+- **A stamp-only `chi-1`.** Rejected. A module that can weave no release puts a name on the wire and reports a mismatch that no tool release will ever fix.
+
+## Consequences
+
+- Every chi and mux route is the service's own. A router that never serves declares nothing (ADR 0032, ADR 0033).
+- The hit oracle runs concurrent first requests, default and `-race`, on amd64 and arm64, and asserts slot 0 stays empty for every router the walk never reaches: a wrapped mount, `Handle("/x/*", sub)` and a mux router behind `http.StripPrefix`.
+- **Markers.** The server covers `go-chi` per package, as it covers `go-echo`. From the release that holds `chi-5`, it covers `go-chi` for a run whose marker reports `github.com/go-chi/chi/v5` alone. `github.com/go-chi/chi` joins the list in the release that holds a real `chi-1`. Until then a binary that links the old path keeps its marker, which is true: the agent counts none of its routes. A binary that links both paths keeps it too. So no chi binary has a covered marker and no module report. With a real `chi-1`, a v4 or v1.5.0 to v1.5.1 binary shows `chi-1` as `HOOK_UNMATCHED`. `go-gorilla-mux` is covered from the release with that module. Server work: one `coveredMarkers` entry and one `coveredMarkerPackages` entry for `go-chi`, `goFramework` for `chi-5` and `chi-1`, and their review. All of it can change later, and none of it is on the wire.
+- **A known limit** *(revisit)*. A service that moves from `chi/v5` back to the old path declares nothing after the move, and no report withholds its earlier `chi-5` endpoints. They can then read stale or never called while old chi serves them. Server ADR 0114 rejected "withhold the module alone" over the same case for echo v4 to v5, and accepted the limit for echo before v4 by keeping its marker. A stamped `chi-1` would close it, since its `HOOK_UNMATCHED` withholds every chi claim. It would also withhold every chi claim, until the environment is deleted, of a `chi/v5` service whose dependency links the old path. The move back needs every import rewritten backwards, so a dependency on the old path is the likelier of the two.
+- **Docs.** `docs/site/endpoints.md` gains a chi or mux section in the commit that ships each module. It states: no registrant; a router that never serves declares nothing; templates lack an outer framework's prefix or a stripped prefix; regexps, slashes and hosts merge; the double mount; mux's `*` verb; the chi limit above; a mux route with a handler and a sub-router, and its fix, a route of its own for the handler.
+
+## Open for Luke
+
+None of these blocks the build or this record. Each gates the first release that holds its module. A record Luke changes before that release is amended, as ADR 0029 was.
+
+- **The module names** `chi-5`, `chi-1` and `gorilla-mux`. They are on the wire with no retraction.
+- **No registrant, so no outside routes for chi or mux.**
+- **mux's lock is init work, and it moves no init.** mux already has an init task, so the linker's order is the same. It rests on spike 6. Luke may still prefer no mux module to an exception of any size.
+- **`go-chi` is covered per package, and no stamp-only `chi-1` is built.** Without a stamped `chi-1`, a service that moves from `chi/v5` back to the old path keeps `chi-5` endpoints that nothing withholds. With one, any binary that links the old path loses every chi claim for good. The coverage is server-side and can change; a `chi-1` module name, once sent, cannot.
