@@ -17,15 +17,23 @@ const echoRule = "OTHERLODE_INCLUDE_PACKAGES=example.com/echoapp"
 
 var echo4Releases = []string{"v4.11.4", "v4.12.0", "v4.13.0", "v4.14.0", "v4.16.6"}
 
+func echo4AtLeast(version, min string) bool {
+	var a, b, c, d int
+	fmt.Sscanf(version, "v4.%d.%d", &a, &b)
+	fmt.Sscanf(min, "v4.%d.%d", &c, &d)
+	return a*1000+b >= c*1000+d
+}
+
 func echo4Want(version string) map[string]int64 {
+	latest := echo4AtLeast(version, "v4.16.6")
 	wild, inline := "*", "GET /act/{id\\:cancel}"
 	assets := func(prefix string) string {
-		if version == "v4.16.6" {
+		if latest {
 			return "GET " + prefix + "/*"
 		}
 		return "GET " + prefix + wild
 	}
-	if version == "v4.16.6" {
+	if latest {
 		inline = "GET /act/{id}:cancel"
 	}
 	order := []string{
@@ -38,10 +46,10 @@ func echo4Want(version string) map[string]int64 {
 	for i, k := range order {
 		want[k] = int64(33 + i)
 	}
-	if version == "v4.16.6" {
+	if latest {
 		want["GET /assets"], want["GET /api/v1/gassets"] = 0, 0
 	}
-	if bare := int64(33 + len(order)); version == "v4.16.6" {
+	if bare := int64(33 + len(order)); latest {
 		want["GET /fsassets"] = bare
 	} else {
 		want[assets("/fsassets")] += bare
