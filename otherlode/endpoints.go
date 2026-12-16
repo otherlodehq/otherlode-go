@@ -104,31 +104,32 @@ type httpModule struct {
 	warned   bool
 	index    func() map[string]map[string]string
 	indexed  bool
+	want     int
 }
 
 func newHTTPModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	return newModule(httpModuleName, "net/http", 0, seam, mainPath, dirs, index)
+	return newModule(httpModuleName, "net/http", 0, httpSeamVersion, seam, mainPath, dirs, index)
 }
 
 func newGinModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	return newModule(ginModuleName, "gin", ginIDBase, seam, mainPath, dirs, index)
+	return newModule(ginModuleName, "gin", ginIDBase, httpSeamVersion, seam, mainPath, dirs, index)
 }
 
 func newEcho4Module(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	return newModule(echo4ModuleName, "echo", echo4IDBase, seam, mainPath, dirs, index)
+	return newModule(echo4ModuleName, "echo", echo4IDBase, httpSeamVersion, seam, mainPath, dirs, index)
 }
 
 func newEcho5Module(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	return newModule(echo5ModuleName, "echo", echo5IDBase, seam, mainPath, dirs, index)
+	return newModule(echo5ModuleName, "echo", echo5IDBase, httpSeamVersion, seam, mainPath, dirs, index)
 }
 
 func (m *httpModule) isFramework() bool {
 	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName
 }
 
-func newModule(name, label string, idBase int32, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	m := &httpModule{name: name, label: label, idBase: idBase, seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
-	if seam.version == httpSeamVersion && seam.reason == "" && seam.hits != nil && seam.size > 0 {
+func newModule(name, label string, idBase int32, want int, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	m := &httpModule{name: name, label: label, idBase: idBase, seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index, want: want}
+	if seam.version == want && seam.reason == "" && seam.hits != nil && seam.size > 0 {
 		m.hits = unsafe.Slice((*uint64)(seam.hits), seam.size)
 	}
 	return m
@@ -152,8 +153,8 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledHookUnmatched, "not woven")
 		return
 	}
-	if m.seam.version != httpSeamVersion {
-		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has version "+strconv.Itoa(m.seam.version)+", and this runtime reads version "+strconv.Itoa(httpSeamVersion))
+	if m.seam.version != m.want {
+		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has version "+strconv.Itoa(m.seam.version)+", and this runtime reads version "+strconv.Itoa(m.want))
 		return
 	}
 	if m.seam.reason != "" {
