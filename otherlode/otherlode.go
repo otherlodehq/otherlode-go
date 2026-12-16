@@ -20,7 +20,7 @@ import (
 
 const (
 	modulePath  = "go.otherlode.dev/go"
-	tableFormat = 7
+	tableFormat = 8
 )
 
 // tableEntry and linkedTable must match the layout of the table that
@@ -41,6 +41,7 @@ type linkedTable struct {
 	gin     unsafe.Pointer
 	echo4   unsafe.Pointer
 	echo5   unsafe.Pointer
+	chi5    unsafe.Pointer
 	markers string
 	dirs    string
 	test    string

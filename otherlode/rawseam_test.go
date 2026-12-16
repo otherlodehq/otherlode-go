@@ -27,7 +27,7 @@ func otherlodeWords(h http.Handler) (pc uintptr, typ unsafe.Pointer) {
 		}
 		return pc, nil
 	}
-	var e any = h
+	var e interface{} = h
 	return 0, (*[2]unsafe.Pointer)(unsafe.Pointer(&e))[0]
 }
 

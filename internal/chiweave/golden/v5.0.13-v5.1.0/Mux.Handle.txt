@@ -1,0 +1,9 @@
+func (mx *Mux) Handle(pattern string, handler http.Handler) {
+	parts := strings.SplitN(pattern, " ", 2)
+	if len(parts) == 2 {
+		mx.Method(parts[0], parts[1], handler)
+		return
+	}
+
+	mx.handle(mALL, pattern, handler)
+}

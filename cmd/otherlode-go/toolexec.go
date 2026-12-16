@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.otherlode.dev/go/internal/chiweave"
 	"go.otherlode.dev/go/internal/echo4weave"
 	"go.otherlode.dev/go/internal/echo5weave"
 	"go.otherlode.dev/go/internal/exitweave"
@@ -170,6 +171,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	ginPkg := path == ginweave.Path && !variant && c.pkg == path
 	echoPkg := path == echo4weave.Path && !variant && c.pkg == path
 	echo5Pkg := path == echo5weave.Path && !variant && c.pkg == path
+	chi5Pkg := path == chiweave.Path && !variant && c.pkg == path
 	r := loadRules()
 	if len(r.include) == 0 {
 		return nil, errors.New(noRulesMessage())
@@ -178,7 +180,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
 	woven := !testMain && r.matchPackage(path, external)
-	if (ginPkg || echoPkg || echo5Pkg) && !woven {
+	if (ginPkg || echoPkg || echo5Pkg || chi5Pkg) && !woven {
 		dir := filepath.Join(filepath.Dir(c.out), "otherlode")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
@@ -188,8 +190,10 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 			args, err = weaveGin(c, args, dir)
 		case echoPkg:
 			args, err = weaveEcho4(c, args, dir)
-		default:
+		case echo5Pkg:
 			args, err = weaveEcho5(c, args, dir)
+		default:
+			args, err = weaveChi5(c, args, dir)
 		}
 		if err != nil {
 			return nil, err
@@ -219,6 +223,11 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		}
 		if echo5Pkg {
 			if args, err = stampEcho5(args, dir, "echo is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
+				return nil, err
+			}
+		}
+		if chi5Pkg {
+			if args, err = stampChi5(args, dir, "chi is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
 				return nil, err
 			}
 		}
@@ -295,6 +304,26 @@ func weaveEcho5(c compileCfg, args []string, dir string) ([]string, error) {
 		Args: args, Files: c.files, Race: c.race, Dir: dir,
 		Imports: func(p string) bool { _, ok := files[p]; return ok },
 	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func weaveChi5(c compileCfg, args []string, dir string) ([]string, error) {
+	files, _ := readImportcfg(c.importcfg)
+	res, err := chiweave.Weave(chiweave.Input{
+		Args: args, Files: c.files, Race: c.race, Dir: dir,
+		Imports: func(p string) bool { _, ok := files[p]; return ok },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func stampChi5(args []string, dir, reason string) ([]string, error) {
+	res, err := chiweave.Stamp(chiweave.Input{Args: args, Dir: dir}, reason)
 	if err != nil {
 		return nil, err
 	}

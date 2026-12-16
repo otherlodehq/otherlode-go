@@ -170,6 +170,18 @@ func TestAFailureSwitchesTheTableOff(t *testing.T) {
 	}
 }
 
+func TestARefusalSwitchesTheTableOffAndKeepsTheFirstReason(t *testing.T) {
+	var tab otherlodeTable
+	tab.add(rec("GET", "/a"))
+	tab.refuse("/x/*")
+	tab.refuse("/y/*")
+	tab.fail("boom")
+	_, state, detail := tab.read(0)
+	if state != 5 || detail != "/x/*" || tab.add(rec("GET", "/b")) != 0 {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}
+
 func TestReadReturnsRecordsFromAnIndexInOrder(t *testing.T) {
 	var tab otherlodeTable
 	for i := range 5 {

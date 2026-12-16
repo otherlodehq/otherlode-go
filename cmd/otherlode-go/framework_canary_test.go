@@ -103,6 +103,17 @@ func TestFrameworkCanary(t *testing.T) {
 					checkEcho5Naming(t, v, got)
 				}
 			}},
+		{"chi-5", "github.com/go-chi/chi/v5", "OTHERLODE_CANARY_CHI5", "github.com/go-chi/chi/v6", chi5Releases, chi5Dir,
+			func(t *testing.T, dir string, flags ...string) string {
+				return buildEchoRule(t, toolBin, dir, chi5Rule, flags...)
+			},
+			func(string) func([]payload) bool { return chi5Counted(chi5Want()) },
+			func(t *testing.T, _ string, got []payload, out string) {
+				checkChi5Counts(t, got, out)
+				if !t.Failed() {
+					checkChi5Naming(t, got)
+				}
+			}},
 	}
 	for _, m := range mods {
 		t.Run(m.name, func(t *testing.T) {

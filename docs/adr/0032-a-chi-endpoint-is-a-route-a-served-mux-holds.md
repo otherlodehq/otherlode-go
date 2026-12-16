@@ -73,3 +73,11 @@ None of these blocks the build or this record. Each gates the first release that
 - **A chi router that never serves declares nothing,** where `net/http` claims its routes.
 - **A double-mounted chi sub-router switches chi off,** and server ADR 0090 keeps that until the environment is deleted. The shape is legitimate. Two mux shapes switch mux off in the same way (ADR 0033). The other course for all three is a wire change: a report for one uncounted route that leaves the module on.
 - **`Handle` over a declared `GET` declares `* /x` beside `GET /x`.** It is on the wire once sent. The other course counts the other methods into `GET /x`.
+
+## Amended on 2026-12-16: a mount over a declared route, late chains, and a mount served on its own
+
+Decided in the review of `chi-5`, under the rules above.
+
+- **A mount of a `*Mux` over an endpoint that holds a declared slot keeps that slot,** whether a verb's or a `*` route's, as any declared endpoint does, and adds the mount as a second answer. The route then counts every request of its methods to its own pattern, including one the sub-mux answers with a 404 or 405. The other patterns `Mount` writes take slot 1 as usual. A route of the sub-mux counts the same request too, so a request can count twice. Counts can exceed calls, and no claim changes. Giving the endpoint slot 1 was rejected: under `Handle("/")` in the sub-mux, `GET /a` would read never called while `/a` is served.
+- **A late declaration builds its chain from mount points.** Each pattern the request carries is read as a mount point, so `/api` and `/api/` read as `/api/*`, and the chain collapses `/*/` as a walk does. The first request then does not change a template, and a late and a walked declaration of one mount agree. This replaces "built as `RoutePattern()` builds it" above.
+- **A sub-mux served as a root is a mount under the empty prefix.** A sub-mux mounted directly that also serves on its own, in either order, is a double mount and switches the module off. A wrapped sub-mux declared late is checked when it is later served on its own or mounted directly, and not otherwise.

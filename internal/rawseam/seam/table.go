@@ -41,6 +41,14 @@ func (t *otherlodeTable) fail(detail string) {
 	}
 }
 
+func (t *otherlodeTable) refuse(detail string) {
+	otherlodeTake()
+	defer otherlodeRelease()
+	if t.state == 0 {
+		t.state, t.detail = 5, detail
+	}
+}
+
 func (t *otherlodeTable) read(from int) ([]otherlodeRecord, int, string) {
 	otherlodeTake()
 	defer otherlodeRelease()

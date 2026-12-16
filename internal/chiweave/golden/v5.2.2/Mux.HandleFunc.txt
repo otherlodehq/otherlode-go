@@ -1,0 +1,8 @@
+func (mx *Mux) HandleFunc(pattern string, handlerFn http.HandlerFunc) {
+	if method, rest, found := strings.Cut(pattern, " "); found {
+		mx.Method(method, rest, handlerFn)
+		return
+	}
+
+	mx.handle(mALL, pattern, handlerFn)
+}

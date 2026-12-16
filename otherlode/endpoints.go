@@ -12,10 +12,12 @@ const (
 	ginModuleName   = "gin"
 	echo4ModuleName = "echo-4"
 	echo5ModuleName = "echo-5"
+	chi5ModuleName  = "chi-5"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
 	echo4IDBase     = 16384
 	echo5IDBase     = 24576
+	chi5IDBase      = 32768
 )
 
 // httpRecord and httpSeam must match the layout of the seam types woven into
@@ -46,6 +48,7 @@ const (
 	seamMuxGo121
 	seamFailed
 	seamRouter
+	seamDoubleMount
 )
 
 type endpointLocation struct {
@@ -123,8 +126,12 @@ func newEcho5Module(seam *httpSeam, mainPath, dirs string, index func() map[stri
 	return newModule(echo5ModuleName, "echo", echo5IDBase, httpSeamVersion, seam, mainPath, dirs, index)
 }
 
+func newChi5Module(seam *rawSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newRawModule(chi5ModuleName, "chi", chi5IDBase, seam, mainPath, dirs, index)
+}
+
 func (m *httpModule) isFramework() bool {
-	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName
+	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName
 }
 
 func newModule(name, label string, idBase int32, want int, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
@@ -195,6 +202,8 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledRoutesNotCount, "GODEBUG httpmuxgo121=1 makes net/http match routes by its Go 1.21 rules, which have no pattern to count")
 	case seamRouter:
 		m.disable(now, disabledRoutesNotCount, "an echo router of type "+printable(detail)+" is in use, and "+m.label+" counts the routes of its default router only")
+	case seamDoubleMount:
+		m.disable(now, disabledRoutesNotCount, "a "+m.label+" router is served under two different prefixes, one of them "+printable(detail)+", and "+m.label+" counts no route")
 	case seamFailed:
 		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
 	}

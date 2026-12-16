@@ -175,6 +175,9 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 	if t.echo5 != nil {
 		r.mods = append(r.mods, newEcho5Module((*httpSeam)(t.echo5), mainPath, t.dirs, r.classIndex))
 	}
+	if t.chi5 != nil {
+		r.mods = append(r.mods, newChi5Module((*rawSeam)(t.chi5), mainPath, t.dirs, r.classIndex))
+	}
 	scope := make([]string, len(t.entries))
 	for i, e := range t.entries {
 		scope[i] = e.path

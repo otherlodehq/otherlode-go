@@ -1,0 +1,2 @@
+mALL = mCONNECT | mDELETE | mGET | mHEAD |
+	mOPTIONS | mPATCH | mPOST | mPUT | mQUERY | mTRACE

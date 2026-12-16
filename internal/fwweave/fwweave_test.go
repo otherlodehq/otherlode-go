@@ -60,3 +60,51 @@ func TestSpliceRefusesALineBreakAndAnOverlap(t *testing.T) {
 		t.Error("an overlap was accepted")
 	}
 }
+
+const valueSample = `package p
+
+type methodTyp uint
+
+const (
+	mSTUB methodTyp = 1 << iota
+	mGET
+)
+
+const single = "x"
+
+var mALL = mSTUB |
+	mGET
+
+var (
+	a, b = 1, 2
+)
+`
+
+func TestConstBlocksAndVarsAreDeclarations(t *testing.T) {
+	ds, err := Declarations("p.go", []byte(valueSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{
+		"const mSTUB":  "const (\n\tmSTUB methodTyp = 1 << iota\n\tmGET\n)",
+		"const single": "const single = \"x\"",
+		"var mALL":     "mALL = mSTUB |\n\tmGET",
+		"var a":        "a, b = 1, 2",
+		"var b":        "a, b = 1, 2",
+	} {
+		span, ok := ds[k]
+		if !ok || valueSample[span[0]:span[1]] != want {
+			t.Errorf("%q spans %q, want %q", k, valueSample[span[0]:span[1]], want)
+		}
+	}
+}
+
+func TestGoldenNames(t *testing.T) {
+	for decl, want := range map[string]string{
+		"Mux.handle": "Mux._handle.txt", "Mux.Get": "Mux.Get.txt", "func NewMux": "func NewMux.txt", "func chain": "func _chain.txt", "type node": "type node.txt", "var mALL": "var mALL.txt",
+	} {
+		if got := GoldenName(decl); got != want {
+			t.Errorf("GoldenName(%q) = %q, want %q", decl, got, want)
+		}
+	}
+}

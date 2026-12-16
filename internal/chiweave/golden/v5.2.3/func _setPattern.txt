@@ -1,0 +1,3 @@
+func setPattern(rctx *Context, r *http.Request) {
+	r.Pattern = rctx.routePattern
+}

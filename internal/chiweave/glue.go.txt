@@ -1,0 +1,374 @@
+package chi
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"unsafe"
+)
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+var (
+	otherlodeTabMu sync.Mutex
+	otherlodeMu    sync.Mutex
+	otherlodeCur   otherlodeReg
+	otherlodeIdent map[int32][3]string
+	otherlodeWalks map[*Mux]*otherlodeMux
+)
+
+const (
+	otherlodeVerb = iota
+	otherlodeAll
+	otherlodeMountMux
+	otherlodeMountPlain
+)
+
+type otherlodeEp struct {
+	kind  int
+	route string
+	pc    uintptr
+	typ   unsafe.Pointer
+}
+
+type otherlodeMux struct {
+	chain string
+	norm  string
+}
+
+type otherlodePending struct {
+	sub   *Mux
+	route string
+	pc    uintptr
+	typ   unsafe.Pointer
+}
+
+type otherlodeReg struct {
+	mux     *Mux
+	info    *otherlodeEp
+	pattern string
+}
+
+func otherlodeTake()    { otherlodeTabMu.Lock() }
+func otherlodeRelease() { otherlodeTabMu.Unlock() }
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) { return otherlodeTab.read(from) }
+
+func otherlodeRecovered(p interface{}) {
+	msg := "declaring a route failed"
+	switch v := p.(type) {
+	case error:
+		msg = v.Error()
+	case string:
+		msg = v
+	}
+	otherlodeTab.fail(msg)
+}
+
+func otherlodeAdopter(h http.Handler) http.Handler {
+	if c, ok := h.(*ChainHandler); ok && c != nil {
+		return c.Endpoint
+	}
+	return h
+}
+
+func otherlodeOwner(mx *Mux) *Mux {
+	for mx.inline && mx.parent != nil {
+		mx = mx.parent
+	}
+	return mx
+}
+
+func otherlodeMountSet(mx *Mux, pattern string, handler http.Handler) {
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeRecovered(p)
+		}
+	}()
+	if pattern == "" || pattern[0] != '/' {
+		return
+	}
+	p := &otherlodePending{route: pattern}
+	if pattern[len(pattern)-1] != '/' {
+		p.route += "/"
+	}
+	p.route += "*"
+	p.sub, _ = handler.(*Mux)
+	p.pc, p.typ = otherlodeWords(otherlodeAdopter(handler))
+	mx.otherlodeMount = p
+}
+
+func otherlodeMountEnd(mx *Mux) { mx.otherlodeMount = nil }
+
+func otherlodeBegin(mx *Mux, method methodTyp, pattern string, handler http.Handler) {
+	otherlodeMu.Lock()
+	otherlodeCur = otherlodeReg{}
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeRecovered(p)
+		}
+	}()
+	info := &otherlodeEp{kind: otherlodeVerb}
+	if p := mx.otherlodeMount; p != nil {
+		info.kind, info.route, info.pc, info.typ = otherlodeMountPlain, p.route, p.pc, p.typ
+		if p.sub != nil {
+			info.kind = otherlodeMountMux
+		}
+	} else {
+		if method&mALL == mALL {
+			info.kind = otherlodeAll
+		}
+		info.pc, info.typ = otherlodeWords(otherlodeAdopter(handler))
+	}
+	otherlodeCur = otherlodeReg{mux: mx, info: info, pattern: pattern}
+}
+
+func otherlodeEnd() {
+	otherlodeCur = otherlodeReg{}
+	otherlodeMu.Unlock()
+}
+
+func otherlodeVerbOf(m methodTyp) string {
+	for name, mt := range methodMap {
+		if mt == m {
+			return name
+		}
+	}
+	return ""
+}
+
+func otherlodeWrote(h *endpoint, key methodTyp) {
+	c := &otherlodeCur
+	if c.mux == nil || c.info == nil {
+		return
+	}
+	old := h.otherlodeInfo
+	h.otherlodeInfo = c.info
+	owner := otherlodeOwner(c.mux)
+	st := owner.otherlodeState
+	if st == nil {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeRecovered(p)
+		}
+	}()
+	if key == mALL {
+		if c.info.kind == otherlodeMountMux && c.pattern == c.info.route {
+			otherlodeWalkMux(c.mux.otherlodeMount.sub, otherlodeJoin(st.chain, c.pattern))
+		}
+		return
+	}
+	verb := otherlodeVerbOf(key)
+	if verb == "" {
+		return
+	}
+	slot := h.otherlodeSlot
+	switch c.info.kind {
+	case otherlodeVerb:
+		if slot >= 2 && old != nil && old.kind == otherlodeVerb {
+			otherlodeAnswer(slot, c.info)
+		} else {
+			otherlodeAssign(h, verb, otherlodeJoin(st.chain, c.pattern), c.info)
+		}
+	case otherlodeAll:
+		if slot >= 2 {
+			otherlodeAnswer(slot, c.info)
+		} else {
+			otherlodeAssign(h, "*", otherlodeJoin(st.chain, c.pattern), c.info)
+		}
+	case otherlodeMountMux:
+		if slot >= 2 {
+			otherlodeAnswer(slot, c.info)
+		} else {
+			h.otherlodeSlot = 1
+		}
+	default:
+		if slot >= 2 {
+			otherlodeAnswer(slot, c.info)
+		} else {
+			otherlodeAssign(h, "*", otherlodeJoin(st.chain, c.info.route), c.info)
+		}
+	}
+}
+
+func otherlodeAssign(h *endpoint, verb, full string, info *otherlodeEp) {
+	route := otherlodeNorm(full)
+	pattern := full
+	if verb != "*" {
+		pattern = verb + " " + full
+	}
+	slot := otherlodeTab.assign(verb, route)
+	h.otherlodeSlot = slot
+	if slot >= 2 {
+		if otherlodeIdent == nil {
+			otherlodeIdent = map[int32][3]string{}
+		}
+		otherlodeIdent[slot] = [3]string{verb, route, pattern}
+	}
+	otherlodeTab.publish(slot, otherlodeRecord{verb: verb, route: route, pattern: pattern, pc: info.pc, typ: info.typ})
+}
+
+func otherlodeAnswer(slot int32, info *otherlodeEp) {
+	id, ok := otherlodeIdent[slot]
+	if !ok {
+		return
+	}
+	otherlodeTab.publish(slot, otherlodeRecord{verb: id[0], route: id[1], pattern: id[2], pc: info.pc, typ: info.typ})
+}
+
+func otherlodeDeclare(mx *Mux) {
+	otherlodeMu.Lock()
+	defer otherlodeMu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeRecovered(p)
+		}
+	}()
+	otherlodeWalkMux(mx, "")
+}
+
+func otherlodeLate(mx *Mux, rctx *Context) {
+	otherlodeMu.Lock()
+	defer otherlodeMu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeRecovered(p)
+		}
+	}()
+	owner := otherlodeOwner(mx)
+	if owner.otherlodeState == nil {
+		chain := ""
+		for _, p := range rctx.RoutePatterns {
+			if !strings.HasSuffix(p, "*") {
+				p = strings.TrimSuffix(p, "/") + "/*"
+			}
+			chain = otherlodeJoin(chain, p)
+		}
+		otherlodeWalkMux(owner, chain)
+	}
+	if mx != owner {
+		mx.otherlodeState = owner.otherlodeState
+	}
+}
+
+func otherlodeWalkMux(mx *Mux, chain string) {
+	mx = otherlodeOwner(mx)
+	norm := otherlodeNorm(chain)
+	st := mx.otherlodeState
+	if st == nil {
+		st = otherlodeWalks[mx]
+	}
+	if st != nil {
+		if st.norm != norm {
+			otherlodeTab.refuse(otherlodeEither(chain, st.chain))
+		}
+		return
+	}
+	st = &otherlodeMux{chain: chain, norm: norm}
+	if otherlodeWalks == nil {
+		otherlodeWalks = map[*Mux]*otherlodeMux{}
+	}
+	otherlodeWalks[mx] = st
+	defer delete(otherlodeWalks, mx)
+	otherlodeWalkNode(mx.tree, chain)
+	mx.otherlodeState = st
+}
+
+func otherlodeEither(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func otherlodeWalkNode(n *node, chain string) {
+	if n.endpoints != nil {
+		otherlodeDeclareNode(n, chain)
+	}
+	if sub, ok := n.subroutes.(*Mux); ok && sub != nil {
+		if e := n.endpoints[mALL]; e != nil {
+			otherlodeWalkMux(sub, otherlodeJoin(chain, e.pattern))
+		}
+	}
+	for _, ns := range n.children {
+		for _, cn := range ns {
+			otherlodeWalkNode(cn, chain)
+		}
+	}
+}
+
+func otherlodeDeclareNode(n *node, chain string) {
+	keys := make([]int, 0, len(n.endpoints))
+	for m := range n.endpoints {
+		keys = append(keys, int(m))
+	}
+	sort.Ints(keys)
+	for _, k := range keys {
+		m := methodTyp(k)
+		verb := otherlodeVerbOf(m)
+		ep := n.endpoints[m]
+		if verb == "" || ep == nil || ep.otherlodeSlot != 0 || ep.otherlodeInfo == nil {
+			continue
+		}
+		info := ep.otherlodeInfo
+		switch info.kind {
+		case otherlodeVerb:
+			otherlodeAssign(ep, verb, otherlodeJoin(chain, ep.pattern), info)
+		case otherlodeAll:
+			otherlodeAssign(ep, "*", otherlodeJoin(chain, ep.pattern), info)
+		case otherlodeMountMux:
+			ep.otherlodeSlot = 1
+		default:
+			otherlodeAssign(ep, "*", otherlodeJoin(chain, info.route), info)
+		}
+	}
+}
+
+func otherlodeJoin(chain, pattern string) string {
+	p := chain + pattern
+	for strings.Contains(p, "/*/") {
+		p = strings.ReplaceAll(p, "/*/", "/")
+	}
+	return p
+}
+
+func otherlodeNorm(full string) string {
+	var b strings.Builder
+	for i := 0; i < len(full); i++ {
+		if full[i] != '{' {
+			b.WriteByte(full[i])
+			continue
+		}
+		depth, j := 1, i+1
+		for ; j < len(full) && depth > 0; j++ {
+			switch full[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+		}
+		name := full[i+1 : j-1]
+		if depth > 0 {
+			name = full[i+1:]
+		}
+		if k := strings.IndexByte(name, ':'); k >= 0 {
+			name = name[:k]
+		}
+		b.WriteString("{" + name + "}")
+		i = j - 1
+	}
+	p := b.String()
+	if p != "/" {
+		p = strings.TrimSuffix(p, "//")
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}

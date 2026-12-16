@@ -1,0 +1,3 @@
+func NewRouter() *Mux {
+	return NewMux()
+}

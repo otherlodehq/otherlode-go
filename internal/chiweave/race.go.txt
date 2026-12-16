@@ -1,0 +1,13 @@
+package chi
+
+//go:norace
+//go:nosplit
+func otherlodeHit(i int32) { otherlodeHits[i]++ }
+
+//go:norace
+//go:nosplit
+func otherlodeSlotOf(h *endpoint) int32 { return h.otherlodeSlot }
+
+//go:norace
+//go:nosplit
+func otherlodeUnseen(mx *Mux) bool { return mx.otherlodeState == nil }

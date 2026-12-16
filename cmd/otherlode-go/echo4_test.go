@@ -324,7 +324,7 @@ func TestEcho4InsideTheIncludeRulesStaysUnwovenAndLinks(t *testing.T) {
 	checkEchoOff(t, got, out, "inside the include rules")
 }
 
-func TestGinEchoV4AndEchoV5LinkedTogetherAreCountedByTheirOwnModules(t *testing.T) {
+func TestGinEchoV4EchoV5AndChiV5LinkedTogetherAreCountedByTheirOwnModules(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "echoapp")
 	copyWritable(t, "testdata/echo4/both", dst)
 	gomod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
@@ -333,14 +333,17 @@ func TestGinEchoV4AndEchoV5LinkedTogetherAreCountedByTheirOwnModules(t *testing.
 	}
 	app := buildEchoIn(t, toolBin, dst)
 	got, out := runGinApp(t, app, func(got []payload) bool {
-		e, g, f := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"]
-		return len(disabledIn(got)) > 0 || e != nil && g != nil && f != nil && e.hits == 2 && g.hits == 1 && f.hits == 3
+		e, g, f, c := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"], chi5Endpoints(got)["GET /c/{id}"]
+		return len(disabledIn(got)) > 0 || e != nil && g != nil && f != nil && c != nil && e.hits == 2 && g.hits == 1 && f.hits == 3 && c.hits == 4
 	})
 	if d := disabledIn(got); len(d) != 0 {
 		t.Fatalf("disabled %v\n%s", d, out)
 	}
-	e, g, f := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"]
-	if e == nil || g == nil || f == nil || e.hits != 2 || g.hits != 1 || f.hits != 3 || e.loc.Int(1) < 16384 || e.loc.Int(1) >= 24576 || g.loc.Int(1) < 8192 || g.loc.Int(1) >= 16384 || f.loc.Int(1) < 24576 {
+	e, g, f, c := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"], chi5Endpoints(got)["GET /c/{id}"]
+	if c == nil || c.hits != 4 || c.loc.Int(1) < 32768 {
+		t.Fatalf("chi v5 %v", c)
+	}
+	if e == nil || g == nil || f == nil || e.hits != 2 || g.hits != 1 || f.hits != 3 || e.loc.Int(1) < 16384 || e.loc.Int(1) >= 24576 || g.loc.Int(1) < 8192 || g.loc.Int(1) >= 16384 || f.loc.Int(1) < 24576 || f.loc.Int(1) >= 32768 {
 		t.Fatalf("echo v4 %v gin %v echo v5 %v", e, g, f)
 	}
 }

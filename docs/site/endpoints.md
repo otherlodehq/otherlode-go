@@ -1,10 +1,10 @@
 ---
 title: Endpoints
-description: How the Go agent finds and counts the routes of net/http's ServeMux, of gin, of echo v4 and of echo v5, how it names a route and its handler, and when it switches a module off.
+description: How the Go agent finds and counts the routes of net/http's ServeMux, of gin, of echo v4, of echo v5 and of chi v5, how it names a route and its handler, and when it switches a module off.
 order: 40
 ---
 
-The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http`, [gin](#gin), [echo v4](#echo-v4) and [echo v5](#echo-v5). It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
+The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http`, [gin](#gin), [echo v4](#echo-v4), [echo v5](#echo-v5) and [chi v5](#chi-v5). It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
 
 The agent records endpoints in the builds it makes with Go 1.26 and Go 1.27. You change nothing in your code. A build that also covers `net/http`, such as `go test -coverpkg=all`, records none. [When the agent switches the module off](#when-the-agent-switches-the-module-off) says why.
 
@@ -63,7 +63,7 @@ The agent sends the include rules the binary was built with in every manifest. T
 
 ## Framework markers
 
-The agent counts the routes of `net/http`'s `ServeMux`, of gin, of echo v4 and of echo v5, and no other router. When the binary links one of these packages, the agent reports a framework marker:
+The agent counts the routes of `net/http`'s `ServeMux`, of gin, of echo v4, of echo v5 and of chi v5, and no other router. When the binary links one of these packages, the agent reports a framework marker:
 
 | Marker | Package |
 |---|---|
@@ -73,7 +73,7 @@ The agent counts the routes of `net/http`'s `ServeMux`, of gin, of echo v4 and o
 | `go-gorilla-mux` | `github.com/gorilla/mux` |
 | `go-grpc` | `google.golang.org/grpc` |
 
-A marker says the binary links that package. It doesn't say the service serves routes with it: a service that uses gRPC only as a client reports `go-grpc`. A binary that links a subpackage alone, such as `google.golang.org/grpc/codes`, reports no marker. The agent reports a marker whatever the `net/http` module does. A binary that links echo before v4 reports `go-echo`, and the agent counts none of its routes.
+A marker says the binary links that package. It doesn't say the service serves routes with it: a service that uses gRPC only as a client reports `go-grpc`. A binary that links a subpackage alone, such as `google.golang.org/grpc/codes`, reports no marker. The agent reports a marker whatever the `net/http` module does. A binary that links echo before v4 reports `go-echo`, and the agent counts none of its routes. A binary that links `github.com/go-chi/chi`, which is chi before v5, reports `go-chi` and the agent counts none of its routes.
 
 ## gin
 
@@ -181,24 +181,62 @@ The agent compares the functions of echo that it reads with the ones it holds fo
 
 The module holds up to 8,190 distinct routes. A registration that replaces a route under another template can use one up without declaring a route, and so can a registration that panics. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
+## chi v5
+
+The agent declares and counts the routes of `github.com/go-chi/chi/v5` in its own module, `chi-5`. It reads chi 5.0.0 to 5.5.0. It has no setting and needs no change in your code. Keep chi outside your include rules: a build that places chi inside them leaves the module off. `github.com/go-chi/chi`, the module path of chi before v5, is not counted. If a service moves from chi v5 back to `github.com/go-chi/chi`, the routes that `chi-5` declared stay in Otherlode's list and nothing withholds them, so they can read never called while the old chi serves them.
+
+A router is declared when it serves its first request, never when you register a route, so a `chi.Mux` that never serves declares nothing. The agent walks the router's routes at that moment, including the routes of `With`, `Group`, `Route` and `Mount`. A route you add to a router after that is declared when you add it. A sub-router that the walk can't reach, such as `Mount("/api", wrap(sub))` or `Handle("/x/*", sub)`, is declared when its first request arrives, under the prefix that request came through. The agent checks such a sub-router for a second prefix only when the router is later served on its own or mounted directly. Otherwise the requests of every prefix count into the routes it was first declared under. A router that a `net/http` `ServeMux` or another framework serves is a router of its own, so its templates lack the prefix of the outer route and any prefix that `http.StripPrefix` removed.
+
+A request counts for a route when the chi router that holds the route matched it. By then the `Use` middleware of that router has run, and so has all the middleware on the way to the point where you mounted that router. The middleware that `With` or `Group` adds to the route itself, including `Use` inside `Group`, runs after the count, so a request it answers still counts. A request that middleware answers before the match counts nothing. A `404`, a `405` and a request that `NotFound` or `MethodNotAllowed` answers count nothing. A lookup from `Match`, `Find` or `middleware.GetHead` counts nothing, and a `HEAD` request that `middleware.GetHead` serves with a `GET` route counts for that `GET` route. A request that reaches a mounted `*chi.Mux` and matches nothing inside it counts nothing, unless the mount replaced a declared route, as described below.
+
+A route is named by its verb and a template:
+
+| Registered pattern | Template |
+|---|---|
+| `/orders` | `/orders` |
+| `/orders/` | `/orders` |
+| `/orders/{id}` | `/orders/{id}` |
+| `/orders/{id:[0-9]+}` | `/orders/{id}` |
+| `/files/*` | `/files/*` |
+| `/` | `/` |
+
+The template drops a regular expression and a trailing slash, so `{id:[0-9]+}`, `{id:[a-z]+}` and `{id}` in one place are one route, and so are `/orders` and `/orders/`. The counts of the merged routes add. The path includes the patterns of the routers above it: a route `/` in a router that you mount at `/api` is the template `/api`. The agent sends the patterns as registered, joined, with the verb, as the verbatim template: `GET /orders/{id:[0-9]+}`.
+
+- **Verb routes.** `Get`, `Post` and the other verb helpers, `Method` and `MethodFunc` are routes with that verb.
+- **`Handle` and `HandleFunc`.** These register every method. They are one route with the verb `*`.
+- **`Mount` of a `*chi.Mux`.** The mount is no route. The routes of the mounted router are the routes. A router that you mount under two different prefixes, in one router or in two, switches the module off with `ROUTES_NOT_COUNTED`. So does a router that you mount and also serve on its own. The reason names one of its mount patterns, such as `/two/*`. Mounting a router under the same prefix twice is one route.
+- **`Mount` of another handler.** A handler that isn't a `*chi.Mux`, or a `Routes` value of another type, is one route `* <prefix>/*` that counts every request that reaches it. The agent declares nothing inside it.
+- **Handler.** The handler you passed, before chi wraps it in middleware, named the way [a `net/http` handler function is](#what-the-agent-records-about-the-handler). A route registered with a nil handler is declared with no handler. For a mount of another handler, it is the handler you mounted.
+- **Registrant.** The agent sends none.
+
+chi stores one handler for a verb and template, so registering a route again replaces the handler. After the route is declared, the agent declares no second route and counts the requests that reach the replacing handler into the first. That also holds for a renamed parameter. When the replacing handler is a `*chi.Mux` that you mount there, the first route counts every request of its methods to its own pattern, such as `GET /a`, including one the mounted router answers with a `404` or `405`. The routes inside the mounted router count the same request too, so a request to a route of the same verb and template inside it counts twice. The route names a handler only as far as its registrations agree: one class and no method for two functions of one class, and no handler for two classes. Two registrations of one verb and template in two routers are one route, with the same rule.
+
+When one template has a `*` route and a verb route, they are two routes. `* /x` counts the methods that no verb route of that template holds, so it can read never called while `GET /x` is served. If you call `Get` and then `Handle` for one template before the router serves, the agent declares `* /x` alone. If a request comes between the two calls, it declares `GET /x` and `* /x`. Both are true of the requests they counted.
+
+`Handle("/x/*", sub)`, `Handle("/x", sub)` and `Handle("/x/", sub)` don't shift the path that `sub` matches, so the templates of `sub` repeat the prefix, as `RoutePattern()` does in chi. A route `/x/y` in `sub` is declared as `/x/x/y`.
+
+The agent compares the functions of chi that it reads with the ones it holds for chi 5.0.0, 5.0.1, 5.0.2 to 5.0.7, 5.0.8, 5.0.9 to 5.0.10, 5.0.11, 5.0.12, 5.0.13 to 5.1.0, 5.2.0 to 5.2.1, 5.2.2, 5.2.3, 5.2.4 to 5.2.5, 5.3.0, 5.3.1, 5.3.2 and 5.4.0 to 5.5.0. A release it hasn't read, a copy of chi with a change to a function it reads, a build that covers chi and a build that places chi inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept chi from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+
+The module holds up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot, or a failure while the agent declares a route, switches it off with `ADVICE_FAILED`.
+
 ## When the agent switches a module off
 
-The `net/http`, `gin`, `echo-4` and `echo-5` modules can each switch themselves off, and one switching off doesn't stop the others. A module that is off counts no route and logs this warning once, with the reason:
+The `net/http`, `gin`, `echo-4`, `echo-5` and `chi-5` modules can each switch themselves off, and one switching off doesn't stop the others. A module that is off counts no route and logs this warning once, with the reason:
 
 ```text
 otherlode: warning: endpoint module net-http disabled itself: <reason>
 ```
 
-The module name is `net-http`, `gin`, `echo-4` or `echo-5`.
+The module name is `net-http`, `gin`, `echo-4`, `echo-5` or `chi-5`.
 
 Routes the module declared before it switched off stay in Otherlode's list, and their counts stop. Otherlode lists the module as disabled with its kind and reason, and doesn't read a route that module declared as never called.
 
 | Kind | What happened | What to do |
 |---|---|---|
-| `HOOK_UNMATCHED` | The build didn't weave `net/http`, gin or echo. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin with a change to a function the agent reads, a build that covers gin or a build that places gin inside your include rules does it. echo v4 and echo v5 have the same causes. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin and echo releases. Name your own packages in `-coverpkg` instead of `all`. Keep gin and echo outside your include rules. |
-| `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. For echo v5, an `Echo` uses a router that is neither echo's default router nor concurrent routers over it, and the reason names the router's type. The module declares no route from then on. | Remove the setting to count routes. Use echo's default router, or concurrent routers over it, to count echo v5 routes. |
-| `TOO_MANY_ROUTES` | The binary registered more distinct routes than the module holds: 8,191 in `net/http`, 8,190 in `gin`, `echo-4` or `echo-5`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
-| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http`, gin or echo goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
+| `HOOK_UNMATCHED` | The build didn't weave `net/http`, gin, echo or chi. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin with a change to a function the agent reads, a build that covers gin or a build that places gin inside your include rules does it. echo v4, echo v5 and chi v5 have the same causes. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin, echo and chi releases. Name your own packages in `-coverpkg` instead of `all`. Keep gin, echo and chi outside your include rules. |
+| `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. For echo v5, an `Echo` uses a router that is neither echo's default router nor concurrent routers over it, and the reason names the router's type. The module declares no route from then on. For chi v5, one `*chi.Mux` is mounted under two different prefixes, or is mounted and also served on its own, and the reason names one of its mount patterns. | Remove the setting to count routes. Use echo's default router, or concurrent routers over it, to count echo v5 routes. Mount each chi router under one prefix, and serve a mounted router only through its mount. |
+| `TOO_MANY_ROUTES` | The binary registered more distinct routes than the module holds: 8,191 in `net/http`, 8,190 in `gin`, `echo-4`, `echo-5` or `chi-5`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
+| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http`, gin, echo or chi goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
 
 To see the second case, run a binary the agent built with the setting:
 

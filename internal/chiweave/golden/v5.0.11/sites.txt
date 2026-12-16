@@ -1,0 +1,6 @@
+Mux literal <- Mux.With
+Mux literal <- a declaration outside a function
+Mux literal <- func NewMux
+empty literal <- endpoints.Value
+pool <- func NewMux
+stub write <- node.setEndpoint
