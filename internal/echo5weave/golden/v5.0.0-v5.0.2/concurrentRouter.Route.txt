@@ -1,0 +1,6 @@
+func (r *concurrentRouter) Route(c *Context) HandlerFunc {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.router.Route(c)
+}

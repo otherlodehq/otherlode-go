@@ -11,9 +11,11 @@ const (
 	httpModuleName  = "net-http"
 	ginModuleName   = "gin"
 	echo4ModuleName = "echo-4"
+	echo5ModuleName = "echo-5"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
 	echo4IDBase     = 16384
+	echo5IDBase     = 24576
 )
 
 // httpRecord and httpSeam must match the layout of the seam types woven into
@@ -43,6 +45,7 @@ const (
 	seamFull
 	seamMuxGo121
 	seamFailed
+	seamRouter
 )
 
 type endpointLocation struct {
@@ -115,7 +118,13 @@ func newEcho4Module(seam *httpSeam, mainPath, dirs string, index func() map[stri
 	return newModule(echo4ModuleName, "echo", echo4IDBase, seam, mainPath, dirs, index)
 }
 
-func (m *httpModule) isFramework() bool { return m.name == ginModuleName || m.name == echo4ModuleName }
+func newEcho5Module(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newModule(echo5ModuleName, "echo", echo5IDBase, seam, mainPath, dirs, index)
+}
+
+func (m *httpModule) isFramework() bool {
+	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName
+}
 
 func newModule(name, label string, idBase int32, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
 	m := &httpModule{name: name, label: label, idBase: idBase, seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
@@ -183,6 +192,8 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledTooManyRoutes, "no counter was left for the route "+printable(detail)+", so "+m.label+" counts no route")
 	case seamMuxGo121:
 		m.disable(now, disabledRoutesNotCount, "GODEBUG httpmuxgo121=1 makes net/http match routes by its Go 1.21 rules, which have no pattern to count")
+	case seamRouter:
+		m.disable(now, disabledRoutesNotCount, "an echo router of type "+printable(detail)+" is in use, and "+m.label+" counts the routes of its default router only")
 	case seamFailed:
 		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
 	}

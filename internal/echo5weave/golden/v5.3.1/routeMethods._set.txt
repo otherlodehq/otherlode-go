@@ -1,0 +1,43 @@
+func (m *routeMethods) set(method string, r *routeMethod) {
+	switch method {
+	case http.MethodConnect:
+		m.connect = r
+	case http.MethodDelete:
+		m.delete = r
+	case http.MethodGet:
+		m.get = r
+	case http.MethodHead:
+		m.head = r
+	case http.MethodOptions:
+		m.options = r
+	case http.MethodPatch:
+		m.patch = r
+	case http.MethodPost:
+		m.post = r
+	case PROPFIND:
+		m.propfind = r
+	case http.MethodPut:
+		m.put = r
+	case http.MethodTrace:
+		m.trace = r
+	case REPORT:
+		m.report = r
+	case QUERY:
+		m.query = r
+	case RouteAny:
+		m.any = r
+	case RouteNotFound:
+		m.notFoundHandler = r
+		return // RouteNotFound/404 is not considered as a handler so no further logic needs to be executed
+	default:
+		if m.anyOther == nil {
+			m.anyOther = make(map[string]*routeMethod)
+		}
+		if r.handler == nil {
+			delete(m.anyOther, method)
+		} else {
+			m.anyOther[method] = r
+		}
+	}
+	m.updateAllowHeader()
+}

@@ -1,0 +1,14 @@
+DefaultRouter struct {
+	tree                    *node
+	notFoundHandler         HandlerFunc
+	methodNotAllowedHandler HandlerFunc
+	optionsMethodHandler    HandlerFunc
+	routes                  Routes
+	// maxPathParamsLength tracks highest count of PathValues for all routes.
+	maxPathParamsLength int
+
+	allowOverwritingRoute    bool
+	unescapePathParamValues  bool
+	useEscapedPathForRouting bool
+	autoHandleHEAD           bool
+}

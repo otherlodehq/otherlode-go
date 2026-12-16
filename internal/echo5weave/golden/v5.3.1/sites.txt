@@ -1,0 +1,6 @@
+copy <- DefaultRouter.Add
+literal without a handler <- DefaultRouter.Add
+read <- DefaultRouter.insert
+read <- routeMethods.set
+router <- func New
+unresolved handler assignment <- Echo.serveHTTP

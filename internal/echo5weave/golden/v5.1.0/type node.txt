@@ -1,0 +1,14 @@
+node struct {
+	parent         *node
+	methods        *routeMethods
+	paramChild     *node
+	anyChild       *node
+	prefix         string
+	originalPath   string
+	staticChildren children
+	paramsCount    int
+	kind           kind
+	label          byte
+	isLeaf         bool
+	isHandler      bool
+}

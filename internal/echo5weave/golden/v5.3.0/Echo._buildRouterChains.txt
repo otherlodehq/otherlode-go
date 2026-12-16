@@ -1,0 +1,14 @@
+func (e *Echo) buildRouterChains() {
+	// dispatch is the terminal of the global chain: it invokes the handler resolved during routing.
+	dispatch := func(c *Context) error {
+		return c.handler(c)
+	}
+	e.chain = applyMiddleware(dispatch, e.middleware...)
+
+	// route performs routing (storing the matched handler on the Context) and then runs the global chain.
+	route := func(c *Context) error {
+		c.handler = e.router.Route(c)
+		return e.chain(c)
+	}
+	e.preChain = applyMiddleware(route, e.premiddleware...)
+}

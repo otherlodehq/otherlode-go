@@ -1,0 +1,18 @@
+func (e *Echo) add(route Route) (RouteInfo, error) {
+	if e.OnAddRoute != nil {
+		if err := e.OnAddRoute(route); err != nil {
+			return RouteInfo{}, err
+		}
+	}
+
+	ri, err := e.router.Add(route)
+	if err != nil {
+		return RouteInfo{}, err
+	}
+
+	paramsCount := int32(len(ri.Parameters)) // #nosec G115
+	if paramsCount > e.contextPathParamAllocSize.Load() {
+		e.contextPathParamAllocSize.Store(paramsCount)
+	}
+	return ri, nil
+}

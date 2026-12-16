@@ -1,0 +1,96 @@
+func (r *DefaultRouter) Add(route Route) (RouteInfo, error) {
+	if route.Handler == nil {
+		switch route.Method {
+		case RouteNotFound:
+			route.Handler = r.notFoundHandler
+		case http.MethodOptions:
+			route.Handler = r.optionsMethodHandler
+		default:
+			return RouteInfo{}, newAddRouteError(route, errors.New("adding route without handler function"))
+		}
+	}
+
+	method := route.Method
+	path := normalizePathSlash(route.Path)
+
+	h := applyMiddleware(route.Handler, route.Middlewares...)
+	if !r.allowOverwritingRoute {
+		for _, rr := range r.routes {
+			if route.Method == rr.Method && route.Path == rr.Path {
+				return RouteInfo{}, newAddRouteError(route, errors.New("adding duplicate route (same method+path) is not allowed"))
+			}
+		}
+	}
+	var headH HandlerFunc
+	if r.autoHandleHEAD && method == http.MethodGet {
+		headH = wrapHeadHandler(h)
+	}
+
+	paramNames := make([]string, 0)
+	originalPath := path
+	wasAdded := false
+	var ri RouteInfo
+	for i, lcpIndex := 0, len(path); i < lcpIndex; i++ {
+		if path[i] == paramLabel {
+			if i > 0 && path[i-1] == '\\' {
+				path = path[:i-1] + path[i:]
+				i--
+				lcpIndex--
+				continue
+			}
+			j := i + 1
+
+			r.insert(staticKind, path[:i], method, routeMethod{RouteInfo: &RouteInfo{Method: method}})
+			for ; i < lcpIndex && path[i] != '/'; i++ {
+			}
+
+			paramNames = append(paramNames, path[j:i])
+			path = path[:j] + path[i:]
+			i, lcpIndex = j, len(path)
+
+			if i == lcpIndex {
+				// path node is last fragment of route path. ie. `/users/:id`
+				ri = route.ToRouteInfo(paramNames)
+				rm := routeMethod{
+					RouteInfo:          &RouteInfo{Method: method, Path: originalPath, Parameters: paramNames, Name: route.Name},
+					handler:            h,
+					orgRouteInfo:       ri,
+					wrappedHeadHandler: headH,
+				}
+				r.insert(paramKind, path[:i], method, rm)
+				wasAdded = true
+				break
+			} else {
+				r.insert(paramKind, path[:i], method, routeMethod{RouteInfo: &RouteInfo{Method: method}})
+			}
+		} else if path[i] == anyLabel {
+			r.insert(staticKind, path[:i], method, routeMethod{RouteInfo: &RouteInfo{Method: method}})
+			paramNames = append(paramNames, "*")
+			ri = route.ToRouteInfo(paramNames)
+			rm := routeMethod{
+				RouteInfo:          &RouteInfo{Method: method, Path: originalPath, Parameters: paramNames, Name: route.Name},
+				handler:            h,
+				orgRouteInfo:       ri,
+				wrappedHeadHandler: headH,
+			}
+			r.insert(anyKind, path[:i+1], method, rm)
+			wasAdded = true
+			break
+		}
+	}
+
+	if !wasAdded {
+		ri = route.ToRouteInfo(paramNames)
+		rm := routeMethod{
+			RouteInfo:          &RouteInfo{Method: method, Path: originalPath, Parameters: paramNames, Name: route.Name},
+			handler:            h,
+			orgRouteInfo:       ri,
+			wrappedHeadHandler: headH,
+		}
+		r.insert(staticKind, path, method, rm)
+	}
+
+	r.storeRouteInfo(ri)
+
+	return ri, nil
+}

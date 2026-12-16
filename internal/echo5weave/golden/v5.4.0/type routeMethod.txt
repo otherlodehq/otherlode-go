@@ -1,0 +1,6 @@
+routeMethod struct {
+	*RouteInfo
+	handler            HandlerFunc
+	wrappedHeadHandler HandlerFunc // non-nil only for GET routes when autoHandleHEAD=true
+	orgRouteInfo       RouteInfo
+}

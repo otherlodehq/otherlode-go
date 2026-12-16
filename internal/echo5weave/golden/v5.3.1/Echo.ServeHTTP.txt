@@ -1,0 +1,3 @@
+func (e *Echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	e.serveHTTPFunc(w, r)
+}

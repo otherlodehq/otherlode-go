@@ -1,0 +1,5 @@
+routeMethod struct {
+	*RouteInfo
+	handler      HandlerFunc
+	orgRouteInfo RouteInfo
+}

@@ -1,0 +1,3 @@
+func (e *Echo) AddRoute(route Route) (RouteInfo, error) {
+	return e.add(route)
+}

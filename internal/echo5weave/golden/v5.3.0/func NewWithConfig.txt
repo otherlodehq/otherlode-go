@@ -1,0 +1,41 @@
+func NewWithConfig(config Config) *Echo {
+	e := New()
+	if config.Logger != nil {
+		e.Logger = config.Logger
+	}
+	if config.HTTPErrorHandler != nil {
+		e.HTTPErrorHandler = config.HTTPErrorHandler
+	}
+	if config.Router != nil {
+		e.router = config.Router
+	}
+	if config.OnAddRoute != nil {
+		e.OnAddRoute = config.OnAddRoute
+	}
+	if config.Filesystem != nil {
+		e.Filesystem = config.Filesystem
+	}
+	if config.Binder != nil {
+		e.Binder = config.Binder
+	}
+	if config.Validator != nil {
+		e.Validator = config.Validator
+	}
+	if config.Renderer != nil {
+		e.Renderer = config.Renderer
+	}
+	if config.JSONSerializer != nil {
+		e.JSONSerializer = config.JSONSerializer
+	}
+	if config.IPExtractor != nil {
+		e.IPExtractor = config.IPExtractor
+	}
+	if config.FormParseMaxMemory > 0 {
+		e.formParseMaxMemory = config.FormParseMaxMemory
+	}
+	e.enablePathUnescapingStaticFiles = config.EnablePathUnescapingStaticFiles
+
+	e.noGroupAutoRegisterRoutes = config.NoGroupAutoRegister404Routes
+
+	return e
+}

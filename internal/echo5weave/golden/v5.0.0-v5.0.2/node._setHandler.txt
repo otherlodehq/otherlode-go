@@ -1,0 +1,4 @@
+func (n *node) setHandler(method string, r *routeMethod) {
+	n.methods.set(method, r)
+	n.isHandler = n.methods.isHandler()
+}

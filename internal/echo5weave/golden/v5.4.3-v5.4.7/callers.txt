@@ -1,0 +1,12 @@
+DefaultRouter.insert <- DefaultRouter.Add
+Echo.add <- Echo.Add
+Echo.add <- Echo.AddRoute
+Echo.add <- Group.AddRoute
+Router.Add <- Echo.add
+Router.Add <- concurrentRouter.Add
+Router.Route <- Echo.buildRouterChains
+Router.Route <- Echo.serveHTTP
+Router.Route <- concurrentRouter.Route
+node.setHandler <- DefaultRouter.Remove
+node.setHandler <- DefaultRouter.insert
+routeMethods.set <- node.setHandler

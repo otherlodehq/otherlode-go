@@ -1,0 +1,6 @@
+func (r *concurrentRouter) Add(routable Route) (RouteInfo, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.router.Add(routable)
+}

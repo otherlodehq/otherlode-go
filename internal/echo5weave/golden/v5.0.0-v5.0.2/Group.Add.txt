@@ -1,0 +1,12 @@
+func (g *Group) Add(method, path string, handler HandlerFunc, middleware ...MiddlewareFunc) RouteInfo {
+	ri, err := g.AddRoute(Route{
+		Method:      method,
+		Path:        path,
+		Handler:     handler,
+		Middlewares: middleware,
+	})
+	if err != nil {
+		panic(err) // this is how `v4` handles errors. `v5` has methods to have panic-free usage
+	}
+	return ri
+}

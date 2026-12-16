@@ -316,7 +316,7 @@ func TestEcho4InsideTheIncludeRulesStaysUnwovenAndLinks(t *testing.T) {
 	checkEchoOff(t, got, out, "inside the include rules")
 }
 
-func TestGinAndEchoLinkedTogetherAreCountedByTheirOwnModules(t *testing.T) {
+func TestGinEchoV4AndEchoV5LinkedTogetherAreCountedByTheirOwnModules(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "echoapp")
 	copyWritable(t, "testdata/echo4/both", dst)
 	gomod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
@@ -325,14 +325,14 @@ func TestGinAndEchoLinkedTogetherAreCountedByTheirOwnModules(t *testing.T) {
 	}
 	app := buildEchoIn(t, toolBin, dst)
 	got, out := runGinApp(t, app, func(got []payload) bool {
-		e, g := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"]
-		return len(disabledIn(got)) > 0 || e != nil && g != nil && e.hits == 2 && g.hits == 1
+		e, g, f := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"]
+		return len(disabledIn(got)) > 0 || e != nil && g != nil && f != nil && e.hits == 2 && g.hits == 1 && f.hits == 3
 	})
 	if d := disabledIn(got); len(d) != 0 {
 		t.Fatalf("disabled %v\n%s", d, out)
 	}
-	e, g := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"]
-	if e == nil || g == nil || e.hits != 2 || g.hits != 1 || e.loc.Int(1) < 16384 || g.loc.Int(1) < 8192 || g.loc.Int(1) >= 16384 {
-		t.Fatalf("echo %v gin %v", e, g)
+	e, g, f := echoEndpoints(got)["GET /e/{id}"], ginEndpoints(got)["GET /g/{id}"], echo5Endpoints(got)["GET /f/{id}"]
+	if e == nil || g == nil || f == nil || e.hits != 2 || g.hits != 1 || f.hits != 3 || e.loc.Int(1) < 16384 || e.loc.Int(1) >= 24576 || g.loc.Int(1) < 8192 || g.loc.Int(1) >= 16384 || f.loc.Int(1) < 24576 {
+		t.Fatalf("echo v4 %v gin %v echo v5 %v", e, g, f)
 	}
 }

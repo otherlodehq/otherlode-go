@@ -1,0 +1,22 @@
+routeMethods struct {
+	connect  *routeMethod
+	delete   *routeMethod
+	get      *routeMethod
+	head     *routeMethod
+	options  *routeMethod
+	patch    *routeMethod
+	post     *routeMethod
+	propfind *routeMethod
+	put      *routeMethod
+	trace    *routeMethod
+	report   *routeMethod
+	any      *routeMethod
+	anyOther map[string]*routeMethod
+
+	// notFoundHandler is handler registered with RouteNotFound method and is executed for 404 cases
+	notFoundHandler *routeMethod
+
+	// allowHeader contains comma-separated list of Methods registered to this node path.
+	// it is optimization for http.StatusMethodNotAllowed (405) handling.
+	allowHeader string
+}

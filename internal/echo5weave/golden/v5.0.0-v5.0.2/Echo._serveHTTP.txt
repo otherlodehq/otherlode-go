@@ -1,0 +1,22 @@
+func (e *Echo) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	c := e.contextPool.Get().(*Context)
+	defer e.contextPool.Put(c)
+
+	c.Reset(r, w)
+	var h HandlerFunc
+
+	if e.premiddleware == nil {
+		h = applyMiddleware(e.router.Route(c), e.middleware...)
+	} else {
+		h = func(cc *Context) error {
+			h1 := applyMiddleware(e.router.Route(cc), e.middleware...)
+			return h1(cc)
+		}
+		h = applyMiddleware(h, e.premiddleware...)
+	}
+
+	// Execute chain
+	if err := h(c); err != nil {
+		e.HTTPErrorHandler(c, err)
+	}
+}

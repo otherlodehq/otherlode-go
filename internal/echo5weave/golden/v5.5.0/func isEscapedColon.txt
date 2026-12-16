@@ -1,0 +1,3 @@
+func isEscapedColon(path string, i int) bool {
+	return path[i] == '\\' && i+1 < len(path) && path[i+1] == ':'
+}

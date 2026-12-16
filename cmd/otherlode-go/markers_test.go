@@ -13,11 +13,12 @@ func TestMarkerTableNamesTheLinkedFrameworkPackages(t *testing.T) {
 		{path: "github.com/go-chi/chi/v5"},
 		{path: "github.com/go-chi/chi/v5/middleware"},
 		{path: "github.com/labstack/echo/v4"},
+		{path: "github.com/labstack/echo/v5"},
 		{path: "github.com/gorilla/mux"},
 		{path: "google.golang.org/grpc/codes"},
 		{path: "github.com/gorilla/websocket"},
 	}
-	want := "go-gin\tgithub.com/gin-gonic/gin\ngo-chi\tgithub.com/go-chi/chi/v5\ngo-echo\tgithub.com/labstack/echo/v4\ngo-gorilla-mux\tgithub.com/gorilla/mux\n"
+	want := "go-gin\tgithub.com/gin-gonic/gin\ngo-chi\tgithub.com/go-chi/chi/v5\ngo-echo\tgithub.com/labstack/echo/v4,github.com/labstack/echo/v5\ngo-gorilla-mux\tgithub.com/gorilla/mux\n"
 	if got := markerTable(pkgs); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

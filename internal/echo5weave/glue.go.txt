@@ -1,0 +1,141 @@
+package echo
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+)
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+var (
+	otherlodeMu     sync.Mutex
+	otherlodeCur    int32
+	otherlodeStored bool
+	otherlodeRec    otherlodeRecord
+)
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) { return otherlodeTab.read(from) }
+
+func otherlodeTracks(method string) bool { return method != RouteNotFound }
+
+//go:noinline
+func otherlodeBegin(method, path string, h HandlerFunc, none bool) (slot int32) {
+	if !otherlodeTracks(method) {
+		return 1
+	}
+	otherlodeMu.Lock()
+	otherlodeCur, otherlodeStored = 0, false
+	defer func() {
+		if p := recover(); p != nil {
+			slot = 0
+			msg := "registering a route failed"
+			switch v := p.(type) {
+			case error:
+				msg = v.Error()
+			case string:
+				msg = v
+			}
+			otherlodeTab.fail(msg)
+		}
+	}()
+	if path == "" {
+		path = "/"
+	} else if path[0] != '/' {
+		path = "/" + path
+	}
+	verb := method
+	if method == RouteAny {
+		verb = "*"
+	}
+	registrant, file := otherlodeRegistrant()
+	route := otherlodeEchoRoute(path, otherlodeInlineVerbs)
+	pattern := path
+	if verb != "*" {
+		pattern = verb + " " + path
+	}
+	rec := otherlodeRecord{verb: verb, route: route, pattern: pattern, registrant: registrant, registrantFile: file}
+	if !none && h != nil {
+		rec.handlerKind, rec.handler, rec.handlerFile = otherlodeHandler(h)
+	}
+	slot = otherlodeTab.assign(verb+" "+route, 2)
+	otherlodeRec = rec
+	return slot
+}
+
+func otherlodeStore(n *node, method string, r *routeMethod) {
+	if r == nil || r.otherlodeSlot == 0 || method == RouteNotFound {
+		return
+	}
+	if old := otherlodeFind(n.methods, method); old != nil && old.otherlodeSlot != 0 {
+		r.otherlodeSlot = old.otherlodeSlot
+	}
+	otherlodeCur, otherlodeStored = r.otherlodeSlot, true
+}
+
+//go:noinline
+func otherlodeEnd(tracked bool) {
+	if !tracked {
+		return
+	}
+	if otherlodeStored {
+		otherlodeTab.publish(otherlodeCur, otherlodeRec)
+	}
+	otherlodeCur, otherlodeStored = 0, false
+	otherlodeMu.Unlock()
+}
+
+func otherlodeRegistrant() (registrant, file string) {
+	var pcs [64]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		if !strings.HasPrefix(f.Function, "github.com/labstack/echo/v5.") {
+			return f.Function, f.File
+		}
+		if !more {
+			return "", ""
+		}
+	}
+}
+
+func otherlodeHandler(h HandlerFunc) (kind int, name, file string) {
+	fn := runtime.FuncForPC(reflect.ValueOf(h).Pointer())
+	if fn == nil {
+		return 0, "", ""
+	}
+	file, _ = fn.FileLine(fn.Entry())
+	return 1, fn.Name(), file
+}
+
+func otherlodeRouter(r Router) {
+	for {
+		c, ok := r.(*concurrentRouter)
+		if !ok {
+			break
+		}
+		r = c.router
+	}
+	if _, ok := r.(*DefaultRouter); ok {
+		return
+	}
+	name := otherlodeTypeName(r)
+	otherlodeTab.mu.Lock()
+	defer otherlodeTab.mu.Unlock()
+	if otherlodeTab.state == 0 {
+		otherlodeTab.state, otherlodeTab.detail = 4, name
+	}
+}
+
+func otherlodeTypeName(v any) string {
+	if t := reflect.TypeOf(v); t != nil {
+		return t.String()
+	}
+	return "nil"
+}

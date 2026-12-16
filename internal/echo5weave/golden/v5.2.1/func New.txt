@@ -1,0 +1,20 @@
+func New() *Echo {
+	dir, _ := os.Getwd()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	e := &Echo{
+		Logger:             logger,
+		Filesystem:         NewDefaultFS(dir),
+		Binder:             &DefaultBinder{},
+		JSONSerializer:     &DefaultJSONSerializer{},
+		formParseMaxMemory: defaultMemory,
+	}
+
+	e.serveHTTPFunc = e.serveHTTP
+	e.router = NewRouter(RouterConfig{})
+	e.HTTPErrorHandler = DefaultHTTPErrorHandler(false)
+	e.contextPool.New = func() any {
+		return newContext(nil, nil, e)
+	}
+	e.buildRouterChains()
+	return e
+}

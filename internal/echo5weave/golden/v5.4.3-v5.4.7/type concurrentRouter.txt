@@ -1,0 +1,4 @@
+concurrentRouter struct {
+	mu     sync.RWMutex
+	router Router
+}

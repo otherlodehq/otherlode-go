@@ -1,0 +1,24 @@
+func (e *Echo) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	c := e.contextPool.Get().(*Context)
+	defer func() {
+		// Drop the request's path values before pooling so an idle Context does not keep them alive.
+		c.clearPathValues()
+		e.contextPool.Put(c)
+	}()
+
+	c.Reset(r, w)
+
+	// The global (e.chain) and pre-middleware (e.preChain) chains are compiled once in buildRouterChains and
+	// reused here, so no middleware closures are allocated per request.
+	var err error
+	if e.premiddleware == nil {
+		c.handler = e.router.Route(c)
+		err = e.chain(c)
+	} else {
+		err = e.preChain(c)
+	}
+
+	if err != nil {
+		e.HTTPErrorHandler(c, err)
+	}
+}

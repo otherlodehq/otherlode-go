@@ -1,0 +1,18 @@
+node struct {
+	parent         *node
+	methods        *routeMethods
+	paramChild     *node
+	anyChild       *node
+	prefix         string
+	originalPath   string
+	staticChildren children
+	// scLabels holds the first byte (label) of each staticChildren entry in the
+	// same order. Scanning this contiguous byte slice during routing is more
+	// cache-friendly than dereferencing each *node to read its label.
+	scLabels    []byte
+	paramsCount int
+	kind        kind
+	label       byte
+	isLeaf      bool
+	isHandler   bool
+}
