@@ -382,7 +382,16 @@ func TestFrameworkMarkersNameTheLinkedPackages(t *testing.T) {
 			t.Errorf("marker %s names %v, want %v", id, markers[id], classes)
 		}
 	}
-	if d := disabledIn(got); len(d) != 1 || d[0].Str(1) != "gin" || d[0].Uint(4) != 5 {
-		t.Errorf("disabled modules %v, want only the stub gin, which no weave matches", d)
+	d := disabledIn(got)
+	names := []string{}
+	for _, m := range d {
+		if m.Uint(4) != 5 {
+			t.Errorf("disabled module %v has reason code %d, want 5", m, m.Uint(4))
+		}
+		names = append(names, m.Str(1))
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"echo-4", "gin"}) {
+		t.Errorf("disabled modules %v, want only the stub gin and echo, which no weave matches", names)
 	}
 }

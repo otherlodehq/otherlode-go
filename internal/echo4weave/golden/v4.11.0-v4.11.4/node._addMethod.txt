@@ -1,0 +1,41 @@
+func (n *node) addMethod(method string, h *routeMethod) {
+	switch method {
+	case http.MethodConnect:
+		n.methods.connect = h
+	case http.MethodDelete:
+		n.methods.delete = h
+	case http.MethodGet:
+		n.methods.get = h
+	case http.MethodHead:
+		n.methods.head = h
+	case http.MethodOptions:
+		n.methods.options = h
+	case http.MethodPatch:
+		n.methods.patch = h
+	case http.MethodPost:
+		n.methods.post = h
+	case PROPFIND:
+		n.methods.propfind = h
+	case http.MethodPut:
+		n.methods.put = h
+	case http.MethodTrace:
+		n.methods.trace = h
+	case REPORT:
+		n.methods.report = h
+	case RouteNotFound:
+		n.notFoundHandler = h
+		return // RouteNotFound/404 is not considered as a handler so no further logic needs to be executed
+	default:
+		if n.methods.anyOther == nil {
+			n.methods.anyOther = make(map[string]*routeMethod)
+		}
+		if h.handler == nil {
+			delete(n.methods.anyOther, method)
+		} else {
+			n.methods.anyOther[method] = h
+		}
+	}
+
+	n.methods.updateAllowHeader()
+	n.isHandler = true
+}

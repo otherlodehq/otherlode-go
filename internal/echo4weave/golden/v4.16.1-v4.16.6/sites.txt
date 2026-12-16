@@ -1,0 +1,4 @@
+copy <- Router.insert
+empty literal <- Router.insert
+read <- Router.insertNode
+read <- node.addMethod

@@ -1,0 +1,43 @@
+func (r *Router) insert(method, path string, h HandlerFunc) {
+	path = normalizePathSlash(path)
+	pnames := []string{} // Param names
+	ppath := path        // Pristine path
+
+	if h == nil && r.echo.Logger != nil {
+		// FIXME: in future we should return error
+		r.echo.Logger.Errorf("Adding route without handler function: %v:%v", method, path)
+	}
+
+	for i, lcpIndex := 0, len(path); i < lcpIndex; i++ {
+		if path[i] == ':' {
+			if i > 0 && path[i-1] == '\\' {
+				path = path[:i-1] + path[i:]
+				i--
+				lcpIndex--
+				continue
+			}
+			j := i + 1
+
+			r.insertNode(method, path[:i], staticKind, routeMethod{})
+			for ; i < lcpIndex && path[i] != '/'; i++ {
+			}
+
+			pnames = append(pnames, path[j:i])
+			path = path[:j] + path[i:]
+			i, lcpIndex = j, len(path)
+
+			if i == lcpIndex {
+				// path node is last fragment of route path. ie. `/users/:id`
+				r.insertNode(method, path[:i], paramKind, routeMethod{ppath: ppath, pnames: pnames, handler: h})
+			} else {
+				r.insertNode(method, path[:i], paramKind, routeMethod{})
+			}
+		} else if path[i] == '*' {
+			r.insertNode(method, path[:i], staticKind, routeMethod{})
+			pnames = append(pnames, "*")
+			r.insertNode(method, path[:i+1], anyKind, routeMethod{ppath: ppath, pnames: pnames, handler: h})
+		}
+	}
+
+	r.insertNode(method, path, staticKind, routeMethod{ppath: ppath, pnames: pnames, handler: h})
+}

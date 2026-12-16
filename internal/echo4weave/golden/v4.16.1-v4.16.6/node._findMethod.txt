@@ -1,0 +1,28 @@
+func (n *node) findMethod(method string) *routeMethod {
+	switch method {
+	case http.MethodConnect:
+		return n.methods.connect
+	case http.MethodDelete:
+		return n.methods.delete
+	case http.MethodGet:
+		return n.methods.get
+	case http.MethodHead:
+		return n.methods.head
+	case http.MethodOptions:
+		return n.methods.options
+	case http.MethodPatch:
+		return n.methods.patch
+	case http.MethodPost:
+		return n.methods.post
+	case PROPFIND:
+		return n.methods.propfind
+	case http.MethodPut:
+		return n.methods.put
+	case http.MethodTrace:
+		return n.methods.trace
+	case REPORT:
+		return n.methods.report
+	default: // RouteNotFound/404 is not considered as a handler
+		return n.methods.anyOther[method]
+	}
+}

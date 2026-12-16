@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.otherlode.dev/go/internal/echo4weave"
 	"go.otherlode.dev/go/internal/exitweave"
 	"go.otherlode.dev/go/internal/ginweave"
 	"go.otherlode.dev/go/internal/httpweave"
@@ -166,6 +167,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	}
 	path, variant := importPath()
 	ginPkg := path == ginweave.Path && !variant && c.pkg == path
+	echoPkg := path == echo4weave.Path && !variant && c.pkg == path
 	r := loadRules()
 	if len(r.include) == 0 {
 		return nil, errors.New(noRulesMessage())
@@ -174,12 +176,17 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
 	woven := !testMain && r.matchPackage(path, external)
-	if ginPkg && !woven {
+	if (ginPkg || echoPkg) && !woven {
 		dir := filepath.Join(filepath.Dir(c.out), "otherlode")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		if args, err = weaveGin(c, args, dir); err != nil {
+		if ginPkg {
+			args, err = weaveGin(c, args, dir)
+		} else {
+			args, err = weaveEcho4(c, args, dir)
+		}
+		if err != nil {
 			return nil, err
 		}
 		return writeArgs(dir, args, resp)
@@ -197,6 +204,11 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		}
 		if ginPkg {
 			if args, err = stampGin(args, dir, "gin is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
+				return nil, err
+			}
+		}
+		if echoPkg {
+			if args, err = stampEcho4(args, dir, "echo is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
 				return nil, err
 			}
 		}
@@ -249,6 +261,26 @@ func weaveGin(c compileCfg, args []string, dir string) ([]string, error) {
 		Args: args, Files: c.files, Race: c.race, Dir: dir,
 		Imports: func(p string) bool { _, ok := files[p]; return ok },
 	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func weaveEcho4(c compileCfg, args []string, dir string) ([]string, error) {
+	files, _ := readImportcfg(c.importcfg)
+	res, err := echo4weave.Weave(echo4weave.Input{
+		Args: args, Files: c.files, Race: c.race, Dir: dir,
+		Imports: func(p string) bool { _, ok := files[p]; return ok },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func stampEcho4(args []string, dir, reason string) ([]string, error) {
+	res, err := echo4weave.Stamp(echo4weave.Input{Args: args, Dir: dir}, reason)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,42 @@
+func (r *Router) insert(method, path string, h HandlerFunc) {
+	path = normalizePathSlash(path)
+	if h == nil && r.echo.Logger != nil {
+		// FIXME: in future we should return error
+		r.echo.Logger.Errorf("Adding route without handler function: %v:%v", method, path)
+	}
+	parts := parseRoutePath(path)
+	pnames := []string{}
+	for _, part := range parts {
+		if part.kind == paramKind {
+			pnames = append(pnames, part.value)
+		} else if part.kind == anyKind {
+			pnames = append(pnames, "*")
+			break
+		}
+	}
+	rm := routeMethod{ppath: path, pnames: pnames, handler: h}
+	treePath, paramMarkers := routeTreePath(parts)
+	pathEnd := 0
+	for i, part := range parts {
+		switch part.kind {
+		case staticKind:
+			pathEnd += len(part.value)
+			if i == len(parts)-1 {
+				r.insertNode(method, treePath[:pathEnd], staticKind, rm, paramMarkers)
+			}
+		case paramKind:
+			r.insertNode(method, treePath[:pathEnd], staticKind, routeMethod{}, paramMarkers)
+			pathEnd++
+			if i == len(parts)-1 {
+				r.insertNode(method, treePath[:pathEnd], paramKind, rm, paramMarkers)
+			} else {
+				r.insertNode(method, treePath[:pathEnd], paramKind, routeMethod{}, paramMarkers)
+			}
+		case anyKind:
+			r.insertNode(method, treePath[:pathEnd], staticKind, routeMethod{}, paramMarkers)
+			pathEnd++
+			r.insertNode(method, treePath[:pathEnd], anyKind, rm, paramMarkers)
+			return
+		}
+	}
+}

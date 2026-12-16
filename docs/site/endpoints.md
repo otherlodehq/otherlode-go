@@ -1,10 +1,10 @@
 ---
 title: Endpoints
-description: How the Go agent finds and counts the routes of net/http's ServeMux and of gin, how it names a route and its handler, and when it switches a module off.
+description: How the Go agent finds and counts the routes of net/http's ServeMux, of gin and of echo v4, how it names a route and its handler, and when it switches a module off.
 order: 40
 ---
 
-The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http` and [gin](#gin). It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
+The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http`, [gin](#gin) and [echo v4](#echo-v4). It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
 
 The agent records endpoints in the builds it makes with Go 1.26 and Go 1.27. You change nothing in your code. A build that also covers `net/http`, such as `go test -coverpkg=all`, records none. [When the agent switches the module off](#when-the-agent-switches-the-module-off) says why.
 
@@ -63,7 +63,7 @@ The agent sends the include rules the binary was built with in every manifest. T
 
 ## Framework markers
 
-The agent counts the routes of `net/http`'s `ServeMux` and of gin, and no other router. When the binary links one of these packages, the agent reports a framework marker:
+The agent counts the routes of `net/http`'s `ServeMux`, of gin and of echo v4, and no other router. When the binary links one of these packages, the agent reports a framework marker:
 
 | Marker | Package |
 |---|---|
@@ -73,7 +73,7 @@ The agent counts the routes of `net/http`'s `ServeMux` and of gin, and no other 
 | `go-gorilla-mux` | `github.com/gorilla/mux` |
 | `go-grpc` | `google.golang.org/grpc` |
 
-A marker says the binary links that package. It doesn't say the service serves routes with it: a service that uses gRPC only as a client reports `go-grpc`. A binary that links a subpackage alone, such as `google.golang.org/grpc/codes`, reports no marker. The agent reports a marker whatever the `net/http` module does.
+A marker says the binary links that package. It doesn't say the service serves routes with it: a service that uses gRPC only as a client reports `go-grpc`. A binary that links a subpackage alone, such as `google.golang.org/grpc/codes`, reports no marker. The agent reports a marker whatever the `net/http` module does. A binary that links echo before v4, or echo v5, reports `go-echo`, and the agent counts none of its routes.
 
 ## gin
 
@@ -103,28 +103,63 @@ The path includes the prefix of its router group. The agent sends the path as re
 
 Two registrations of one verb and template, such as two engines that register `GET /health`, are one route. When they name two handler classes or two registrant packages, the route carries neither.
 
-The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release it hasn't read, a copy of gin you changed, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gin from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release it hasn't read, a copy of gin with a change to a function it reads, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gin from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
-The module holds up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
+The module holds up to 8,190 distinct routes. A registration that panics inside gin's tree can use one up without declaring a route. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
+
+## echo v4
+
+The agent declares and counts the routes of `github.com/labstack/echo/v4` in its own module, `echo-4`. It reads echo 4.11.0 to 4.16.6. It has no setting and needs no change in your code. Keep echo outside your include rules: a build that places echo inside them leaves the module off.
+
+A route is declared once echo's router has stored it. That covers `Echo`, `Group` and `Host` routes, and a route added with `e.Router().Add`. A route added with `e.Router().Add` and a nil handler stores nothing and is not declared. A registration that panics is not declared. `RouteNotFound` routes are not declared, nor are the two `RouteNotFound` routes that `Group.Use` adds. A request counts for a route when echo's router matched it, before the middleware of the route or its group runs. Middleware you add with `Pre` runs first, and a request it answers counts nothing. A `404`, a `405` and echo's own answer to `OPTIONS` count nothing. A request that a `RouteNotFound` route answers counts for no route. A call to `Router.Find` from your own code counts too.
+
+A route is named by its verb and a template:
+
+| Registered path | Template |
+|---|---|
+| `/orders` | `/orders` |
+| `/orders/` | `/orders` |
+| `/orders/:id` | `/orders/{id}` |
+| `/files/*` | `/files/*` |
+| `/a/\:verb` | `/a/:verb` |
+| `/a/:name\:verb` in echo 4.16.1 and later | `/a/{name}:verb` |
+| `/a/:name\:verb` in echo 4.16.0 and earlier | `/a/{name\:verb}` |
+| `/` | `/` |
+
+The path includes the prefix of its group. The agent sends the path as registered, with its method, as the verbatim template: `GET /orders/:id`. The host of a `Host` router is not part of the template, so a route that two host routers register under the same verb and template is one route.
+
+- **`Any`.** The eleven routes that `Any` registers, on `Echo` or on a `Group`, are one route with the verb `*`, and one count.
+- **`Match`.** Each method you name is its own route.
+- **Static files.** `Static`, `StaticFS`, `File` and `FileFS`, on `Echo` or on a `Group`, register `GET` routes and no `HEAD` route. echo 4.16.6 registers `<prefix>/*` for `Static` and `StaticFS`, and also `<prefix>` when `Routes()` lists no `GET` route there yet. A prefix that is empty or ends in `/` gets `<prefix>*` and no `<prefix>` route. Earlier releases register `<prefix>*`. Each is its own route.
+- **Handler.** The handler you passed, before echo wraps it, named the way [a `net/http` handler function is](#what-the-agent-records-about-the-handler). A route registered with a nil handler is declared with no handler. An `echo.WrapHandler` handler names echo's own function.
+- **Registrant.** The package of the first caller outside echo, such as `example.com/shop` for your `main` package or the package that holds your `init` function.
+
+echo keeps the parameters of a route by position, so `/u/:id` registered after `/u/:name` replaces it, and registering a route twice replaces the first. echo does this without an error. The agent counts the requests that reach the replacing handler into the route that was replaced, and declares no second route. That route carries no handler and no registrant when the two registrations name two handler classes or two registrant packages.
+
+Two registrations of one verb and template, such as two routers that register `GET /health`, are one route, with the same rule for the handler and registrant.
+
+The agent compares the functions of echo that it reads with the ones it holds for echo 4.11.0 to 4.11.4, 4.12.0, 4.13.0 to 4.13.4, 4.14.0 to 4.16.0 and 4.16.1 to 4.16.6. A release it hasn't read, a copy of echo with a change to a function it reads, a build that covers echo and a build that places echo inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept echo from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+
+The module holds up to 8,190 distinct routes. A registration that replaces a route under another verb or template can use one up without declaring a route, and so can a registration that panics. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
 ## When the agent switches a module off
 
-The `net/http` module and the `gin` module can each switch themselves off, and one switching off doesn't stop the other. A module that is off counts no route and logs this warning once, with the reason:
+The `net/http`, `gin` and `echo-4` modules can each switch themselves off, and one switching off doesn't stop the others. A module that is off counts no route and logs this warning once, with the reason:
 
 ```text
 otherlode: warning: endpoint module net-http disabled itself: <reason>
 ```
 
-The module name is `net-http` or `gin`.
+The module name is `net-http`, `gin` or `echo-4`.
 
 Routes the module declared before it switched off stay in Otherlode's list, and their counts stop. Otherlode lists the module as disabled with its kind and reason, and doesn't read a route that module declared as never called.
 
 | Kind | What happened | What to do |
 |---|---|---|
-| `HOOK_UNMATCHED` | The build didn't weave `net/http` or gin. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin you changed, a build that covers gin or a build that places gin inside your include rules does it. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin release. Name your own packages in `-coverpkg` instead of `all`. Keep gin outside your include rules. |
+| `HOOK_UNMATCHED` | The build didn't weave `net/http`, gin or echo. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin with a change to a function the agent reads, a build that covers gin or a build that places gin inside your include rules does it. echo has the same causes. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin and echo releases. Name your own packages in `-coverpkg` instead of `all`. Keep gin and echo outside your include rules. |
 | `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. | Remove the setting to count routes. |
-| `TOO_MANY_ROUTES` | The binary registered more than 8,191 distinct routes in `net/http`, or 8,190 in `gin`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
-| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http` or gin goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
+| `TOO_MANY_ROUTES` | The binary registered more distinct routes than the module holds: 8,191 in `net/http`, 8,190 in `gin` or `echo-4`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
+| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http`, gin or echo goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
 
 To see the second case, run a binary the agent built with the setting:
 

@@ -10,12 +10,14 @@ import (
 const (
 	httpModuleName  = "net-http"
 	ginModuleName   = "gin"
+	echo4ModuleName = "echo-4"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
+	echo4IDBase     = 16384
 )
 
 // httpRecord and httpSeam must match the layout of the seam types woven into
-// net/http and gin.
+// net/http, gin and echo.
 type httpRecord struct {
 	slot           int
 	verb           string
@@ -109,7 +111,11 @@ func newGinModule(seam *httpSeam, mainPath, dirs string, index func() map[string
 	return newModule(ginModuleName, "gin", ginIDBase, seam, mainPath, dirs, index)
 }
 
-func (m *httpModule) isGin() bool { return m.name == ginModuleName }
+func newEcho4Module(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newModule(echo4ModuleName, "echo", echo4IDBase, seam, mainPath, dirs, index)
+}
+
+func (m *httpModule) isFramework() bool { return m.name == ginModuleName || m.name == echo4ModuleName }
 
 func newModule(name, label string, idBase int32, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
 	m := &httpModule{name: name, label: label, idBase: idBase, seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
@@ -133,7 +139,7 @@ func (m *httpModule) poll(now int64) {
 			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(toString(p)))
 		}
 	}()
-	if m.isGin() && m.seam.version == 0 {
+	if m.isFramework() && m.seam.version == 0 {
 		m.disable(now, disabledHookUnmatched, "not woven")
 		return
 	}
@@ -149,7 +155,7 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has no reader")
 		return
 	}
-	lost := m.isGin() && len(m.hits) > 0 && readCounter(m.hits, 0) > 0
+	lost := m.isFramework() && len(m.hits) > 0 && readCounter(m.hits, 0) > 0
 	recs, state, detail := m.seam.read(m.from)
 	m.from += len(recs)
 	if len(recs) > 0 && !m.indexed {

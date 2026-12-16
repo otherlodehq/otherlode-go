@@ -1,0 +1,5 @@
+Router struct {
+		tree   *node
+		routes map[string]*Route
+		echo   *Echo
+	}
