@@ -80,7 +80,7 @@ type run struct {
 	acceptedSeq          int64
 	acceptedPending      int64
 
-	http        *httpModule
+	mods        []*httpModule
 	markers     []frameworkMarker
 	markersDone bool
 	include     []string
@@ -157,14 +157,17 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 		}
 	}
 	r.markers = parseMarkers(t.markers, started)
+	mainPath := ""
+	if bi != nil {
+		mainPath = bi.Path
+	}
 	if t.http != nil {
 		if p := t.http(); p != nil {
-			mainPath := ""
-			if bi != nil {
-				mainPath = bi.Path
-			}
-			r.http = newHTTPModule((*httpSeam)(p), mainPath, t.dirs, r.classIndex)
+			r.mods = append(r.mods, newHTTPModule((*httpSeam)(p), mainPath, t.dirs, r.classIndex))
 		}
+	}
+	if t.gin != nil {
+		r.mods = append(r.mods, newGinModule((*httpSeam)(t.gin), mainPath, t.dirs, r.classIndex))
 	}
 	scope := make([]string, len(t.entries))
 	for i, e := range t.entries {
@@ -172,6 +175,31 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 	}
 	r.setBuild(bi, scope, userHome())
 	return r
+}
+
+func (r *run) pollModules(now int64) {
+	for _, m := range r.mods {
+		m.poll(now)
+	}
+}
+
+func (r *run) disabledPending() bool {
+	for _, m := range r.mods {
+		if m.disabledPending() {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *run) disabledModules() []disabledModule {
+	var out []disabledModule
+	for _, m := range r.mods {
+		if m.disabledPending() {
+			out = append(out, *m.disabled)
+		}
+	}
+	return out
 }
 
 func (r *run) classIndex() map[string]map[string]string {
@@ -420,9 +448,7 @@ func (r *run) finalFlush() {
 	}
 	start := r.now()
 	r.flushStart = start
-	if r.http != nil {
-		r.http.poll(start)
-	}
+	r.pollModules(start)
 	for _, ch := range r.manifestChunks() {
 		if r.sendManifest(ch, start) != nil {
 			return
@@ -430,7 +456,7 @@ func (r *run) finalFlush() {
 	}
 	r.manifestPendingSince = 0
 	batches := r.hitBatches(start)
-	if r.http != nil && r.http.disabledPending() {
+	if r.disabledPending() {
 		for _, ch := range r.manifestChunks() {
 			if r.sendManifest(ch, start) != nil {
 				return
@@ -485,16 +511,13 @@ func toString(v any) string {
 func (r *run) flush() {
 	start := r.now()
 	r.flushStart = start
-	if r.http != nil {
-		r.http.poll(start)
-	}
+	r.pollModules(start)
 	warnOff := func() {
-		if r.http == nil {
-			return
-		}
-		if d := r.http.disabled; d != nil && !r.http.warned {
-			r.http.warned = true
-			r.warn("endpoint module " + d.module + " disabled itself: " + d.reason)
+		for _, m := range r.mods {
+			if d := m.disabled; d != nil && !m.warned {
+				m.warned = true
+				r.warn("endpoint module " + d.module + " disabled itself: " + d.reason)
+			}
 		}
 	}
 	warnOff()
@@ -525,7 +548,7 @@ func (r *run) flush() {
 
 	deltaOutage := r.sendHits(start, pendingAtStart, hitsWerePending, &allConfirmed, func() {
 		warnOff()
-		if manifestOK && r.http != nil && r.http.disabledPending() {
+		if manifestOK && r.disabledPending() {
 			sendManifests()
 			if manifestOK {
 				r.manifestPendingSince = 0
@@ -565,8 +588,8 @@ func (r *run) leadWeight(c chunk) (bytes, elements int) {
 		}
 	}
 	if c.disabled {
-		m.disabled = []disabledModule{*r.http.disabled}
-		elements++
+		m.disabled = r.disabledModules()
+		elements += len(m.disabled)
 	}
 	if c.skipped {
 		elements += len(r.skipped)
@@ -585,9 +608,7 @@ func (r *run) endpointWeight(loc endpointLocation) int {
 func (r *run) manifestChunks() []chunk {
 	var out []chunk
 	cur := chunk{skipped: !r.skipDone && len(r.skipped) > 0, deps: r.listing && !r.depsDone, markers: !r.markersDone && len(r.markers) > 0}
-	if r.http != nil {
-		cur.disabled = r.http.disabledPending()
-	}
+	cur.disabled = r.disabledPending()
 	leadBytes, leadElements := r.leadWeight(cur)
 	probes, size, elements := 0, r.baseBytes(cur.skipped, cur.deps)+leadBytes, 1+len(r.include)+len(r.exclude)+leadElements
 	next := func() {
@@ -605,8 +626,8 @@ func (r *run) manifestChunks() []chunk {
 		cur.classes = append(cur.classes, c)
 		probes, size, elements = probes+len(c.slots), size+c.bytes, elements+c.elements
 	}
-	if r.http != nil {
-		for _, ep := range r.http.pending() {
+	for _, mod := range r.mods {
+		for _, ep := range mod.pending() {
 			w := r.endpointWeight(ep.loc)
 			if (len(cur.classes) > 0 || len(cur.eps) > 0 || cur.lead()) && (size+w > r.maxBytes || elements+1 > r.maxElements) {
 				next()
@@ -639,8 +660,14 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	if ch.markers {
 		m.markers = r.markers
 	}
+	var sentOff []*httpModule
 	if ch.disabled {
-		m.disabled = []disabledModule{*r.http.disabled}
+		m.disabled = r.disabledModules()
+		for _, mod := range r.mods {
+			if mod.disabledPending() {
+				sentOff = append(sentOff, mod)
+			}
+		}
 	}
 	for _, e := range ch.eps {
 		m.endpoints = append(m.endpoints, e.loc)
@@ -663,8 +690,8 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 	if ch.markers {
 		r.markersDone = true
 	}
-	if ch.disabled {
-		r.http.sentOff = true
+	for _, mod := range sentOff {
+		mod.sentOff = true
 	}
 	for _, e := range ch.eps {
 		e.ep.sent = e.version
@@ -731,22 +758,25 @@ func (r *run) hitBatches(start int64) []hitBatch {
 			cur.hits = append(cur.hits, hit{class: c, probe: i, value: v})
 		}
 	}
-	if r.http != nil && !r.http.off() {
+	for _, mod := range r.mods {
+		if mod.off() {
+			continue
+		}
 		type read struct {
 			ep *endpointState
 			v  uint64
 		}
 		var reads []read
-		for _, ep := range r.http.order {
-			if ep.sent == 0 || ep.slot <= 0 || ep.slot >= len(r.http.hits) {
+		for _, ep := range mod.order {
+			if ep.sent == 0 || ep.slot <= 0 || ep.slot >= len(mod.hits) {
 				continue
 			}
-			if v := readCounter(r.http.hits, ep.slot); v > ep.baseline {
+			if v := readCounter(mod.hits, ep.slot); v > ep.baseline {
 				reads = append(reads, read{ep, v})
 			}
 		}
-		r.http.poll(start)
-		if !r.http.off() {
+		mod.poll(start)
+		if !mod.off() {
 			for _, rd := range reads {
 				if rd.ep.firstSeen == 0 {
 					rd.ep.firstSeen = start
@@ -755,7 +785,7 @@ func (r *run) hitBatches(start int64) []hitBatch {
 					out = append(out, cur)
 					cur = hitBatch{}
 				}
-				cur.eps = append(cur.eps, endpointDelta{id: int32(rd.ep.slot), firstSeenAt: rd.ep.firstSeen, hitsTotal: int64(rd.v)})
+				cur.eps = append(cur.eps, endpointDelta{id: rd.ep.loc.id, firstSeenAt: rd.ep.firstSeen, hitsTotal: int64(rd.v)})
 				cur.epHits = append(cur.epHits, endpointHit{ep: rd.ep, value: rd.v})
 			}
 		}

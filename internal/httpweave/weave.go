@@ -26,6 +26,10 @@ var golden embed.FS
 //go:embed seam/types.go seam/table.go glue.go.txt race.go.txt stamp.go.txt
 var sources embed.FS
 
+// SeamSource returns a file of the data and table code that every woven
+// framework package holds, as it is written in package seam.
+func SeamSource(file string) ([]byte, error) { return sources.ReadFile("seam/" + file) }
+
 // Input is one compile of net/http.
 type Input struct {
 	// Args are the compiler's arguments, and Files the indexes of its

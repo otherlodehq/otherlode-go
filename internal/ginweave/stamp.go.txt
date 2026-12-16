@@ -1,0 +1,3 @@
+package gin
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, reason: {{reason}}}

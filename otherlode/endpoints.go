@@ -9,11 +9,13 @@ import (
 
 const (
 	httpModuleName  = "net-http"
+	ginModuleName   = "gin"
 	httpSeamVersion = 1
+	ginIDBase       = 8192
 )
 
-// httpRecord and httpSeam must match the layout of the types that the woven
-// net/http holds.
+// httpRecord and httpSeam must match the layout of the seam types woven into
+// net/http and gin.
 type httpRecord struct {
 	slot           int
 	verb           string
@@ -83,6 +85,9 @@ type endpointState struct {
 }
 
 type httpModule struct {
+	name     string
+	label    string
+	idBase   int32
 	seam     *httpSeam
 	hits     []uint64
 	namer    *namer
@@ -97,7 +102,17 @@ type httpModule struct {
 }
 
 func newHTTPModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
-	m := &httpModule{seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
+	return newModule(httpModuleName, "net/http", 0, seam, mainPath, dirs, index)
+}
+
+func newGinModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newModule(ginModuleName, "gin", ginIDBase, seam, mainPath, dirs, index)
+}
+
+func (m *httpModule) isGin() bool { return m.name == ginModuleName }
+
+func newModule(name, label string, idBase int32, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	m := &httpModule{name: name, label: label, idBase: idBase, seam: seam, bySlot: map[int]*endpointState{}, namer: &namer{mainPath: mainPath, goroot: runtime.GOROOT(), dirs: parseDirs(dirs)}, index: index}
 	if seam.version == httpSeamVersion && seam.reason == "" && seam.hits != nil && seam.size > 0 {
 		m.hits = unsafe.Slice((*uint64)(seam.hits), seam.size)
 	}
@@ -108,18 +123,22 @@ func (m *httpModule) off() bool { return m.disabled != nil }
 
 func (m *httpModule) disable(now int64, kind uint64, reason string) {
 	if m.disabled == nil {
-		m.disabled = &disabledModule{module: httpModuleName, reason: reason, at: now, kind: kind}
+		m.disabled = &disabledModule{module: m.name, reason: reason, at: now, kind: kind}
 	}
 }
 
 func (m *httpModule) poll(now int64) {
 	defer func() {
 		if p := recover(); p != nil {
-			m.disable(now, disabledAdviceFailed, "reading the routes of net/http failed: "+printable(toString(p)))
+			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(toString(p)))
 		}
 	}()
+	if m.isGin() && m.seam.version == 0 {
+		m.disable(now, disabledHookUnmatched, "not woven")
+		return
+	}
 	if m.seam.version != httpSeamVersion {
-		m.disable(now, disabledAdviceFailed, "the net/http endpoint seam has version "+strconv.Itoa(m.seam.version)+", and this runtime reads version "+strconv.Itoa(httpSeamVersion))
+		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has version "+strconv.Itoa(m.seam.version)+", and this runtime reads version "+strconv.Itoa(httpSeamVersion))
 		return
 	}
 	if m.seam.reason != "" {
@@ -127,7 +146,7 @@ func (m *httpModule) poll(now int64) {
 		return
 	}
 	if m.seam.read == nil {
-		m.disable(now, disabledAdviceFailed, "the net/http endpoint seam has no reader")
+		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has no reader")
 		return
 	}
 	recs, state, detail := m.seam.read(m.from)
@@ -154,17 +173,20 @@ func (m *httpModule) poll(now int64) {
 	}
 	switch state {
 	case seamFull:
-		m.disable(now, disabledTooManyRoutes, "no counter was left for the route "+printable(detail)+", so net/http counts no route")
+		m.disable(now, disabledTooManyRoutes, "no counter was left for the route "+printable(detail)+", so "+m.label+" counts no route")
 	case seamMuxGo121:
 		m.disable(now, disabledRoutesNotCount, "GODEBUG httpmuxgo121=1 makes net/http match routes by its Go 1.21 rules, which have no pattern to count")
 	case seamFailed:
-		m.disable(now, disabledAdviceFailed, "registering a route in net/http failed: "+printable(detail))
+		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
+	}
+	if m.isGin() && state != seamFull && len(m.hits) > 0 && readCounter(m.hits, 0) > 0 {
+		m.disable(now, disabledAdviceFailed, "a request matched a "+m.label+" route that has no counter")
 	}
 }
 
 func (m *httpModule) location(ep *endpointState) endpointLocation {
 	first := ep.records[0]
-	loc := endpointLocation{id: int32(ep.slot), verb: first.verb, route: first.route, verbatim: first.pattern, framework: httpModuleName}
+	loc := endpointLocation{id: m.idBase + int32(ep.slot), verb: first.verb, route: first.route, verbatim: first.pattern, framework: m.name}
 	type answer struct{ class, method, descriptor string }
 	var handlers []answer
 	var registrants []string

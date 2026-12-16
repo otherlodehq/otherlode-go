@@ -241,3 +241,44 @@ func TestRegistrantsInDifferentFilesOfOneNameAreTwoAnswers(t *testing.T) {
 		t.Fatalf("records %+v", recs)
 	}
 }
+
+func TestAssigningASlotPublishesNothing(t *testing.T) {
+	var tab otherlodeTable
+	s := tab.assign("GET /a", 2)
+	if s != 2 || tab.assign("GET /a", 2) != 2 || tab.assign("GET /b", 2) != 3 {
+		t.Fatalf("slots %d", s)
+	}
+	if recs, _, _ := tab.read(0); len(recs) != 0 {
+		t.Fatalf("records %+v", recs)
+	}
+	r := rec("/a")
+	tab.publish(s, r)
+	tab.publish(s, r)
+	recs, _, _ := tab.read(0)
+	if len(recs) != 1 || recs[0].slot != 2 {
+		t.Fatalf("records %+v", recs)
+	}
+}
+
+func TestAReservedSlotIsNeverAssigned(t *testing.T) {
+	var tab otherlodeTable
+	for i := 2; i < otherlodeSlots; i++ {
+		if s := tab.assign(fmt.Sprintf("GET /r%d", i), 2); s != int32(i) {
+			t.Fatalf("route %d got slot %d", i, s)
+		}
+	}
+	if s := tab.assign("GET /one-too-many", 2); s != 0 {
+		t.Fatalf("overflow got slot %d", s)
+	}
+	if _, state, detail := tab.read(0); state != 1 || detail != "GET /one-too-many" {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}
+
+func TestPublishingToSlotZeroDoesNothing(t *testing.T) {
+	var tab otherlodeTable
+	tab.publish(0, rec("/a"))
+	if recs, _, _ := tab.read(0); len(recs) != 0 {
+		t.Fatalf("records %+v", recs)
+	}
+}

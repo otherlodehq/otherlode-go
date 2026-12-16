@@ -1,5 +1,5 @@
 ---
-status: accepted, follows ADR 0019
+status: accepted, follows ADR 0019, amended during the build (see the end)
 ---
 
 # gin and echo are woven to count endpoints
@@ -36,3 +36,13 @@ Unlike `net/http`, these packages ship far more often than Go. Over the releases
 - A woven framework's `node` or `routeMethod` gains an unexported field.
 - The server covers the `go-gin` and `go-echo` framework markers from the first otherlode-go release that holds the modules. `go-echo` is covered only once both echo modules ship.
 - There is no setting yet to turn one module off.
+
+## Amendment: a framework inside the include rules is not woven
+
+Amended on 2026-12-16, during the build of the gin module and before any release held it.
+
+"Weaving ignores the include rules" holds only for a framework outside them. A framework inside the include rules gets its method probes and a stamp, and its module reports `HOOK_UNMATCHED` with a reason that names the include rules. The two weaves do not compose. The framework weave checks every body it edits against a read set, and the method probes change those bodies. The framework weave cannot run first either, since the probe weave would then count otherlode-go's own glue and read its shape from rewritten source.
+
+Placing a third-party router inside the include rules is rare, and the module reports why it is off. Server ADR 0114 keeps what that withholds to the framework's own endpoints.
+
+Rejected: **probe the original bodies and weave the framework into the result.** It needs a second set of edit anchors per read release, one for each probe layout, which doubles the surface the completeness check guards.

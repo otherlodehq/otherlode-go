@@ -1,0 +1,103 @@
+package gin
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+)
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+var (
+	otherlodeMu  sync.Mutex
+	otherlodeCur int32
+	otherlodeRec otherlodeRecord
+)
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) { return otherlodeTab.read(from) }
+
+//go:noinline
+func otherlodeBegin(method, path string, handlers HandlersChain) {
+	otherlodeMu.Lock()
+	otherlodeCur = 0
+	defer func() {
+		if p := recover(); p != nil {
+			otherlodeCur = 0
+			msg := "registering a route failed"
+			switch v := p.(type) {
+			case error:
+				msg = v.Error()
+			case string:
+				msg = v
+			}
+			otherlodeTab.fail(msg)
+		}
+	}()
+	verb, registrant, file := otherlodeFrames(method)
+	route := otherlodeGinRoute(path, otherlodeEscapedColon)
+	pattern := path
+	if verb != "*" {
+		pattern = verb + " " + path
+	}
+	r := otherlodeRecord{verb: verb, route: route, pattern: pattern, registrant: registrant, registrantFile: file}
+	if n := len(handlers); n > 0 {
+		r.handlerKind, r.handler, r.handlerFile = otherlodeHandler(handlers[n-1])
+	}
+	otherlodeCur = otherlodeTab.assign(verb+" "+route, 2)
+	otherlodeRec = r
+}
+
+func otherlodeEnd() { otherlodeMu.Unlock() }
+
+//go:noinline
+func otherlodePublish() { otherlodeTab.publish(otherlodeCur, otherlodeRec) }
+
+func otherlodeFrames(method string) (verb, registrant, file string) {
+	var pcs [64]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	var fs []runtime.Frame
+	for {
+		f, more := frames.Next()
+		fs = append(fs, f)
+		if !more {
+			break
+		}
+	}
+	const pkg = "github.com/gin-gonic/gin."
+	i := 0
+	for i < len(fs) && fs[i].Function != pkg+"(*Engine).addRoute" {
+		i++
+	}
+	verb = method
+	static := false
+	for i++; i < len(fs) && strings.HasPrefix(fs[i].Function, pkg); i++ {
+		switch fs[i].Function[len(pkg):] {
+		case "(*RouterGroup).Any":
+			verb = "*"
+		case "(*RouterGroup).StaticFile", "(*RouterGroup).StaticFileFS", "(*RouterGroup).StaticFS", "(*RouterGroup).Static":
+			static = true
+		}
+	}
+	if static && verb == "HEAD" {
+		verb = "GET"
+	}
+	if i < len(fs) {
+		registrant, file = fs[i].Function, fs[i].File
+	}
+	return
+}
+
+func otherlodeHandler(h HandlerFunc) (kind int, name, file string) {
+	fn := runtime.FuncForPC(reflect.ValueOf(h).Pointer())
+	if fn == nil {
+		return 0, "", ""
+	}
+	file, _ = fn.FileLine(fn.Entry())
+	return 1, fn.Name(), file
+}

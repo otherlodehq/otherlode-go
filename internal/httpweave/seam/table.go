@@ -22,6 +22,28 @@ type otherlodeTable struct {
 func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	s := t.assignLocked(r.verb+" "+r.route, 1)
+	if s != 0 {
+		t.publishLocked(s, r)
+	}
+	return s
+}
+
+func (t *otherlodeTable) assign(key string, first int) int32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.assignLocked(key, first)
+}
+
+func (t *otherlodeTable) publish(s int32, r otherlodeRecord) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s != 0 {
+		t.publishLocked(s, r)
+	}
+}
+
+func (t *otherlodeTable) assignLocked(key string, first int) int32 {
 	if t.state != 0 {
 		return 0
 	}
@@ -29,15 +51,21 @@ func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 		t.slots = map[string]int32{}
 		t.bySlot = map[int32][]int{}
 	}
-	key := r.verb + " " + r.route
 	s, ok := t.slots[key]
 	if !ok {
-		if len(t.slots)+1 >= otherlodeSlots {
+		if len(t.slots)+first >= otherlodeSlots {
 			t.state, t.detail = 1, key
 			return 0
 		}
-		s = int32(len(t.slots) + 1)
+		s = int32(len(t.slots) + first)
 		t.slots[key] = s
+	}
+	return s
+}
+
+func (t *otherlodeTable) publishLocked(s int32, r otherlodeRecord) {
+	if t.state != 0 {
+		return
 	}
 	r.slot = int(s)
 	held := t.bySlot[s]
@@ -48,7 +76,7 @@ func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 		o := t.recs[i]
 		if o.handlerKind == -1 || (o.handlerKind == r.handlerKind && o.handler == r.handler && o.handlerFile == r.handlerFile &&
 			o.registrant == r.registrant && o.registrantFile == r.registrantFile) {
-			return s
+			return
 		}
 		g := otherlodeGroup(o)
 		groups[g] = true
@@ -61,7 +89,6 @@ func (t *otherlodeTable) add(r otherlodeRecord) int32 {
 	}
 	t.bySlot[s] = append(held, len(t.recs))
 	t.recs = append(t.recs, r)
-	return s
 }
 
 func (t *otherlodeTable) fail(detail string) {

@@ -1,0 +1,5 @@
+package gin
+
+//go:norace
+//go:nosplit
+func otherlodeHit(i int32) { otherlodeHits[i]++ }

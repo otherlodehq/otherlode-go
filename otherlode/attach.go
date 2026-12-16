@@ -34,9 +34,9 @@ func (r *run) attach(sink func(string, []byte) error) error {
 	r.skipDone, r.depsDone, r.markersDone = false, false, false
 	r.res.manifestConfirmed = false
 	r.hitsPendingSince, r.manifestPendingSince = 0, 0
-	if r.http != nil {
-		r.http.sentOff = false
-		for _, ep := range r.http.order {
+	for _, m := range r.mods {
+		m.sentOff = false
+		for _, ep := range m.order {
 			ep.sent, ep.baseline = 0, 0
 		}
 	}

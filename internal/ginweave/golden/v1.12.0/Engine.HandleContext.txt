@@ -1,0 +1,9 @@
+func (engine *Engine) HandleContext(c *Context) {
+	oldIndexValue := c.index
+	oldHandlers := c.handlers
+	c.reset()
+	engine.handleHTTPRequest(c)
+
+	c.index = oldIndexValue
+	c.handlers = oldHandlers
+}

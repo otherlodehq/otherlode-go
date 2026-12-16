@@ -1,0 +1,5 @@
+skippedNode struct {
+	path        string
+	node        *node
+	paramsCount int16
+}

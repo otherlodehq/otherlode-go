@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"go.otherlode.dev/go/internal/exitweave"
+	"go.otherlode.dev/go/internal/ginweave"
 	"go.otherlode.dev/go/internal/httpweave"
 	"go.otherlode.dev/go/internal/manifest"
 	"go.otherlode.dev/go/internal/weave"
@@ -163,15 +164,26 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		}
 		return raw, nil
 	}
+	path, variant := importPath()
+	ginPkg := path == ginweave.Path && !variant && c.pkg == path
 	r := loadRules()
 	if len(r.include) == 0 {
 		return nil, errors.New(noRulesMessage())
 	}
-	path, variant := importPath()
 	_, external := externalTest(os.Getenv("TOOLEXEC_IMPORTPATH"))
 	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
 	woven := !testMain && r.matchPackage(path, external)
+	if ginPkg && !woven {
+		dir := filepath.Join(filepath.Dir(c.out), "otherlode")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if args, err = weaveGin(c, args, dir); err != nil {
+			return nil, err
+		}
+		return writeArgs(dir, args, resp)
+	}
 	if !woven && !isMain && !testMain {
 		return raw, nil
 	}
@@ -182,6 +194,11 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	if woven {
 		if args, err = weavePackage(toolPath, c, args, path, external, dir, r); err != nil {
 			return nil, err
+		}
+		if ginPkg {
+			if args, err = stampGin(args, dir, "gin is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if isMain || testMain {
@@ -220,6 +237,26 @@ func weaveHTTP(toolPath string, c compileCfg, args []string, dir string) ([]stri
 		Args: args, Files: c.files, Line: releaseLine(toolPath, httpLine), Race: c.race, Dir: dir,
 		Imports: func(p string) bool { _, ok := files[p]; return ok },
 	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func weaveGin(c compileCfg, args []string, dir string) ([]string, error) {
+	files, _ := readImportcfg(c.importcfg)
+	res, err := ginweave.Weave(ginweave.Input{
+		Args: args, Files: c.files, Race: c.race, Dir: dir,
+		Imports: func(p string) bool { _, ok := files[p]; return ok },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func stampGin(args []string, dir, reason string) ([]string, error) {
+	res, err := ginweave.Stamp(ginweave.Input{Args: args, Dir: dir}, reason)
 	if err != nil {
 		return nil, err
 	}
