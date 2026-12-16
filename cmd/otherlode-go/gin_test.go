@@ -18,16 +18,16 @@ const ginRule = "OTHERLODE_INCLUDE_PACKAGES=example.com/ginapp"
 var ginReleases = []string{"v1.9.1", "v1.10.1", "v1.11.0", "v1.12.0"}
 
 var ginWant = concurrentWant(map[string]int64{
-	"GET /exact": 2, "GET /sp/long": 1, "GET /sp/lo": 1, "GET /user/{id}": 1, "GET /files/*": 1,
+	"GET /exact": 2, "GET /sp/long": 2, "GET /sp/lo": 1, "GET /user/{id}": 1, "GET /files/*": 1,
 	"GET /users/profile/edit": 0, "GET /users/{id}/settings": 1, "GET /api/v1/items": 1, "POST /api/v1/items/{id}": 1,
-	"* /any": 2, "GET /match": 1, "POST /match": 1, "GET /favicon.ico": 2, "GET /assets/*": 2,
+	"* /any": 2, "GET /match": 1, "POST /match": 1, "GET /favicon.ico": 2, "GET /assets/*": 2, "GET /fs.txt": 2,
 	"GET /wrapped": 1, "GET /init": 1, "GET /tsr": 0, "GET /shared": 2, "GET /nilfn": 0, "GET /hc": 1,
 })
 
 func concurrentWant(m map[string]int64) map[string]int64 {
 	for g := range 4 {
 		for k := range 8 {
-			m[fmt.Sprintf("GET /conc%d/r%d", g, k)] = int64(k + 1)
+			m[fmt.Sprintf("GET /conc%d/r%d", g, k)] = int64(g*8 + k + 1)
 		}
 	}
 	return m

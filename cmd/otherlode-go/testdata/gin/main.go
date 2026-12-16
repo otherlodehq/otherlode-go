@@ -44,6 +44,7 @@ func files() (dir, file string) {
 
 func register(r *gin.Engine, dir, file string) {
 	routes.Register(r, dir, file)
+	r.StaticFileFS("/fs.txt", "a.txt", http.Dir(dir))
 	r.GET("/wrapped", gin.WrapH(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
 	func() {
 		defer func() { recover() }()
@@ -108,10 +109,10 @@ func main() {
 	other := gin.New()
 	other.GET("/shared", routes.Other)
 	for _, q := range [][2]string{
-		{"GET", "/exact"}, {"GET", "/sp/long"}, {"GET", "/sp/lo"}, {"GET", "/user/42"}, {"GET", "/files/a/b"},
+		{"GET", "/exact"}, {"GET", "/sp/long"}, {"GET", "/sp/long"}, {"GET", "/sp/lo"}, {"GET", "/user/42"}, {"GET", "/files/a/b"},
 		{"GET", "/users/profile/settings"}, {"GET", "/api/v1/items"}, {"POST", "/api/v1/items/7"},
 		{"GET", "/any"}, {"POST", "/any"}, {"GET", "/match"}, {"POST", "/match"},
-		{"GET", "/favicon.ico"}, {"HEAD", "/favicon.ico"}, {"GET", "/assets/a.txt"}, {"HEAD", "/assets/a.txt"},
+		{"GET", "/favicon.ico"}, {"HEAD", "/favicon.ico"}, {"GET", "/assets/a.txt"}, {"HEAD", "/assets/a.txt"}, {"GET", "/fs.txt"}, {"HEAD", "/fs.txt"},
 		{"GET", "/wrapped"}, {"GET", "/shared"},
 		{"GET", "/tsr/"}, {"GET", "/nope"}, {"POST", "/exact"}, {"GET", "/hc"},
 	} {
@@ -119,7 +120,7 @@ func main() {
 	}
 	for g, e := range engines {
 		for k := range 8 {
-			for range k + 1 {
+			for range g*8 + k + 1 {
 				send(e, "GET", fmt.Sprintf("/conc%d/r%d", g, k))
 			}
 		}

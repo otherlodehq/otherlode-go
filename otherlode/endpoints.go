@@ -149,6 +149,7 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledAdviceFailed, "the "+m.label+" endpoint seam has no reader")
 		return
 	}
+	lost := m.isGin() && len(m.hits) > 0 && readCounter(m.hits, 0) > 0
 	recs, state, detail := m.seam.read(m.from)
 	m.from += len(recs)
 	if len(recs) > 0 && !m.indexed {
@@ -179,7 +180,7 @@ func (m *httpModule) poll(now int64) {
 	case seamFailed:
 		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
 	}
-	if m.isGin() && state != seamFull && len(m.hits) > 0 && readCounter(m.hits, 0) > 0 {
+	if lost && state != seamFull {
 		m.disable(now, disabledAdviceFailed, "a request matched a "+m.label+" route that has no counter")
 	}
 }

@@ -103,9 +103,9 @@ The path includes the prefix of its router group. The agent sends the path as re
 
 Two registrations of one verb and template, such as two engines that register `GET /health`, are one route. When they name two handler classes or two registrant packages, the route carries neither.
 
-The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release it hasn't read, a copy of gin you changed, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason names what differed, or says the build is a cover build or places gin inside the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release it hasn't read, a copy of gin you changed, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gin from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
-The module counts up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
+The module holds up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
 ## When the agent switches a module off
 
@@ -121,7 +121,7 @@ Routes the module declared before it switched off stay in Otherlode's list, and 
 
 | Kind | What happened | What to do |
 |---|---|---|
-| `HOOK_UNMATCHED` | The build left `net/http` or gin as it was, because its source isn't the one this release of otherlode-go read. A new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin you changed, a build that covers gin or a build that places gin inside your include rules does it. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin release. Name your own packages in `-coverpkg` instead of `all`. Keep gin outside your include rules. |
+| `HOOK_UNMATCHED` | The build didn't weave `net/http` or gin. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin you changed, a build that covers gin or a build that places gin inside your include rules does it. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin release. Name your own packages in `-coverpkg` instead of `all`. Keep gin outside your include rules. |
 | `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. | Remove the setting to count routes. |
 | `TOO_MANY_ROUTES` | The binary registered more than 8,191 distinct routes in `net/http`, or 8,190 in `gin`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
 | `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http` or gin goes on as it does without the agent. | Report it to Otherlode with the logged reason. |

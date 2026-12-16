@@ -57,7 +57,7 @@ var read = []string{
 	"type node", "type nodeValue", "type skippedNode", "node.addRoute", "node.insertChild", "node.getValue",
 	"RouterGroup.handle", "RouterGroup.Handle", "RouterGroup.GET", "RouterGroup.HEAD", "RouterGroup.Any", "RouterGroup.Match",
 	"RouterGroup.StaticFile", "RouterGroup.StaticFileFS", "RouterGroup.staticFileHandler", "RouterGroup.Static", "RouterGroup.StaticFS",
-	"RouterGroup.combineHandlers",
+	"RouterGroup.combineHandlers", "func findWildcard",
 }
 
 var registration = map[string]bool{"addRoute": true, "handle": true, "insertChild": true, "getValue": true}
@@ -94,8 +94,8 @@ func edits(race bool) []edit {
 }
 
 // Weave returns the compile's arguments with the edits and the added files
-// of a woven gin, or with a stamp file alone when a body the compiler
-// received does not match a set otherlode-go read.
+// of a woven gin, or with a stamp file alone and the reason when gin cannot
+// be woven.
 func Weave(in Input) (Result, error) {
 	reason, set, edited, err := plan(in)
 	if err != nil {
