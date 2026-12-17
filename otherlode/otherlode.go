@@ -143,6 +143,7 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 	s := newHTTPSender(cfg.exportURL, cfg.token, warn)
 	r = newRun(&table, res, s.send, func() int64 { return time.Now().UnixMilli() }, warn, bi)
 	gateReport = r.gate.String()
+	r.applyCallEdgesRecorded(cfg.callEdgesRecorded)
 	r.once = s.sendOnce
 	r.stopSending = s.stop
 	r.quiet = testPkg != "" && strings.TrimSpace(getenv("OTHERLODE_EXPORT_URL")) == ""

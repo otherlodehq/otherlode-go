@@ -36,6 +36,10 @@ func (g gate) String() string {
 	if g.pass {
 		return gateReportPassed
 	}
+	return "fail: " + g.failures()
+}
+
+func (g gate) failures() string {
 	parts := make([]string, len(g.reasons))
 	for i, r := range g.reasons {
 		parts[i] = r.why
@@ -43,7 +47,16 @@ func (g gate) String() string {
 			parts[i] += ": " + strings.Join(r.packages, ", ")
 		}
 	}
-	return "fail: " + strings.Join(parts, "; ")
+	return strings.Join(parts, "; ")
+}
+
+func (g gate) hasReason(why string) bool {
+	for _, r := range g.reasons {
+		if r.why == why {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *run) computeGate(t *linkedTable) gate {

@@ -45,25 +45,26 @@ type classState struct {
 const finalWait = 5 * time.Second
 
 type run struct {
-	mu          sync.Mutex
-	sinkErr     error
-	res         resource
-	send        func(path string, body []byte) error
-	once        func(path string, body []byte) error
-	stopSending func()
-	exiting     atomic.Bool
-	attached    atomic.Bool
-	quiet       bool
-	final       chan chan struct{}
-	finalWait   time.Duration
-	now         func() int64
-	warn        func(string)
-	classes     []*classState
-	callees     *calleeIndex
-	edges       edgeStats
-	gate        gate
-	skipped     []skippedClass
-	skipDone    bool
+	mu                sync.Mutex
+	sinkErr           error
+	res               resource
+	send              func(path string, body []byte) error
+	once              func(path string, body []byte) error
+	stopSending       func()
+	exiting           atomic.Bool
+	attached          atomic.Bool
+	quiet             bool
+	final             chan chan struct{}
+	finalWait         time.Duration
+	now               func() int64
+	warn              func(string)
+	classes           []*classState
+	callees           *calleeIndex
+	edges             edgeStats
+	gate              gate
+	callEdgesRecorded bool
+	skipped           []skippedClass
+	skipDone          bool
 
 	listing      bool
 	listed       bool
@@ -193,6 +194,17 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 	}
 	r.setBuild(bi, scope, userHome())
 	return r
+}
+
+func (r *run) applyCallEdgesRecorded(requested bool) {
+	if !requested || r.gate.hasReason(gateTestBinary) {
+		return
+	}
+	if !r.gate.pass {
+		r.warn("OTHERLODE_CALL_EDGES_RECORDED is true, but this run does not report its call edges as recorded: " + r.gate.failures())
+		return
+	}
+	r.callEdgesRecorded = true
 }
 
 func (r *run) pollModules(now int64) {
@@ -376,7 +388,7 @@ func weight(c *classState) (bytes, elements int) {
 }
 
 func (r *run) baseBytes(skipped, deps bool) int {
-	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64, listed: true,
+	m := probeManifest{resource: r.res, payloadSequence: math.MaxInt64, countsPendingSince: math.MaxInt64, listed: true, callEdgesRecorded: true,
 		include: r.include, exclude: r.exclude}
 	m.resource.manifestConfirmed = true
 	if skipped {
@@ -661,7 +673,7 @@ func (r *run) manifestChunks() []chunk {
 }
 
 func (r *run) sendManifest(ch chunk, start int64) error {
-	m := probeManifest{resource: r.res, listed: r.listed, include: r.include, exclude: r.exclude}
+	m := probeManifest{resource: r.res, listed: r.listed, callEdgesRecorded: r.callEdgesRecorded, include: r.include, exclude: r.exclude}
 	for _, c := range ch.classes {
 		m.classes = append(m.classes, c.location())
 		m.probes = append(m.probes, locations(c)...)

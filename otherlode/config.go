@@ -20,18 +20,19 @@ const (
 )
 
 type config struct {
-	enabled          bool
-	serviceName      string
-	serviceNamespace *string
-	serviceVersion   *string
-	instanceID       string
-	environment      *string
-	exportURL        string
-	token            string
-	flushInterval    time.Duration
-	testRun          bool
-	finalFlush       bool
-	refusal          string
+	enabled           bool
+	serviceName       string
+	serviceNamespace  *string
+	serviceVersion    *string
+	instanceID        string
+	environment       *string
+	exportURL         string
+	token             string
+	flushInterval     time.Duration
+	testRun           bool
+	finalFlush        bool
+	callEdgesRecorded bool
+	refusal           string
 }
 
 func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(string)) config {
@@ -44,6 +45,7 @@ func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(
 	}
 	if testPkg == "" {
 		c.testRun = parseBool(warn, "OTHERLODE_TEST_RUN", get("OTHERLODE_TEST_RUN"), false)
+		c.callEdgesRecorded = parseBool(warn, "OTHERLODE_CALL_EDGES_RECORDED", get("OTHERLODE_CALL_EDGES_RECORDED"), false)
 	}
 	attrs := parseAttributes(warn, getenv("OTEL_RESOURCE_ATTRIBUTES"))
 	pick := func(check func(func(string), string, string) *string, sources ...[2]string) *string {

@@ -117,6 +117,7 @@ type probeManifest struct {
 	markers            []frameworkMarker
 	include, exclude   []string
 	listed             bool
+	callEdgesRecorded  bool
 	payloadSequence    int64
 	countsPendingSince int64
 }
@@ -388,6 +389,7 @@ func (m *probeManifest) marshal() []byte {
 	e.int64(17, m.payloadSequence)
 	e.int64(18, m.countsPendingSince)
 	e.bool(21, true)
+	e.bool(28, m.callEdgesRecorded)
 	return e.b
 }
 

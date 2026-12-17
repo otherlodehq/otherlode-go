@@ -115,6 +115,10 @@ type collected struct {
 // collector's ingest handler and returns once a manifest and the first
 // batches have arrived. It fails the test on any ingest answer but 202.
 func runFixture(t *testing.T, name, include string, batches int) *collected {
+	return runFixtureEnv(t, name, include, batches)
+}
+
+func runFixtureEnv(t *testing.T, name, include string, batches int, extraEnv ...string) *collected {
 	work := t.TempDir()
 	root, _ := filepath.Abs("..")
 	tool := filepath.Join(work, "otherlode-go")
@@ -134,6 +138,7 @@ func runFixture(t *testing.T, name, include string, batches int) *collected {
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, filepath.Join(app, "app"))
 	cmd.Env = []string{"OTHERLODE_EXPORT_URL=" + srv.URL, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "OTHERLODE_SERVICE_INSTANCE_ID=i-1", "OTHERLODE_ENVIRONMENT=ci"}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -775,6 +780,40 @@ func TestOutsideCallersPassTheCollectorAndTheDecoder(t *testing.T) {
 		}
 		if dec.Has(28) {
 			t.Error("the decoder reads call_edges_recorded")
+		}
+	}
+	if raws == 0 {
+		t.Fatal("no manifest body arrived")
+	}
+}
+
+func TestCallEdgesRecordedPassesTheCollectorAndTheDecoderWhenTheSettingIsOn(t *testing.T) {
+	s := runFixtureEnv(t, "outside", "example.com/outside", 1, "OTHERLODE_CALL_EDGES_RECORDED=true").sink
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.manifests) == 0 {
+		t.Fatal("no manifest arrived")
+	}
+	for _, m := range s.manifests {
+		if unknownIn(m.ProtoReflect()) {
+			t.Errorf("manifest carries fields the schema does not know")
+		}
+		if !m.GetCallEdgesRecorded() {
+			t.Error("manifest does not set call_edges_recorded")
+		}
+	}
+	raws := 0
+	for _, r := range s.raws {
+		if r.path != "/v1/otherlode/manifest" {
+			continue
+		}
+		raws++
+		dec, err := wiredec.DecodeManifest(r.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !dec.Has(28) || dec.Int(28) != 1 {
+			t.Error("the decoder does not read call_edges_recorded as true")
 		}
 	}
 	if raws == 0 {

@@ -1,10 +1,10 @@
 ---
 title: Call edges
-description: Which references between your functions the Go agent records as call edges, which it leaves out, and the warnings it prints when it can't send them.
+description: Which references between your functions the Go agent records as call edges, which it leaves out, how to mark a run's edges as recorded, and the warnings it prints.
 order: 50
 ---
 
-A function with zero hits may have zero hits only because its one caller has zero hits too. So the agent also records which functions in your code each function refers to. Otherlode joins those references into a call graph and groups never-hit functions into [unreached clusters](/docs/server/unreached-clusters).
+A function with zero hits may have zero hits only because its one caller has zero hits too. So the agent also records which functions in your code each function refers to. Otherlode joins those references into a call graph. A run that [marks its call edges as recorded](#marking-call-edges-as-recorded) also lets Otherlode call a never-hit function uncalled and group never-hit functions into [unreached clusters](/docs/server/unreached-clusters).
 
 ## What a call edge is
 
@@ -88,6 +88,52 @@ These cases get no reason:
 
 Because of these gaps, an empty list of callers does not mean nothing calls a Go function. The [unreached clusters](/docs/server/unreached-clusters) page says how Otherlode reads a Go function with no callers.
 
+## Marking call edges as recorded
+
+A function with no recorded caller reads as uncalled only if no edge is missing. A run states that it lost none by marking its call edges as recorded. The agent does not mark them unless you ask. With the default, a never-hit Go function with no callers reads "callers not recorded", and Go clusters stay one function each.
+
+You ask with a setting, read when the program starts:
+
+| Setting | Values | Default |
+|---|---|---|
+| `OTHERLODE_CALL_EDGES_RECORDED` | `true` or `false`, in any case, with spaces around them ignored. An empty value counts as `false`. Any other value prints a warning and leaves the setting `false`. | `false` |
+
+`true` asks for the mark. The agent sets it only when its build lost no edge it knows of, and prints one warning at start-up when the build lost one, as [Warnings](#warnings) shows. `false` does not stop the agent from sending its edges and reasons. It only leaves the mark off.
+
+Set it on every instance of the service. A single run in scope without the mark holds back every Go function of that scope.
+
+### What the build must have
+
+- The binary comes from `otherlode-go build`, without `-overlay`. A binary built with plain `go build -toolexec` never gets the mark.
+- Every package that imports one inside your include rules is inside them too. That includes `main`.
+- The agent wove and reported every package and type inside the rules, each with all its edges. A function with no Go body is the one exception.
+- Every `//go:linkname` directive in a woven package names a function with a probe.
+
+[Warnings](#warnings) lists the reason the agent prints for each of these.
+
+A test binary never marks its edges and prints nothing about the setting, whatever its value.
+
+### What stays missing
+
+With the mark on, a function that runs can still read as uncalled in these cases:
+
+- A method that only reflection reaches.
+- A value that code outside your include rules builds from your types, when it satisfies an interface of yours.
+- A `//go:linkname` pull from a package outside your include rules.
+- Assembly that calls into another package.
+
+Turn the setting on only if you accept these.
+
+### Check it
+
+Run the binary with the setting on:
+
+```
+OTHERLODE_CALL_EDGES_RECORDED=true ./app
+```
+
+When the agent prints no warning about `OTHERLODE_CALL_EDGES_RECORDED` at start-up, the run marks its call edges as recorded. Once every Go run in scope marks them, a never-hit Go function with no callers reads uncalled, not callers not recorded. The [unreached clusters](/docs/server/unreached-clusters) page says what else holds that back.
+
 ## Warnings
 
 When a call edge names a function that no package in the binary declares, the agent leaves the edge out and prints this once when it starts:
@@ -103,3 +149,26 @@ otherlode: warning: example.com/shop/internal/store.Store is reported without it
 ```
 
 The first warning means the agent named a function differently from its own counter, which is a bug in the agent. The second needs a type or file whose manifest entries exceed 16 MiB or 100,000 elements. In Go 1.27's standard library outside `internal/runtime`, the largest type, `go/types.Checker`, takes 7% of the byte limit, and no type or file takes more than 27% of the element limit.
+
+When `OTHERLODE_CALL_EDGES_RECORDED` is `true` and the build lost an edge, the agent leaves the mark off and prints one warning with each reason, in this order, separated by semicolons:
+
+```
+otherlode: warning: OTHERLODE_CALL_EDGES_RECORDED is true, but this run does not report its call edges as recorded: a package outside the include rules imports one inside them: example.com/shop/cmd/app
+```
+
+| Reason | What to do |
+|---|---|
+| `a package or class is skipped` | A package such as a cgo package was not woven, or a type or file over the ingest limits was not reported. Leave a package you cannot weave out of the include rules with `OTHERLODE_EXCLUDE_PACKAGES`, or leave the setting off. A package you leave out must not import one inside the rules. |
+| `a class is reported without its call edges` | A type or file is over the ingest limits with its edges. The second warning above names it. One too large even without its edges is skipped as well. |
+| `a call edge names a function the manifests do not declare` | The first warning above. It is a bug in the agent, so report it. |
+| `an initialiser reference names a function the manifests do not declare` | A bug in the agent, so report it. |
+| `a //go:linkname target names no function with a probe` | The target is a method, a variable, a function in `main`, or a function that has no probe. Point the directive at a function with a probe outside `main`, or leave the setting off. |
+| `a package outside the include rules imports one inside them` | The reason lists the packages. Add them to `OTHERLODE_INCLUDE_PACKAGES`. A list that names your `main` package means the rules leave `main` out. |
+| `the build used -overlay` | Build without `-overlay`. |
+| `the build did not run through the otherlode-go command` | Build with `otherlode-go build`. |
+
+A value other than `true` or `false` prints this and leaves the setting `false`:
+
+```
+otherlode: warning: OTHERLODE_CALL_EDGES_RECORDED must be true or false, not 'yes', so it stays false
+```

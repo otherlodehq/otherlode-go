@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0027 and ADR 0035
 ---
 
 # A run records its call edges only when nothing it knows of is missing
