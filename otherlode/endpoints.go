@@ -13,11 +13,13 @@ const (
 	echo4ModuleName = "echo-4"
 	echo5ModuleName = "echo-5"
 	chi5ModuleName  = "chi-5"
+	chi1ModuleName  = "chi-1"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
 	echo4IDBase     = 16384
 	echo5IDBase     = 24576
 	chi5IDBase      = 32768
+	chi1IDBase      = 49152
 )
 
 // httpRecord and httpSeam must match the layout of the seam types woven into
@@ -130,8 +132,12 @@ func newChi5Module(seam *rawSeam, mainPath, dirs string, index func() map[string
 	return newRawModule(chi5ModuleName, "chi", chi5IDBase, seam, mainPath, dirs, index)
 }
 
+func newChi1Module(seam *rawSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newRawModule(chi1ModuleName, "chi", chi1IDBase, seam, mainPath, dirs, index)
+}
+
 func (m *httpModule) isFramework() bool {
-	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName
+	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName || m.name == chi1ModuleName
 }
 
 func newModule(name, label string, idBase int32, want int, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {

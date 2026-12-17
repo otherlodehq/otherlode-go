@@ -35,7 +35,7 @@ func weaveOf(t *testing.T, version string, race bool, change func(dir string)) (
 	if change != nil {
 		change(dir)
 	}
-	in := input(t, dir, names, race)
+	in := inputOf(t, version, dir, names, race)
 	res, err := Weave(in)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func wovenModule(t *testing.T, v string, race bool) string {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+Path+"\n\n"+goDirective(t, v)+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+pathOf(v)+"\n\n"+goDirective(t, v)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -306,7 +306,7 @@ func TestTheWovenGlueKeepsItsRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"v5.0.0", "v5.5.0"} {
+	for _, v := range []string{"v5.0.0", "v5.5.0", "v1.5.5"} {
 		for _, race := range []bool{false, true} {
 			dir := wovenModule(t, v, race)
 			if err := os.WriteFile(filepath.Join(dir, "otherlode_glue_test.go"), scenarios, 0o644); err != nil {

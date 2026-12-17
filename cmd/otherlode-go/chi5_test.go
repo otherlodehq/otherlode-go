@@ -78,22 +78,26 @@ func chi5Copy(t *testing.T, dst, src, to, extra string) {
 	}
 }
 
-func chi5Endpoints(got []payload) map[string]*endpoint {
+func chi5Endpoints(got []payload) map[string]*endpoint { return chiEndpoints(got, "chi-5") }
+
+func chiEndpoints(got []payload, module string) map[string]*endpoint {
 	out := map[string]*endpoint{}
 	for k, e := range endpointsIn(got) {
-		if e.loc.Str(5) == "chi-5" {
+		if e.loc.Str(5) == module {
 			out[k] = e
 		}
 	}
 	return out
 }
 
-func chi5Counted(want map[string]int64) func([]payload) bool {
+func chi5Counted(want map[string]int64) func([]payload) bool { return chiCounted(want, "chi-5") }
+
+func chiCounted(want map[string]int64, module string) func([]payload) bool {
 	return func(got []payload) bool {
 		if len(disabledIn(got)) > 0 {
 			return true
 		}
-		eps := chi5Endpoints(got)
+		eps := chiEndpoints(got, module)
 		for k, n := range want {
 			if e := eps[k]; e == nil || e.hits < n {
 				return false
@@ -105,11 +109,16 @@ func chi5Counted(want map[string]int64) func([]payload) bool {
 
 func checkChi5Counts(t *testing.T, got []payload, out string) {
 	t.Helper()
+	checkChiCounts(t, got, out, "chi-5", 32768)
+}
+
+func checkChiCounts(t *testing.T, got []payload, out, module string, base int64) {
+	t.Helper()
 	if d := disabledIn(got); len(d) != 0 {
 		t.Fatalf("disabled modules %v\napp output:\n%s", d, out)
 	}
 	want := chi5Want()
-	eps := chi5Endpoints(got)
+	eps := chiEndpoints(got, module)
 	for k, n := range want {
 		e := eps[k]
 		if e == nil {
@@ -126,13 +135,13 @@ func checkChi5Counts(t *testing.T, got []payload, out string) {
 		}
 	}
 	for k, e := range endpointsIn(got) {
-		if e.loc.Str(5) != "chi-5" && e.loc.Str(5) != "net-http" {
+		if e.loc.Str(5) != module && e.loc.Str(5) != "net-http" {
 			t.Errorf("endpoint %q of module %q", k, e.loc.Str(5))
 		}
 	}
 	ids := map[int64]string{}
 	for k, e := range eps {
-		if e.loc.Uint(6) != 1 || e.loc.Uint(10) != 1 || e.loc.Int(1) < 32768+2 || e.loc.Int(1) >= 32768+8192 {
+		if e.loc.Uint(6) != 1 || e.loc.Uint(10) != 1 || e.loc.Int(1) < base+2 || e.loc.Int(1) >= base+8192 {
 			t.Errorf("endpoint %q location %v", k, e.loc)
 		}
 		if o, dup := ids[e.loc.Int(1)]; dup {
@@ -148,7 +157,12 @@ func checkChi5Counts(t *testing.T, got []payload, out string) {
 
 func checkChi5Naming(t *testing.T, got []payload) {
 	t.Helper()
-	eps := chi5Endpoints(got)
+	checkChiNaming(t, got, "chi-5", "github.com/go-chi/chi/v5")
+}
+
+func checkChiNaming(t *testing.T, got []payload, module, pkg string) {
+	t.Helper()
+	eps := chiEndpoints(got, module)
 	loc := func(k string) pbtest.Msg {
 		if e := eps[k]; e != nil {
 			return e.loc
@@ -169,7 +183,7 @@ func checkChi5Naming(t *testing.T, got []payload) {
 		"* /hg": {routesFile, "Other", ""}, "* /hgb": {routesFile, "Other", ""}, "GET /hga": {routesFile, "Hello", ""},
 		"GET /dup": {routesFile, "", ""}, "GET /hg": {routesFile, "", ""}, "GET /num/{id}": {routesFile, "", ""},
 		"GET /vm/*": {routesFile, "Other", ""}, "GET /late": {routesFile, "Hello", ""}, "GET /init": {routesFile, "Hello", ""},
-		"GET /z": {routesFile, "Hello", ""}, "GET /hx/hx/y": {routesFile, "Other", ""}, "* /hx/*": {"github.com/go-chi/chi/v5.Mux", "", ""},
+		"GET /z": {routesFile, "Hello", ""}, "GET /hx/hx/y": {routesFile, "Other", ""}, "* /hx/*": {pkg + ".Mux", "", ""},
 	}
 	if !strings.HasPrefix(runtime.Version(), "go1.27") {
 		named["* /wrapped/*"] = naming{mainFile, "", ""}
@@ -266,16 +280,21 @@ func chi5ModuleCache(t *testing.T, version string) string {
 
 func checkChi5Off(t *testing.T, got []payload, out, reason string) {
 	t.Helper()
+	checkChiOff(t, got, out, "chi-5", reason)
+}
+
+func checkChiOff(t *testing.T, got []payload, out, module, reason string) {
+	t.Helper()
 	var d []pbtest.Msg
 	for _, m := range disabledIn(got) {
-		if m.Str(1) == "chi-5" {
+		if m.Str(1) == module {
 			d = append(d, m)
 		}
 	}
 	if len(d) != 1 || d[0].Uint(4) != 5 || !strings.Contains(d[0].Str(2), reason) {
-		t.Fatalf("disabled %v, want chi-5 unmatched with %q", d, reason)
+		t.Fatalf("disabled %v, want %s unmatched with %q", d, module, reason)
 	}
-	if eps := chi5Endpoints(got); len(eps) != 0 {
+	if eps := chiEndpoints(got, module); len(eps) != 0 {
 		t.Errorf("routes were declared: %v", slices.Sorted(maps.Keys(eps)))
 	}
 	if !strings.Contains(out, "ready") {

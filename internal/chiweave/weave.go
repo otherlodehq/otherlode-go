@@ -1,4 +1,4 @@
-// Package chiweave edits the files of chi v5 that the go command hands the
+// Package chiweave edits the files of chi that the go command hands the
 // compiler, so a chi router declares and counts its routes.
 package chiweave
 
@@ -19,8 +19,17 @@ import (
 	"go.otherlode.dev/go/internal/fwweave"
 )
 
-// Path is the import path of the package this weave edits.
-const Path = "github.com/go-chi/chi/v5"
+// Path is the import path of chi v5, and Path1 is the import path of chi
+// before v5.
+const (
+	Path  = "github.com/go-chi/chi/v5"
+	Path1 = "github.com/go-chi/chi"
+)
+
+const (
+	oldSet      = "v5.0.0"
+	oldReleases = "1.5.2 to 1.5.5"
+)
 
 //go:embed golden
 var golden embed.FS
@@ -35,6 +44,8 @@ type Input struct {
 	Args  []string
 	Files []int
 	Race  bool
+	// Path is the import path being compiled, Path or Path1. Empty means Path.
+	Path string
 	// Imports reports whether the compile's import configuration lists a package.
 	Imports func(path string) bool
 	// Dir holds the files the weave writes.
@@ -190,7 +201,11 @@ func plan(in Input) (reason, set string, edited map[int]string, err error) {
 			return "chi declares " + k + " twice", "", nil, nil
 		}
 	}
-	set, reason = matchSet(srcs, decls)
+	only := ""
+	if in.Path == Path1 {
+		only = oldSet
+	}
+	set, reason = matchSet(srcs, decls, only)
 	if reason != "" {
 		return reason, "", nil, nil
 	}
@@ -250,34 +265,37 @@ func placeEdits(s shape, race bool, srcs [][]byte, decls map[string]located) (in
 	return ins, planned, ""
 }
 
-func matchSet(srcs [][]byte, decls map[string]located) (set, reason string) {
+func matchSet(srcs [][]byte, decls map[string]located, only string) (set, reason string) {
 	sets, err := golden.ReadDir("golden")
 	if err != nil {
 		return "", "otherlode-go holds no chi source"
 	}
 	best, bestMiss := "", 1<<30
 	for _, s := range sets {
-		if !s.IsDir() {
+		if !s.IsDir() || only != "" && s.Name() != only {
 			continue
 		}
-		miss, first := 0, ""
+		miss, first, name := 0, "", s.Name()
+		if only != "" {
+			name = oldReleases
+		}
 		for _, k := range read {
 			want, err := golden.ReadFile("golden/" + s.Name() + "/" + fwweave.GoldenName(k))
 			l, ok := decls[k]
 			switch {
 			case err != nil && ok:
 				if miss == 0 {
-					first = "chi declares " + k + ", which chi " + s.Name() + " does not"
+					first = "chi declares " + k + ", which otherlode-go did not read in chi " + name
 				}
 				miss++
 			case err == nil && !ok:
 				if miss == 0 {
-					first = "chi has no " + k + ", which otherlode-go read in chi " + s.Name()
+					first = "chi has no " + k + ", which otherlode-go read in chi " + name
 				}
 				miss++
 			case err == nil && !bytes.Equal(srcs[l.file][l.span[0]:l.span[1]], want):
 				if miss == 0 {
-					first = fmt.Sprintf("the body of %s in chi does not match the one otherlode-go read for chi %s", k, s.Name())
+					first = fmt.Sprintf("the body of %s in chi does not match the one otherlode-go read for chi %s", k, name)
 				}
 				miss++
 			}

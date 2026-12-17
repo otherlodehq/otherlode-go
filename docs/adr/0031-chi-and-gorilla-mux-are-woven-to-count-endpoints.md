@@ -89,3 +89,14 @@ None of these blocks the build or this record. Each gates the first release that
 - **No registrant, so no outside routes for chi or mux.**
 - **mux's lock is init work, and it moves no init.** mux already has an init task, so the linker's order is the same. It rests on spike 6. Luke may still prefer no mux module to an exception of any size.
 - **`go-chi` is covered per package, and no stamp-only `chi-1` is built.** Without a stamped `chi-1`, a service that moves from `chi/v5` back to the old path keeps `chi-5` endpoints that nothing withholds. With one, any binary that links the old path loses every chi claim for good. The coverage is server-side and can change; a `chi-1` module name, once sent, cannot.
+
+## Amended on 2026-12-17: the known limit with a real `chi-1`
+
+`chi-1` is built, and it reads v1.5.2 to v1.5.5 through the v5.0.0 set. That changes the known limit above.
+
+- **A move back to v1.5.2 to v1.5.5 keeps counting.** The server keys an endpoint by verb, template and kind, not by module, and `chi-1` declares the templates `chi-5` did. A route on both sides of the move is one endpoint, and it keeps counting.
+- **A move back to any other release, or a binary that links one, withholds every chi claim.** `chi-1` reports `HOOK_UNMATCHED`, and `goFramework` maps both modules to `chi`. That includes a `chi/v5` service whose dependency links v1.5.0, v1.5.1 or a v2 to v4 release, until the environment is deleted. This is the cost the limit above named, and this record accepts it, since it withholds claims and makes none.
+- **A stamp reason for the old path names the releases read,** "chi 1.5.2 to 1.5.5", never the v5.0.0 set it matched.
+- **Docs.** In place of the chi limit, the chi section states that one module's `HOOK_UNMATCHED` withholds both, that it lasts for the environment, and that a dependency on an unread old release is the cause to fix.
+- **Server work:** `github.com/go-chi/chi` joins `coveredMarkerPackages` for `go-chi`, covered from v0.1.0 like `/v5`. So v0.1.0 must hold `chi-1`, since the list has no version per package.
+- **Open for Luke** keeps its `go-chi` item. This amendment records what a real `chi-1` costs and does not answer it.

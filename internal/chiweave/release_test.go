@@ -27,9 +27,13 @@ func chiDir(t *testing.T, version string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(strings.TrimSpace(string(out)), "github.com", "go-chi", "chi", "v5@"+version)
+	mod, rel := Path, filepath.Join("chi", "v5@"+version)
+	if !strings.HasPrefix(version, "v5.") {
+		mod, rel = Path1, "chi@"+version
+	}
+	dir := filepath.Join(strings.TrimSpace(string(out)), "github.com", "go-chi", rel)
 	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("chi %s is not in the module cache; run: GOPROXY=https://proxy.golang.org go mod download github.com/go-chi/chi/v5@%s", version, version)
+		t.Fatalf("chi %s is not in the module cache; run: GOPROXY=https://proxy.golang.org go mod download %s@%s", version, mod, version)
 	}
 	return dir
 }
@@ -53,6 +57,22 @@ func releaseFiles(t *testing.T, version string) (dir string, names []string) {
 		names = append(names, f)
 	}
 	return dir, names
+}
+
+func pathOf(version string) string {
+	if strings.HasPrefix(version, "v5.") {
+		return Path
+	}
+	return Path1
+}
+
+func inputOf(t *testing.T, version, dir string, names []string, race bool) Input {
+	t.Helper()
+	in := input(t, dir, names, race)
+	if p := pathOf(version); p != Path {
+		in.Args[1], in.Path = p, p
+	}
+	return in
 }
 
 func input(t *testing.T, dir string, names []string, race bool) Input {
