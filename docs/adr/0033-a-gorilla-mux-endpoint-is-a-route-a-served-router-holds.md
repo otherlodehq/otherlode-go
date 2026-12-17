@@ -107,3 +107,7 @@ The verifier of the review fixes found a served route that read zero. A Fable ag
 
 - **A third permanent switch-off.** Server ADR 0090 keeps state 8 until the environment is deleted, as it keeps states 6 and 7.
 - **Whether state 7 could give way to this check.** A matcher after a sub-router breaks counting only when the matcher fails after the sub-router matched. A check at the request, like this one, could replace the walk's refusal.
+
+## Amended on 2026-12-17: Luke accepted the open items
+
+Luke accepted every item this record leaves open for him, as written. The record stands unchanged, and nothing open for Luke here gates the first release any longer.

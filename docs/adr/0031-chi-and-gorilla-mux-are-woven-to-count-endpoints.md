@@ -116,3 +116,7 @@ The independent review of the mux build led to these changes. A Fable agent deci
 
 - **Spin with a non-blocking send before a blocking one.** Rejected: the hand-over stays once a taker parks, it burns CPU, and it measured 16.3 µs at 10000 tries.
 - **No lock for a router whose every identity already has a slot.** Rejected: it reads the table and the identity map with no ordering, and mux has no atomics.
+
+## Amended on 2026-12-17: Luke accepted the open items
+
+Luke accepted every item this record leaves open for him, as written. The record stands unchanged, and nothing open for Luke here gates the first release any longer.

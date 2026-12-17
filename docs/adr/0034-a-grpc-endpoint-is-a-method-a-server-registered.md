@@ -80,3 +80,7 @@ None of these blocks the build. Each gates the first release that holds the modu
 - **Declared at registration,** so a server that never serves publishes endpoints.
 - **The slot mechanism.**
 - **The join by class only, and the `pb` package as registrant.** Both shape the outside judgement.
+
+## Amended on 2026-12-17: Luke accepted the open items
+
+Luke accepted every item this record leaves open for him, as written. The record stands unchanged, and nothing open for Luke here gates the first release any longer.
