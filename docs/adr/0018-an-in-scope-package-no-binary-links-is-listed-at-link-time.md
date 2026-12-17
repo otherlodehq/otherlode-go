@@ -1,5 +1,5 @@
 ---
-status: accepted, amends ADR 0003 and ADR 0005
+status: accepted, amends ADR 0003 and ADR 0005, amended by ADR 0036
 ---
 
 # An in-scope package no binary links is listed at link time
