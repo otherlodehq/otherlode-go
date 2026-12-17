@@ -26,6 +26,7 @@ import (
 	"go.otherlode.dev/go/internal/ginweave"
 	"go.otherlode.dev/go/internal/httpweave"
 	"go.otherlode.dev/go/internal/manifest"
+	"go.otherlode.dev/go/internal/muxweave"
 	"go.otherlode.dev/go/internal/weave"
 )
 
@@ -173,6 +174,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	echo5Pkg := path == echo5weave.Path && !variant && c.pkg == path
 	chi5Pkg := path == chiweave.Path && !variant && c.pkg == path
 	chi1Pkg := path == chiweave.Path1 && !variant && c.pkg == path
+	muxPkg := path == muxweave.Path && !variant && c.pkg == path
 	r := loadRules()
 	if len(r.include) == 0 {
 		return nil, errors.New(noRulesMessage())
@@ -181,7 +183,7 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 	testMain := isTestMain(c, args, variant)
 	isMain := c.pkg == "main" && !variant && !testMain
 	woven := !testMain && r.matchPackage(path, external)
-	if (ginPkg || echoPkg || echo5Pkg || chi5Pkg || chi1Pkg) && !woven {
+	if (ginPkg || echoPkg || echo5Pkg || chi5Pkg || chi1Pkg || muxPkg) && !woven {
 		dir := filepath.Join(filepath.Dir(c.out), "otherlode")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
@@ -193,6 +195,8 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 			args, err = weaveEcho4(c, args, dir)
 		case echo5Pkg:
 			args, err = weaveEcho5(c, args, dir)
+		case muxPkg:
+			args, err = weaveMux(c, args, dir)
 		default:
 			args, err = weaveChi(c, args, dir, path)
 		}
@@ -229,6 +233,11 @@ func compileArgs(toolPath string, raw []string) ([]string, error) {
 		}
 		if chi5Pkg || chi1Pkg {
 			if args, err = stampChi(args, dir, path, "chi is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
+				return nil, err
+			}
+		}
+		if muxPkg {
+			if args, err = stampMux(args, dir, "gorilla/mux is inside the include rules, which weave its source, so its routes are not counted"); err != nil {
 				return nil, err
 			}
 		}
@@ -317,6 +326,26 @@ func weaveChi(c compileCfg, args []string, dir, path string) ([]string, error) {
 		Args: args, Files: c.files, Race: c.race, Dir: dir, Path: path,
 		Imports: func(p string) bool { _, ok := files[p]; return ok },
 	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func weaveMux(c compileCfg, args []string, dir string) ([]string, error) {
+	files, _ := readImportcfg(c.importcfg)
+	res, err := muxweave.Weave(muxweave.Input{
+		Args: args, Files: c.files, Race: c.race, Dir: dir,
+		Imports: func(p string) bool { _, ok := files[p]; return ok },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Args, nil
+}
+
+func stampMux(args []string, dir, reason string) ([]string, error) {
+	res, err := muxweave.Stamp(muxweave.Input{Args: args, Dir: dir}, reason)
 	if err != nil {
 		return nil, err
 	}

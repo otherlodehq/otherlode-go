@@ -1,0 +1,1 @@
+MatcherFunc func(*http.Request, *RouteMatch) bool

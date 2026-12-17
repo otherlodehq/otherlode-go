@@ -1,0 +1,17 @@
+package mux
+
+import "net/http"
+
+//go:norace
+func otherlodeCount(t *Route, req *http.Request) {
+	if t == nil {
+		return
+	}
+	if s := t.otherlodeStrict; s == 0 || (len(req.URL.Path) > 0 && req.URL.Path[len(req.URL.Path)-1] == '/') == (s == 2) {
+		otherlodeHits[t.otherlodeSlot]++
+	}
+}
+
+//go:norace
+//go:nosplit
+func otherlodeStale(r *Router) bool { return r.otherlodeGen != otherlodeGen }

@@ -114,6 +114,18 @@ func TestFrameworkCanary(t *testing.T) {
 					checkChi5Naming(t, got)
 				}
 			}},
+		{"gorilla-mux", "github.com/gorilla/mux", "OTHERLODE_CANARY_MUX", "", muxReleases,
+			func(t *testing.T, v string) string { return muxDir(t, v, "main.go") },
+			func(t *testing.T, dir string, flags ...string) string {
+				return buildEchoRule(t, toolBin, dir, muxRule, flags...)
+			},
+			func(string) func([]payload) bool { return muxCounted(muxWant()) },
+			func(t *testing.T, _ string, got []payload, out string) {
+				checkMuxCounts(t, got, out)
+				if !t.Failed() {
+					checkMuxNaming(t, got)
+				}
+			}},
 	}
 	for _, m := range mods {
 		t.Run(m.name, func(t *testing.T) {

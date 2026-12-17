@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -151,4 +152,94 @@ func TestCanaryCacheKeyCoversTheToolBinary(t *testing.T) {
 	if err != nil || c == a {
 		t.Fatalf("rules not in the line: %q %q", a, c)
 	}
+}
+
+var inittraceLine = regexp.MustCompile(`(?m)^init (\S+) @`)
+
+func inittraceOrder(out string) []string {
+	var pkgs []string
+	for _, m := range inittraceLine.FindAllStringSubmatch(out, -1) {
+		pkgs = append(pkgs, m[1])
+	}
+	return pkgs
+}
+
+func TestCanaryMuxLeavesTheInitOrderOfTheApplication(t *testing.T) {
+	dir := fixture(t, "muxorder")
+	rule := "OTHERLODE_INCLUDE_PACKAGES=example.com/muxorder,a.example/one,b.example/two,github.com/aaa/pre,github.com/zzz/post,github.com/gorilla/zz,go.a/x,go.z/x"
+	asm := "-gcflags=github.com/gorilla/mux=-S"
+	wovenTask := muxInitTask(t, buildWith(t, dir, []string{rule}, "build", asm, "-o", "woven", "."))
+	out, err := runIn(dir, goEnv(), "go", "build", asm, "-o", "plain", ".")
+	if err != nil {
+		t.Fatalf("plain build: %v\n%s", err, out)
+	}
+	plainTask := muxInitTask(t, out)
+	if wovenTask.size != 16 || plainTask.size != 8 || len(plainTask.rels) == 0 || !slices.Equal(wovenTask.rels, plainTask.rels) {
+		t.Fatalf("mux init task\nwoven: %+v\nplain: %+v", wovenTask, plainTask)
+	}
+	run := func(bin string) (string, []string) {
+		cmd := exec.Command("./" + bin)
+		cmd.Dir, cmd.Env = dir, append(goEnv(), "OTHERLODE_ENABLED=false", "GODEBUG=inittrace=1")
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err, stderr.String())
+		}
+		return stdout.String(), inittraceOrder(stderr.String())
+	}
+	wOut, wTrace := run("woven")
+	pOut, pTrace := run("plain")
+	if w, p := initLines(wOut), initLines(pOut); !slices.Equal(w, p) || len(w) != 8 {
+		t.Fatalf("init order\nwoven: %q\nplain: %q", w, p)
+	}
+	own := func(p string) bool { return strings.HasPrefix(p, "go.otherlode.dev/") || p == "github.com/gorilla/mux" }
+	var extra, kept []string
+	for _, p := range wTrace {
+		if own(p) {
+			extra = append(extra, p)
+		} else {
+			kept = append(kept, p)
+		}
+	}
+	var plainKept []string
+	for _, p := range pTrace {
+		if !own(p) {
+			plainKept = append(plainKept, p)
+		}
+	}
+	if !slices.Equal(kept, plainKept) {
+		t.Fatalf("inittrace order\nwoven: %q\nplain: %q", kept, plainKept)
+	}
+	if want := []string{"github.com/gorilla/mux", "go.otherlode.dev/go/otherlode"}; !slices.Equal(extra, want) {
+		t.Fatalf("init lines only the woven build has: %q, want %q", extra, want)
+	}
+	if slices.Contains(pTrace, "github.com/gorilla/mux") {
+		t.Fatalf("plain inittrace has mux: %q", pTrace)
+	}
+}
+
+type initTask struct {
+	size int
+	rels []string
+}
+
+var muxTaskHeader = regexp.MustCompile(`(?m)^github\.com/gorilla/mux\.\.inittask S[A-Z]+ size=(\d+)`)
+
+func muxInitTask(t *testing.T, asm string) initTask {
+	t.Helper()
+	m := muxTaskHeader.FindStringSubmatchIndex(asm)
+	if m == nil {
+		t.Fatalf("no mux init task in the compiler's output:\n%.2000s", asm)
+	}
+	var task initTask
+	task.size, _ = strconv.Atoi(asm[m[2]:m[3]])
+	for _, l := range strings.Split(asm[m[1]:], "\n")[1:] {
+		if !strings.HasPrefix(l, "\t") {
+			break
+		}
+		if f := strings.Fields(l); len(f) > 0 && f[0] == "rel" && strings.Contains(l, "t=R_INITORDER") {
+			task.rels = append(task.rels, strings.Join(f[1:], " "))
+		}
+	}
+	return task
 }

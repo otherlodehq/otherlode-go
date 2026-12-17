@@ -1,0 +1,3 @@
+matcher interface {
+	Match(*http.Request, *RouteMatch) bool
+}

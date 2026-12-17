@@ -21,6 +21,10 @@ on:
         description: 'chi v5 release to test instead of the newest, such as v5.5.0'
         required: false
         default: ''
+      mux:
+        description: 'gorilla/mux release to test instead of the newest, such as v1.8.1'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -49,6 +53,7 @@ jobs:
           OTHERLODE_CANARY_ECHO4: ${{ inputs.echo4 }}
           OTHERLODE_CANARY_ECHO5: ${{ inputs.echo5 }}
           OTHERLODE_CANARY_CHI5: ${{ inputs.chi5 }}
+          OTHERLODE_CANARY_MUX: ${{ inputs.mux }}
         shell: bash
         run: go test ./cmd/otherlode-go -run '^TestFrameworkCanary$' -count=1 -v -timeout 30m 2>&1 | tee canary.log
       - name: Warn about a newer major release

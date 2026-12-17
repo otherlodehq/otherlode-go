@@ -1,0 +1,866 @@
+package mux
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+func reset() {
+	otherlodeTab = otherlodeTable{}
+	otherlodeHits = [otherlodeSlots]uint64{}
+	otherlodeIdent = nil
+}
+
+func ok(w http.ResponseWriter, r *http.Request) {}
+
+func other(w http.ResponseWriter, r *http.Request) {}
+
+func send(h http.Handler, m, p string) int {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(m, p, nil))
+	return rec.Code
+}
+
+func recordsOf() []otherlodeRecord {
+	recs, _, _ := otherlodeTab.read(0)
+	return recs
+}
+
+func hitsOf(t *testing.T, verb, route string) uint64 {
+	t.Helper()
+	for _, r := range recordsOf() {
+		if r.verb == verb && r.route == route {
+			return otherlodeHits[r.slot]
+		}
+	}
+	t.Fatalf("no route %s %s in %+v", verb, route, recordsOf())
+	return 0
+}
+
+func declared(verb, route string) bool {
+	for _, r := range recordsOf() {
+		if r.verb == verb && r.route == route {
+			return true
+		}
+	}
+	return false
+}
+
+func stateOf() (int, string) {
+	_, st, d := otherlodeTab.read(0)
+	return st, d
+}
+
+func wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) })
+}
+
+func TestRoutesAddedAfterTheFirstRequestAreDeclaredAndCounted(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok).Methods("GET")
+	send(r, "GET", "/a")
+	r.HandleFunc("/b", ok).Methods("GET")
+	late := r.NewRoute().Path("/c")
+	send(r, "GET", "/b")
+	late.Methods("POST").HandlerFunc(ok)
+	send(r, "POST", "/c")
+	send(r, "POST", "/c")
+	if hitsOf(t, "GET", "/a") != 1 || hitsOf(t, "GET", "/b") != 1 || hitsOf(t, "POST", "/c") != 2 || otherlodeHits[0] != 0 {
+		t.Errorf("hits %v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+}
+
+func TestARouteKeepsItsIdentityWhenMethodsOrPathChangeAfterDeclaration(t *testing.T) {
+	reset()
+	r := NewRouter()
+	rt := r.HandleFunc("/a", ok).Methods("GET")
+	send(r, "GET", "/a")
+	n := len(recordsOf())
+	rt.Path("/b")
+	send(r, "GET", "/a/b")
+	rt.Methods("GET")
+	rt.Methods("POST")
+	send(r, "GET", "/a/b")
+	if len(recordsOf()) != n || !declared("GET", "/a") || hitsOf(t, "GET", "/a") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+	if st, _ := stateOf(); st != 0 {
+		t.Errorf("state %d", st)
+	}
+}
+
+func TestARouteWithoutAHandlerIsDeclaredWhenItGetsOne(t *testing.T) {
+	reset()
+	r := NewRouter()
+	rt := r.Path("/late").Methods("GET")
+	send(r, "GET", "/late")
+	if declared("GET", "/late") || otherlodeHits[1] != 1 || otherlodeHits[0] != 0 {
+		t.Fatalf("records %+v, slot 1 %d", recordsOf(), otherlodeHits[1])
+	}
+	rt.HandlerFunc(ok)
+	send(r, "GET", "/late")
+	if hitsOf(t, "GET", "/late") != 1 || otherlodeHits[1] != 1 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestRoutesWithNothingToDeclareCountInSlotOne(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Path("/nil").Methods("GET")
+	r.HandleFunc("/build", ok).BuildOnly()
+	r.HandleFunc("/err", ok).Name("a").Name("b")
+	r.Handle("/router", NewRouter())
+	r.HandleFunc("/empty", ok).Methods("GET").Methods("POST")
+	r.HandleFunc("/none", ok).Methods()
+	r.Handle("/ok", http.HandlerFunc(ok))
+	for _, p := range []string{"/nil", "/router", "/empty", "/none", "/build", "/err"} {
+		send(r, "GET", p)
+		send(r, "POST", p)
+	}
+	send(r, "GET", "/ok")
+	if len(recordsOf()) != 1 || !declared("*", "/ok") || otherlodeHits[0] != 0 || otherlodeHits[1] != 3 {
+		t.Errorf("records %+v, slot 0 %d, slot 1 %d", recordsOf(), otherlodeHits[0], otherlodeHits[1])
+	}
+}
+
+func TestAHandlerWithASubrouterSwitchesTheTableOffAtTheFirstWalkAndAtAReWalk(t *testing.T) {
+	reset()
+	r := NewRouter()
+	rt := r.PathPrefix("/api/{v:[0-9]+}").Handler(http.HandlerFunc(ok))
+	rt.Subrouter().HandleFunc("/x", other)
+	send(r, "GET", "/api/1/x")
+	if st, d := stateOf(); st != 6 || d != "/api/{v}/*" {
+		t.Errorf("first walk: state %d %q", st, d)
+	}
+
+	reset()
+	r = NewRouter()
+	rt = r.PathPrefix("/api")
+	rt.Subrouter().HandleFunc("/x", other)
+	r.HandleFunc("/y", ok)
+	send(r, "GET", "/y")
+	if st, _ := stateOf(); st != 0 {
+		t.Fatalf("state %d before the handler", st)
+	}
+	rt.Handler(http.HandlerFunc(ok))
+	send(r, "GET", "/y")
+	if st, d := stateOf(); st != 6 || d != "/api/*" {
+		t.Errorf("re-walk: state %d %q", st, d)
+	}
+}
+
+func TestASubrouterCreatedAfterAWalkOnARouteWithAHandlerSwitchesTheTableOff(t *testing.T) {
+	reset()
+	r := NewRouter()
+	rt := r.HandleFunc("/p", ok)
+	send(r, "GET", "/p")
+	rt.Subrouter()
+	send(r, "GET", "/p")
+	if st, d := stateOf(); st != 6 || d != "/p" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestAMatcherAfterTheSubrouterSwitchesTheTableOffAtTheFirstWalkAndAtAReWalk(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.PathPrefix("/p").Subrouter().HandleFunc("/x", ok)
+	r.PathPrefix("/q").Subrouter().HandleFunc("/y", ok)
+	r.PathPrefix("/q").Subrouter()
+	send(r, "GET", "/p/x")
+	if st, _ := stateOf(); st != 0 {
+		t.Fatalf("state %d", st)
+	}
+
+	reset()
+	r = NewRouter()
+	rt := r.PathPrefix("/m")
+	rt.Subrouter().HandleFunc("/x", ok)
+	rt.Methods("GET")
+	send(r, "GET", "/m/x")
+	if st, d := stateOf(); st != 7 || d != "/m/*" {
+		t.Errorf("first walk: state %d %q", st, d)
+	}
+
+	reset()
+	r = NewRouter()
+	rt = r.PathPrefix("/n")
+	rt.Subrouter().HandleFunc("/x", ok)
+	send(r, "GET", "/n/x")
+	if st, _ := stateOf(); st != 0 || hitsOf(t, "*", "/n/x") != 1 {
+		t.Fatalf("state %d before the matcher", st)
+	}
+	rt.Methods("GET")
+	send(r, "GET", "/n/x")
+	if st, d := stateOf(); st != 7 || d != "/n/*" {
+		t.Errorf("re-walk: state %d %q", st, d)
+	}
+}
+
+func TestASecondSubrouterOnOneRouteIsAMatcherAfterTheFirst(t *testing.T) {
+	reset()
+	r := NewRouter()
+	rt := r.PathPrefix("/s")
+	rt.Subrouter().HandleFunc("/x", ok)
+	rt.Subrouter()
+	send(r, "GET", "/s/x")
+	if st, d := stateOf(); st != 7 || d != "/s/*" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestAShapeDeepInANestedSubrouterIsFound(t *testing.T) {
+	reset()
+	r := NewRouter()
+	a := r.PathPrefix("/a").Subrouter()
+	b := a.PathPrefix("/b").Subrouter()
+	b.HandleFunc("/c", ok).Subrouter()
+	send(r, "GET", "/a/b/c")
+	if st, d := stateOf(); st != 6 || d != "/a/b/c" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestAShapeInARouteThatCannotMatchStillSwitchesTheTableOff(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/b", ok).BuildOnly().Subrouter()
+	send(r, "GET", "/b")
+	if st, _ := stateOf(); st != 6 {
+		t.Errorf("state %d", st)
+	}
+}
+
+func TestConcurrentFirstRequestsIntoARouterNoWalkReachedAllCount(t *testing.T) {
+	for iter := 0; iter < 40; iter++ {
+		reset()
+		sub := NewRouter()
+		for i := 0; i < 3000; i++ {
+			sub.HandleFunc(fmt.Sprintf("/r%d", i), ok).Methods("GET")
+		}
+		inner := NewRouter()
+		deep := inner.PathPrefix("/deep").Subrouter()
+		for g := 0; g < 16; g++ {
+			deep.HandleFunc(fmt.Sprintf("/x%d", g), ok)
+		}
+		r := NewRouter()
+		r.PathPrefix("/api/").Handler(http.StripPrefix("/api", sub))
+		r.PathPrefix("/wrap/").Handler(http.StripPrefix("/wrap", wrap(inner)))
+		r.HandleFunc("/home", ok)
+		send(r, "GET", "/home")
+		var wg sync.WaitGroup
+		for g := 0; g < 16; g++ {
+			g := g
+			wg.Add(2)
+			go func() { defer wg.Done(); send(r, "GET", fmt.Sprintf("/api/r%d", 2900+g)) }()
+			go func() { defer wg.Done(); send(r, "GET", fmt.Sprintf("/wrap/deep/x%d", g)) }()
+		}
+		wg.Wait()
+		if otherlodeHits[0] != 0 {
+			t.Fatalf("run %d: slot 0 has %d hits", iter, otherlodeHits[0])
+		}
+		for g := 0; g < 16; g++ {
+			if n := hitsOf(t, "GET", fmt.Sprintf("/r%d", 2900+g)); n != 1 {
+				t.Fatalf("run %d: GET /r%d has %d hits, want 1", iter, 2900+g, n)
+			}
+			if n := hitsOf(t, "*", fmt.Sprintf("/deep/x%d", g)); n != 1 {
+				t.Fatalf("run %d: * /deep/x%d has %d hits, want 1", iter, g, n)
+			}
+		}
+	}
+}
+
+func TestAMiddlewareOrMatcherThatBuildsAndServesARouterDoesNotHang(t *testing.T) {
+	reset()
+	done := make(chan bool)
+	go func() {
+		inner := func() {
+			m := NewRouter()
+			m.HandleFunc("/healthz", ok)
+			m.Use(func(next http.Handler) http.Handler { return next })
+			send(m, "GET", "/healthz")
+		}
+		r := NewRouter()
+		r.Use(func(next http.Handler) http.Handler {
+			inner()
+			return next
+		})
+		r.HandleFunc("/", ok)
+		r.MatcherFunc(func(*http.Request, *RouteMatch) bool {
+			inner()
+			return false
+		}).HandlerFunc(other)
+		r.HandleFunc("/after", ok)
+		send(r, "GET", "/")
+		send(r, "GET", "/after")
+		done <- true
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("serving did not return")
+	}
+	if hitsOf(t, "*", "/") != 1 || hitsOf(t, "*", "/after") != 1 || hitsOf(t, "*", "/healthz") < 1 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestARegistrationFromAnotherGoroutineWhileARouterServesDoesNotHang(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok)
+	done := make(chan bool)
+	go func() {
+		var wg sync.WaitGroup
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 200; i++ {
+					NewRouter().HandleFunc("/x", ok)
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 800; i++ {
+				send(r, "GET", "/a")
+			}
+		}()
+		wg.Wait()
+		done <- true
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("registration and serving did not finish")
+	}
+	if hitsOf(t, "*", "/a") != 800 || otherlodeHits[0] != 0 {
+		t.Errorf("hits %d, slot 0 %d", hitsOf(t, "*", "/a"), otherlodeHits[0])
+	}
+}
+
+func TestARouterReachedTwoWaysIsHandledInEveryOrder(t *testing.T) {
+	for order := 0; order < 3; order++ {
+		reset()
+		root := NewRouter()
+		sub := root.PathPrefix("/api").Subrouter()
+		sub.HandleFunc("/x", ok).Methods("GET")
+		root.PathPrefix("/mounted/").Handler(http.StripPrefix("/mounted", sub))
+		switch order {
+		case 0:
+			send(root, "GET", "/api/x")
+			send(sub, "GET", "/api/x")
+			send(root, "GET", "/mounted/api/x")
+		case 1:
+			send(sub, "GET", "/api/x")
+			send(root, "GET", "/api/x")
+			send(root, "GET", "/mounted/api/x")
+		default:
+			send(root, "GET", "/mounted/api/x")
+			send(sub, "GET", "/api/x")
+			send(root, "GET", "/api/x")
+		}
+		if st, d := stateOf(); st != 0 {
+			t.Fatalf("order %d: state %d %q", order, st, d)
+		}
+		if n := hitsOf(t, "GET", "/api/x"); n != 3 || otherlodeHits[0] != 0 {
+			t.Errorf("order %d: %d hits, slot 0 %d, records %+v", order, n, otherlodeHits[0], recordsOf())
+		}
+	}
+}
+
+func TestExactDuplicatesShareASlot(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/dup", ok).Methods("GET")
+	r.HandleFunc("/dup/", other).Methods("GET")
+	r.HandleFunc("/dup", other).Methods("GET").Queries("a", "b")
+	send(r, "GET", "/dup")
+	send(r, "GET", "/dup/")
+	send(r, "GET", "/dup?a=b")
+	n := 0
+	for _, rec := range recordsOf() {
+		if rec.verb == "GET" && rec.route == "/dup" {
+			n++
+		}
+	}
+	if hitsOf(t, "GET", "/dup") != 3 || n != 2 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestTheVerbAndTemplateRules(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/one", ok).Methods("get")
+	r.HandleFunc("/any", ok)
+	r.HandleFunc("/gh", ok).Methods("GET", "HEAD")
+	r.HandleFunc("/hg", ok).Methods("HEAD", "GET")
+	r.HandleFunc("/head", ok).Methods("HEAD")
+	r.HandleFunc("/two", ok).Methods("GET", "POST")
+	r.HandleFunc("/three", ok).Methods("GET", "HEAD", "POST")
+	r.HandleFunc("/both", ok).Methods("GET", "POST").Methods("POST", "PUT")
+	r.HandleFunc("/dupe", ok).Methods("GET", "GET")
+	r.HandleFunc("/user/{id:[0-9]+}/", ok).Methods("GET")
+	r.HandleFunc("/re/{a:[a-z]{3}}/{b}", ok).Methods("GET")
+	r.PathPrefix("/static/").Handler(http.HandlerFunc(ok))
+	r.PathPrefix("/files").Methods("GET").Handler(http.HandlerFunc(ok))
+	r.PathPrefix("/").Methods("PUT").Handler(http.HandlerFunc(ok))
+	r.Host("example.com").Methods("DELETE").HandlerFunc(ok)
+	r.Host("{sub}.example.com").Path("/h").Methods("GET").HandlerFunc(ok)
+	r.Methods("PATCH").HandlerFunc(ok)
+	r.Path("/q").Queries("k", "v").Headers("X", "y").Schemes("http").MatcherFunc(func(*http.Request, *RouteMatch) bool { return true }).Methods("OPTIONS").HandlerFunc(ok)
+	send(r, "GET", "/one")
+	want := map[string]string{
+		"GET /one": "GET /one", "* /any": "/any", "GET /gh": "GET /gh", "GET /hg": "GET /hg", "HEAD /head": "HEAD /head",
+		"* /two": "/two", "* /three": "/three", "POST /both": "POST /both", "GET /dupe": "GET /dupe", "GET /user/{id}": "GET /user/{id:[0-9]+}/",
+		"GET /re/{a}/{b}": "GET /re/{a:[a-z]{3}}/{b}", "* /static/*": "/static/", "GET /files/*": "GET /files", "PUT /*": "PUT /",
+		"DELETE /*": "DELETE example.com", "GET /h": "GET {sub}.example.com/h", "PATCH /*": "PATCH /*", "OPTIONS /q": "OPTIONS /q",
+	}
+	got := map[string]string{}
+	for _, rec := range recordsOf() {
+		got[rec.verb+" "+rec.route] = rec.pattern
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%q: verbatim %q, want %q", k, got[k], v)
+		}
+	}
+	for k := range got {
+		if _, ok := want[k]; !ok {
+			t.Errorf("unexpected endpoint %q", k)
+		}
+	}
+}
+
+func TestAnEmptyIntersectionOfMethodsDeclaresNothing(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/e", ok).Methods("GET").Methods("POST")
+	send(r, "GET", "/e")
+	if len(recordsOf()) != 0 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestAStrictSlashRedirectCountsNothingUnlessTheRouteUsesTheEncodedPath(t *testing.T) {
+	for _, encoded := range []bool{false, true} {
+		reset()
+		r := NewRouter().StrictSlash(true)
+		if encoded {
+			r.UseEncodedPath()
+		}
+		r.HandleFunc("/a/", ok).Methods("GET")
+		r.HandleFunc("/b", ok).Methods("GET")
+		codes := []int{send(r, "GET", "/a"), send(r, "GET", "/a/"), send(r, "GET", "/b/"), send(r, "GET", "/b")}
+		if codes[0] != 301 || codes[1] != 200 || codes[2] != 301 || codes[3] != 200 {
+			t.Fatalf("codes %v", codes)
+		}
+		want := uint64(1)
+		if encoded {
+			want = 2
+		}
+		if hitsOf(t, "GET", "/a") != want || hitsOf(t, "GET", "/b") != want || otherlodeHits[0] != 0 || otherlodeHits[1] != 0 {
+			t.Errorf("encoded %t: records %+v, slot 1 %d", encoded, recordsOf(), otherlodeHits[1])
+		}
+	}
+}
+
+func TestANestedAndAHandlerRouterCountOnlyTheirOwnRoutes(t *testing.T) {
+	reset()
+	r := NewRouter()
+	api := r.PathPrefix("/api").Subrouter()
+	api.HandleFunc("/items", ok).Methods("GET")
+	api.NotFoundHandler = http.HandlerFunc(other)
+	inner := NewRouter()
+	inner.HandleFunc("/in", ok).Methods("GET")
+	r.PathPrefix("/mount").Handler(http.StripPrefix("/mount", inner))
+	r.Handle("/direct/", inner)
+	send(r, "GET", "/api/items")
+	send(r, "GET", "/api/zzz")
+	send(r, "POST", "/api/items")
+	send(r, "GET", "/mount/in")
+	if hitsOf(t, "GET", "/api/items") != 1 || hitsOf(t, "GET", "/in") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+}
+
+func TestTheReadReturnsAtOnceWithoutTheLock(t *testing.T) {
+	saved := otherlodeLock
+	otherlodeLock = nil
+	defer func() { otherlodeLock = saved }()
+	done := make(chan int, 1)
+	go func() {
+		recs, state, detail := otherlodeSeamVar.read(0)
+		done <- len(recs) + state + len(detail)
+	}()
+	select {
+	case n := <-done:
+		if n != 0 {
+			t.Fatalf("read returned %d", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("read blocked on a nil lock")
+	}
+}
+
+func TestTheReadTakesTheLockWhenItIsSet(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok)
+	send(r, "GET", "/a")
+	recs, _, _ := otherlodeSeamVar.read(0)
+	if len(recs) != 1 {
+		t.Fatalf("records %+v", recs)
+	}
+	otherlodeTake()
+	got := make(chan bool, 1)
+	go func() { otherlodeSeamVar.read(0); got <- true }()
+	select {
+	case <-got:
+		t.Fatal("read ran while the lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	otherlodeRelease()
+	<-got
+}
+
+func TestTheLockIsFreeWhileMuxRunsApplicationCode(t *testing.T) {
+	reset()
+	r := NewRouter()
+	free := false
+	r.MatcherFunc(func(*http.Request, *RouteMatch) bool {
+		select {
+		case otherlodeLock <- struct{}{}:
+			<-otherlodeLock
+			free = true
+		default:
+		}
+		return true
+	}).HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case otherlodeLock <- struct{}{}:
+			<-otherlodeLock
+		default:
+			free = false
+		}
+	})
+	send(r, "GET", "/x")
+	if !free {
+		t.Error("the lock was held while application code ran")
+	}
+}
+
+func TestTheSamePathOnTwoHostsIsOneRoute(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Host("a.example.com").Path("/h").Methods("GET").HandlerFunc(ok)
+	r.Host("b.example.com").Path("/h").Methods("GET").HandlerFunc(ok)
+	send(r, "GET", "http://a.example.com/h")
+	send(r, "GET", "http://b.example.com/h")
+	send(r, "GET", "http://b.example.com/h")
+	n := 0
+	for _, rec := range recordsOf() {
+		if rec.verb == "GET" && rec.route == "/h" {
+			n++
+		}
+	}
+	if n != 1 || hitsOf(t, "GET", "/h") != 3 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestARequestThatMiddlewareAnswersStillCounts(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(418) })
+	})
+	r.HandleFunc("/a", ok).Methods("GET")
+	if code := send(r, "GET", "/a"); code != 418 || hitsOf(t, "GET", "/a") != 1 {
+		t.Errorf("code %d, records %+v", code, recordsOf())
+	}
+}
+
+func TestAStrictSlashRouteAtTheRootTreatsAnEmptyPathAsNoSlash(t *testing.T) {
+	reset()
+	r := NewRouter().StrictSlash(true).SkipClean(true)
+	r.HandleFunc("/", ok).Methods("GET")
+	req := httptest.NewRequest("GET", "/", nil)
+	req.URL.Path = ""
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	send(r, "GET", "/")
+	if hitsOf(t, "GET", "/") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("code %d, records %+v", rec.Code, recordsOf())
+	}
+}
+
+func TestAParentStrictSlashRedirectCountsIntoTheInnerRoute(t *testing.T) {
+	reset()
+	r := NewRouter().StrictSlash(true)
+	sub := r.Path("/a").Subrouter()
+	sub.HandleFunc("/", ok).Methods("GET")
+	codes := []int{send(r, "GET", "/a/"), send(r, "GET", "/a")}
+	if codes[0] != 301 || codes[1] != 301 || hitsOf(t, "GET", "/a") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("codes %v, records %+v", codes, recordsOf())
+	}
+}
+
+func TestARegistrationOnARouterNoWalkReachedLeavesAWalkedRouterAlone(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok).Methods("GET")
+	send(r, "GET", "/a")
+	spare := NewRouter()
+	hidden := spare.HandleFunc("/hidden", ok).Methods("GET")
+	r.routes = append(r.routes, hidden)
+	for i := 0; i < 3; i++ {
+		p := NewRouter()
+		p.HandleFunc(fmt.Sprintf("/p%d", i), ok).Methods("GET")
+		send(p, "GET", fmt.Sprintf("/p%d", i))
+	}
+	send(r, "GET", "/a")
+	if declared("GET", "/hidden") || !declared("GET", "/p2") {
+		t.Fatalf("records %+v", recordsOf())
+	}
+	r.HandleFunc("/b", ok).Methods("GET")
+	send(r, "GET", "/hidden")
+	if hitsOf(t, "GET", "/hidden") != 1 || hitsOf(t, "GET", "/a") != 2 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+}
+
+func TestChangesAfterAWalkAreSeen(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok).Methods("GET")
+	nested := NewRouter()
+	nested.HandleFunc("/n/x", ok).Methods("GET")
+	r.PathPrefix("/n/").Handler(nested)
+	send(r, "GET", "/a")
+	send(r, "GET", "/n/x")
+	parent := r.PathPrefix("/s")
+	sub := parent.Subrouter()
+	send(r, "GET", "/a")
+	sub.HandleFunc("/x", ok).Methods("GET")
+	nested.HandleFunc("/n/y", ok).Methods("GET")
+	rt := r.NewRoute().Path("/late").Methods("GET")
+	send(r, "GET", "/a")
+	rt.HandlerFunc(ok)
+	for _, p := range []string{"/s/x", "/n/y", "/late"} {
+		send(r, "GET", p)
+	}
+	if hitsOf(t, "GET", "/s/x") != 1 || hitsOf(t, "GET", "/n/y") != 1 || hitsOf(t, "GET", "/late") != 1 || hitsOf(t, "GET", "/n/x") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+	parent.Methods("GET")
+	send(r, "GET", "/a")
+	if st, d := stateOf(); st != 7 || d != "/s/*" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestAWalkThatPanicsMarksTheRouterWalked(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.HandleFunc("/a", ok)
+	r.routes = append(r.routes, nil)
+	otherlodeWalk(r)
+	if st, _ := stateOf(); st != 3 || r.otherlodeGen != otherlodeGen {
+		t.Errorf("state %d, router %d, package %d", st, r.otherlodeGen, otherlodeGen)
+	}
+}
+
+func TestARouterMatchedThroughAMatcherFuncCountsIntoSlotZero(t *testing.T) {
+	reset()
+	api := NewRouter()
+	api.HandleFunc("/api/x", ok).Methods("GET")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).Handler(api)
+	if code := send(r, "GET", "/api/x"); code != 200 || otherlodeHits[0] != 1 || declared("GET", "/api/x") {
+		t.Errorf("code %d, slot 0 %d, records %+v", code, otherlodeHits[0], recordsOf())
+	}
+}
+
+func TestAMatcherFuncRouterWithItsOwnNotFoundCountsTheOuterRoute(t *testing.T) {
+	reset()
+	api := NewRouter()
+	api.NotFoundHandler = http.HandlerFunc(other)
+	api.HandleFunc("/api/x", ok).Methods("GET")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).HandlerFunc(ok)
+	send(r, "GET", "/zz")
+	if hitsOf(t, "*", "/*") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v, slot 0 %d", recordsOf(), otherlodeHits[0])
+	}
+}
+
+func TestALiteralStarPathSharesTheTemplateOfAPrefix(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Path("/a/*").HandlerFunc(ok)
+	r.PathPrefix("/a").HandlerFunc(other)
+	send(r, "GET", "/a/*")
+	send(r, "GET", "/a/b")
+	slots := map[int]bool{}
+	for _, rec := range recordsOf() {
+		slots[rec.slot] = true
+	}
+	if len(slots) != 1 || hitsOf(t, "*", "/a/*") != 2 || otherlodeHits[0] != 0 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestARequestNoRouteServedCountsNothing(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.NotFoundHandler = http.HandlerFunc(other)
+	r.MethodNotAllowedHandler = http.HandlerFunc(other)
+	r.HandleFunc("/g", ok).Methods("GET")
+	r.Path("/nil").Methods("GET")
+	api := r.PathPrefix("/api").Subrouter()
+	api.NotFoundHandler = http.HandlerFunc(other)
+	api.MethodNotAllowedHandler = http.HandlerFunc(other)
+	api.HandleFunc("/x", ok).Methods("GET")
+	plain := r.PathPrefix("/p").Subrouter()
+	plain.HandleFunc("/y", ok).Methods("GET")
+	bare := NewRouter()
+	bare.HandleFunc("/g", ok).Methods("GET")
+	bareSub := bare.PathPrefix("/p").Subrouter()
+	bareSub.HandleFunc("/y", ok).Methods("GET")
+	for _, q := range []struct {
+		h    http.Handler
+		m, p string
+	}{
+		{r, "GET", "/zz"}, {r, "POST", "/g"}, {r, "GET", "/nil"}, {r, "POST", "/api/x"}, {r, "GET", "/api/zz"},
+		{r, "POST", "/p/y"}, {r, "GET", "/p/zz"}, {bare, "POST", "/g"}, {bare, "GET", "/zz"}, {bare, "POST", "/p/y"}, {bare, "GET", "/p/zz"},
+	} {
+		send(q.h, q.m, q.p)
+	}
+	for _, p := range []string{"/g", "/api/x", "/p/y"} {
+		if declared("GET", p) && hitsOf(t, "GET", p) != 0 {
+			t.Errorf("GET %s counted %d", p, hitsOf(t, "GET", p))
+		}
+	}
+	if otherlodeHits[0] != 0 {
+		t.Errorf("slot 0 %d", otherlodeHits[0])
+	}
+	send(r, "GET", "/g")
+	send(bare, "GET", "/p/y")
+	if hitsOf(t, "GET", "/g") != 1 || hitsOf(t, "GET", "/p/y") != 1 {
+		t.Errorf("records %+v", recordsOf())
+	}
+}
+
+func TestTheLockKeepsTakersApartAndNeverHangs(t *testing.T) {
+	var wg sync.WaitGroup
+	n := 0
+	for g := 0; g < 64; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 2000; i++ {
+				otherlodeTake()
+				n++
+				otherlodeRelease()
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the lock hung")
+	}
+	if n != 64*2000 || len(otherlodeLock) != 0 {
+		t.Errorf("count %d, lock %d", n, len(otherlodeLock))
+	}
+}
+
+func TestARouteThatTakesARequestAnotherRouteMatchedSwitchesTheTableOff(t *testing.T) {
+	reset()
+	api := NewRouter()
+	api.HandleFunc("/x", ok)
+	send(api, "GET", "/x")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).Methods("GET").HandlerFunc(other)
+	r.NewRoute().HandlerFunc(other)
+	send(r, "POST", "/x")
+	if st, d := stateOf(); st != 8 || d != "/*" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestARequestIsNeverCountedIntoARouteThatDidNotServeIt(t *testing.T) {
+	reset()
+	served := ""
+	api := NewRouter()
+	api.HandleFunc("/x", func(w http.ResponseWriter, r *http.Request) { served = "api" })
+	send(api, "GET", "/x")
+	before := hitsOf(t, "*", "/x")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).Methods("GET").HandlerFunc(other)
+	r.PathPrefix("/").HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served = "catch" })
+	served = ""
+	send(r, "POST", "/x")
+	st, d := stateOf()
+	switch {
+	case st == 8 && d == "/*" && served == "catch":
+	case st == 0 && served == "api" && hitsOf(t, "*", "/x") == before+1 && hitsOf(t, "*", "/*") == 0:
+	default:
+		t.Errorf("served %q, state %d %q, records %+v", served, st, d, recordsOf())
+	}
+}
+
+func TestAMethodMismatchThatALaterRouteServesKeepsTheTableOn(t *testing.T) {
+	reset()
+	all := func(*http.Request, *RouteMatch) bool { return true }
+	r := NewRouter()
+	r.MatcherFunc(all).Methods("GET").HandlerFunc(ok)
+	r.MatcherFunc(all).Methods("POST").HandlerFunc(other)
+	r.HandleFunc("/y", ok).Methods("PUT")
+	r.NewRoute().HandlerFunc(other)
+	send(r, "POST", "/x")
+	send(r, "DELETE", "/y")
+	if st, d := stateOf(); st != 0 || hitsOf(t, "POST", "/*") != 1 || hitsOf(t, "*", "/*") != 1 || otherlodeHits[0] != 0 {
+		t.Errorf("state %d %q, records %+v, slot 0 %d", st, d, recordsOf(), otherlodeHits[0])
+	}
+}
+
+func TestARouteThatTakesARequestFromARouteWithNoHandlerSwitchesTheTableOff(t *testing.T) {
+	reset()
+	api := NewRouter()
+	api.Path("/x").Name("x")
+	api.HandleFunc("/y", ok)
+	send(api, "GET", "/y")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).HandlerFunc(other)
+	send(r, "GET", "/x")
+	if st, d := stateOf(); st != 8 || d != "/*" {
+		t.Errorf("state %d %q", st, d)
+	}
+}
+
+func TestALaterRouteWithNoHandlerTakesNoRequest(t *testing.T) {
+	reset()
+	api := NewRouter()
+	api.HandleFunc("/x", ok)
+	send(api, "GET", "/x")
+	r := NewRouter()
+	r.MatcherFunc(api.Match).Methods("GET").HandlerFunc(other)
+	r.Path("/x")
+	send(r, "POST", "/x")
+	if st, d := stateOf(); st != 0 || hitsOf(t, "*", "/x") != 2 {
+		t.Errorf("state %d %q, records %+v", st, d, recordsOf())
+	}
+}

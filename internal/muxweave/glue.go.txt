@@ -1,0 +1,277 @@
+package mux
+
+import "strings"
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+var otherlodeWake = make(chan struct{}, 1)
+
+var otherlodeLock = make(chan struct{}, 1)
+
+var (
+	otherlodeGen   uint32 = 1
+	otherlodeIdent map[int32][3]string
+)
+
+func otherlodeTake() {
+	for {
+		select {
+		case otherlodeLock <- struct{}{}:
+			return
+		default:
+		}
+		<-otherlodeWake
+	}
+}
+
+func otherlodeRelease() {
+	<-otherlodeLock
+	select {
+	case otherlodeWake <- struct{}{}:
+	default:
+	}
+}
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) {
+	if otherlodeNoLock() {
+		return nil, 0, ""
+	}
+	return otherlodeTab.read(from)
+}
+
+//go:norace
+//go:nosplit
+func otherlodeNoLock() bool { return otherlodeLock == nil }
+
+func otherlodeTouchRouter(r *Router) {
+	otherlodeTake()
+	if r.otherlodeGen != 0 {
+		otherlodeRaise()
+	}
+	otherlodeRelease()
+}
+
+func otherlodeTouchRoute(t *Route) {
+	otherlodeTake()
+	if t.otherlodeSlot != 0 {
+		otherlodeRaise()
+	}
+	otherlodeRelease()
+}
+
+func otherlodeTaken(t *Route) {
+	otherlodeTake()
+	otherlodeTab.refuseLocked(8, otherlodeRouteOf(t))
+	otherlodeRelease()
+}
+
+func otherlodeRaise() {
+	otherlodeGen++
+	if otherlodeGen == 0 {
+		otherlodeGen = 1
+	}
+}
+
+func otherlodeWalk(r *Router) {
+	otherlodeTake()
+	defer func() {
+		if p := recover(); p != nil {
+			msg := "declaring a route failed"
+			switch v := p.(type) {
+			case error:
+				msg = v.Error()
+			case string:
+				msg = v
+			}
+			otherlodeTab.failLocked(msg)
+			r.otherlodeGen = otherlodeGen
+		}
+		otherlodeRelease()
+	}()
+	otherlodeWalkRouter(r, otherlodeGen)
+}
+
+func otherlodeWalkRouter(r *Router, gen uint32) {
+	if r.otherlodeGen == gen {
+		return
+	}
+	for _, t := range r.routes {
+		otherlodeRoute(t)
+		for _, m := range t.matchers {
+			if sub, ok := m.(*Router); ok && sub != nil {
+				otherlodeWalkRouter(sub, gen)
+			}
+		}
+	}
+	r.otherlodeGen = gen
+}
+
+func otherlodeRoute(t *Route) {
+	first := -1
+	for i, m := range t.matchers {
+		if _, ok := m.(*Router); ok {
+			first = i
+			break
+		}
+	}
+	if first >= 0 {
+		if t.handler != nil {
+			otherlodeTab.refuseLocked(6, otherlodeRouteOf(t))
+		} else if first < len(t.matchers)-1 {
+			otherlodeTab.refuseLocked(7, otherlodeRouteOf(t))
+		}
+	}
+	var strict uint8
+	if p := t.regexp.path; p != nil && p.options.strictSlash && !t.useEncodedPath {
+		strict = 1
+		if strings.HasSuffix(p.template, "/") {
+			strict = 2
+		}
+	}
+	t.otherlodeStrict = strict
+	if t.otherlodeSlot >= 2 {
+		if id, ok := otherlodeIdent[t.otherlodeSlot]; ok && t.handler != nil {
+			if _, plumbing := t.handler.(*Router); !plumbing {
+				pc, typ := otherlodeWords(t.handler)
+				otherlodeTab.publishLocked(t.otherlodeSlot, otherlodeRecord{verb: id[0], route: id[1], pattern: id[2], pc: pc, typ: typ})
+			}
+		}
+		return
+	}
+	t.otherlodeSlot = otherlodeDeclare(t, first)
+}
+
+func otherlodeDeclare(t *Route, first int) int32 {
+	if t.handler == nil || t.buildOnly || t.err != nil || first >= 0 {
+		return 1
+	}
+	if _, plumbing := t.handler.(*Router); plumbing {
+		return 1
+	}
+	verb, ok := otherlodeVerbOf(t)
+	if !ok {
+		return 1
+	}
+	route := otherlodeRouteOf(t)
+	slot := otherlodeTab.assignLocked(verb, route)
+	if slot < 2 {
+		return 1
+	}
+	pattern := otherlodePatternOf(t, verb, route)
+	if otherlodeIdent == nil {
+		otherlodeIdent = map[int32][3]string{}
+	}
+	if _, known := otherlodeIdent[slot]; !known {
+		otherlodeIdent[slot] = [3]string{verb, route, pattern}
+	}
+	id := otherlodeIdent[slot]
+	pc, typ := otherlodeWords(t.handler)
+	otherlodeTab.publishLocked(slot, otherlodeRecord{verb: id[0], route: id[1], pattern: id[2], pc: pc, typ: typ})
+	return slot
+}
+
+func otherlodeVerbOf(t *Route) (string, bool) {
+	var set []string
+	have := false
+	for _, m := range t.matchers {
+		mm, ok := m.(methodMatcher)
+		if !ok {
+			continue
+		}
+		var next []string
+		for _, v := range mm {
+			if have && !otherlodeHas(set, v) {
+				continue
+			}
+			if !otherlodeHas(next, v) {
+				next = append(next, v)
+			}
+		}
+		set, have = next, true
+	}
+	switch {
+	case !have:
+		return "*", true
+	case len(set) == 0:
+		return "", false
+	case len(set) == 1:
+		return set[0], true
+	case len(set) == 2 && otherlodeHas(set, "GET") && otherlodeHas(set, "HEAD"):
+		return "GET", true
+	}
+	return "*", true
+}
+
+func otherlodeHas(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+func otherlodeRouteOf(t *Route) string {
+	p := t.regexp.path
+	if p == nil {
+		return "/*"
+	}
+	s := strings.TrimRight(otherlodeNorm(p.template), "/")
+	if p.regexpType == regexpTypePrefix {
+		return s + "/*"
+	}
+	if s == "" {
+		return "/"
+	}
+	return s
+}
+
+func otherlodePatternOf(t *Route, verb, route string) string {
+	body := ""
+	if h := t.regexp.host; h != nil {
+		body = h.template
+	}
+	if p := t.regexp.path; p != nil {
+		body += p.template
+	}
+	if body == "" {
+		body = route
+	}
+	if verb == "*" {
+		return body
+	}
+	return verb + " " + body
+}
+
+func otherlodeNorm(full string) string {
+	var b strings.Builder
+	for i := 0; i < len(full); i++ {
+		if full[i] != '{' {
+			b.WriteByte(full[i])
+			continue
+		}
+		depth, j := 1, i+1
+		for ; j < len(full) && depth > 0; j++ {
+			switch full[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+		}
+		name := full[i+1 : j-1]
+		if depth > 0 {
+			name = full[i+1:]
+		}
+		if k := strings.IndexByte(name, ':'); k >= 0 {
+			name = name[:k]
+		}
+		b.WriteString("{" + name + "}")
+		i = j - 1
+	}
+	return b.String()
+}

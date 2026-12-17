@@ -1,0 +1,4 @@
+routeRegexpOptions struct {
+	strictSlash    bool
+	useEncodedPath bool
+}

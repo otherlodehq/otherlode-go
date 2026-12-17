@@ -1,0 +1,3 @@
+func (r *Router) Name(name string) *Route {
+	return r.NewRoute().Name(name)
+}

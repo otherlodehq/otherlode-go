@@ -36,16 +36,26 @@ func (t *otherlodeTable) publish(s int32, r otherlodeRecord) {
 func (t *otherlodeTable) fail(detail string) {
 	otherlodeTake()
 	defer otherlodeRelease()
+	t.failLocked(detail)
+}
+
+func (t *otherlodeTable) refuse(detail string) { t.refuseAs(5, detail) }
+
+func (t *otherlodeTable) refuseAs(state int, detail string) {
+	otherlodeTake()
+	defer otherlodeRelease()
+	t.refuseLocked(state, detail)
+}
+
+func (t *otherlodeTable) failLocked(detail string) {
 	if t.state == 0 {
 		t.state, t.detail = 3, detail
 	}
 }
 
-func (t *otherlodeTable) refuse(detail string) {
-	otherlodeTake()
-	defer otherlodeRelease()
+func (t *otherlodeTable) refuseLocked(state int, detail string) {
 	if t.state == 0 {
-		t.state, t.detail = 5, detail
+		t.state, t.detail = state, detail
 	}
 }
 

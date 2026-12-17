@@ -100,3 +100,19 @@ None of these blocks the build or this record. Each gates the first release that
 - **Docs.** In place of the chi limit, the chi section states that one module's `HOOK_UNMATCHED` withholds both, that it lasts for the environment, and that a dependency on an unread old release is the cause to fix.
 - **Server work:** `github.com/go-chi/chi` joins `coveredMarkerPackages` for `go-chi`, covered from v0.1.0 like `/v5`. So v0.1.0 must hold `chi-1`, since the list has no version per package.
 - **Open for Luke** keeps its `go-chi` item. This amendment records what a real `chi-1` costs and does not answer it.
+
+## Amended on 2026-12-17: mux's lock and seam after the build
+
+The independent review of the mux build led to these changes. A Fable agent decided them in Luke's place.
+
+- **One lock serves mux's glue and its seam table.** The walk takes it once and calls only the table's `Locked` methods, which take no lock. The channel is not re-entrant, so under the lock the walk and a raise of the generation call nothing that takes it.
+- **The lock lets a running taker go first.** A taker sends into `otherlodeLock` only with a non-blocking `select`. When the lock is held, it waits on a second one-slot channel, `otherlodeWake`, and tries again. A release empties `otherlodeLock` and leaves a token in `otherlodeWake` without blocking. Mutual exclusion comes from `otherlodeLock` alone, and the wake token is a hint. A waiter waits only after it saw the lock held, and the release that follows leaves a token, so no wakeup is lost. The lock is not first in, first out: a later taker, the runtime's read included, can pass an earlier one, which is harmless at about a microsecond held. `otherlodeWake` is declared before `otherlodeLock`, so a lock that is not nil has its wake channel. The init work is two channel makes in the one init function, and the spike 6 canary still passes: the init task is 16 bytes, with the same `R_INITORDER` edges.
+- **Why.** With a blocking send, a release hands the lock to a parked goroutine and readies it on the releasing P, where it waits behind the releaser's next request. On 4 CPUs, an app that builds and serves a small router per request beside a 3000-route root took 41.5 µs a request woven and 11.2 µs unwoven, with half of all goroutine time blocked in the lock. With the new lock it takes 13.0 µs against 12.0 µs unwoven, and one CPU costs the same either way. chi's glue locks with `sync.Mutex`, which does not hand over, so chi is unchanged.
+- **Two more seam states.** The shared raw seam gains state 6, a route with a handler and a sub-router, and state 7, a matcher after a sub-router. Each names the route's template. The runtime reports both as `ROUTES_NOT_COUNTED`, and a state it does not know as `ADVICE_FAILED`, so a seam ahead of its runtime never leaves routes uncounted with no report.
+- **The spike 6 canary asserts what spike 6 asked for:** the woven init task is 16 bytes and the plain one 8, the `R_INITORDER` edges are equal, and the init trace gains the mux line and the runtime's line alone.
+- **Docs.** The Consequences line "templates lack an outer framework's prefix" holds for chi. A mux router matches the whole request path, so its templates lack only a stripped prefix.
+
+### Considered options
+
+- **Spin with a non-blocking send before a blocking one.** Rejected: the hand-over stays once a taker parks, it burns CPU, and it measured 16.3 µs at 10000 tries.
+- **No lock for a router whose every identity already has a slot.** Rejected: it reads the table and the identity map with no ordering, and mux has no atomics.

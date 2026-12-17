@@ -56,15 +56,18 @@ func TestConcurrentFirstRequestsIntoALateRouterAllCount(t *testing.T) {
 		send(r, "GET", "/nothing")
 		var wg sync.WaitGroup
 		for g := 0; g < 16; g++ {
+			g := g
 			wg.Add(1)
-			go func() { defer wg.Done(); send(r, "GET", "/api/r2999") }()
+			go func() { defer wg.Done(); send(r, "GET", fmt.Sprintf("/api/r%d", 2984+g)) }()
 		}
 		wg.Wait()
 		if otherlodeHits[0] != 0 {
 			t.Fatalf("run %d: slot 0 has %d hits", iter, otherlodeHits[0])
 		}
-		if n := hitsOf(t, "GET", "/api/r2999"); n != 16 {
-			t.Fatalf("run %d: GET /api/r2999 has %d hits, want 16", iter, n)
+		for g := 0; g < 16; g++ {
+			if n := hitsOf(t, "GET", fmt.Sprintf("/api/r%d", 2984+g)); n != 1 {
+				t.Fatalf("run %d: GET /api/r%d has %d hits, want 1", iter, 2984+g, n)
+			}
 		}
 	}
 }

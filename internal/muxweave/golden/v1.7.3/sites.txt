@@ -1,0 +1,4 @@
+Route literal <- Router.NewRoute
+Router literal <- Route.Subrouter
+Router literal <- func NewRouter
+store matchers <- func copyRouteConf

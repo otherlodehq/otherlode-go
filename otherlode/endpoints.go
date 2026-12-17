@@ -14,11 +14,13 @@ const (
 	echo5ModuleName = "echo-5"
 	chi5ModuleName  = "chi-5"
 	chi1ModuleName  = "chi-1"
+	muxModuleName   = "gorilla-mux"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
 	echo4IDBase     = 16384
 	echo5IDBase     = 24576
 	chi5IDBase      = 32768
+	muxIDBase       = 40960
 	chi1IDBase      = 49152
 )
 
@@ -51,6 +53,9 @@ const (
 	seamFailed
 	seamRouter
 	seamDoubleMount
+	seamHandlerAndSubrouter
+	seamMatcherAfterSubrouter
+	seamTakenOver
 )
 
 type endpointLocation struct {
@@ -136,8 +141,12 @@ func newChi1Module(seam *rawSeam, mainPath, dirs string, index func() map[string
 	return newRawModule(chi1ModuleName, "chi", chi1IDBase, seam, mainPath, dirs, index)
 }
 
+func newMuxModule(seam *rawSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newRawModule(muxModuleName, "gorilla/mux", muxIDBase, seam, mainPath, dirs, index)
+}
+
 func (m *httpModule) isFramework() bool {
-	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName || m.name == chi1ModuleName
+	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName || m.name == chi1ModuleName || m.name == muxModuleName
 }
 
 func newModule(name, label string, idBase int32, want int, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
@@ -210,8 +219,17 @@ func (m *httpModule) poll(now int64) {
 		m.disable(now, disabledRoutesNotCount, "an echo router of type "+printable(detail)+" is in use, and "+m.label+" counts the routes of its default router only")
 	case seamDoubleMount:
 		m.disable(now, disabledRoutesNotCount, "a "+m.label+" router is served under two different prefixes, one of them "+printable(detail)+", and "+m.label+" counts no route")
+	case seamHandlerAndSubrouter:
+		m.disable(now, disabledRoutesNotCount, "a "+m.label+" route "+printable(detail)+" has a handler and a sub-router, and "+m.label+" counts no route")
+	case seamMatcherAfterSubrouter:
+		m.disable(now, disabledRoutesNotCount, "a "+m.label+" route "+printable(detail)+" has a matcher after its sub-router, and "+m.label+" counts no route")
+	case seamTakenOver:
+		m.disable(now, disabledRoutesNotCount, "a "+m.label+" route "+printable(detail)+" served a request that another route had matched, and "+m.label+" counts no route")
 	case seamFailed:
 		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
+	case seamOn:
+	default:
+		m.disable(now, disabledAdviceFailed, "the routes of "+m.label+" are in state "+strconv.Itoa(state)+", which this runtime does not read")
 	}
 	if lost && state != seamFull {
 		m.disable(now, disabledAdviceFailed, "a request matched a "+m.label+" route that has no counter")

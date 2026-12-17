@@ -263,3 +263,37 @@ func TestConcurrentAddsAndReadsAgree(t *testing.T) {
 		t.Fatalf("%d records", len(recs))
 	}
 }
+
+func TestARefusalWithAStateKeepsTheFirstStateAndDetail(t *testing.T) {
+	var tab otherlodeTable
+	tab.add(rec("GET", "/a"))
+	tab.refuseAs(6, "/x/*")
+	tab.refuseAs(7, "/y/*")
+	tab.refuse("/z/*")
+	_, state, detail := tab.read(0)
+	if state != 6 || detail != "/x/*" || tab.add(rec("GET", "/b")) != 0 {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}
+
+func TestTheLockedCallsRunUnderTheCallersLock(t *testing.T) {
+	var tab otherlodeTable
+	otherlodeTake()
+	s := tab.assignLocked("GET", "/a")
+	tab.publishLocked(s, rec("GET", "/a"))
+	tab.failLocked("boom")
+	tab.failLocked("second")
+	otherlodeRelease()
+	recs, state, detail := tab.read(0)
+	if s != 2 || len(recs) != 1 || state != 3 || detail != "boom" {
+		t.Fatalf("slot %d, records %+v, state %d detail %q", s, recs, state, detail)
+	}
+	var other otherlodeTable
+	otherlodeTake()
+	other.refuseLocked(7, "/m/*")
+	other.refuseLocked(6, "/n/*")
+	otherlodeRelease()
+	if _, state, detail := other.read(0); state != 7 || detail != "/m/*" {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}

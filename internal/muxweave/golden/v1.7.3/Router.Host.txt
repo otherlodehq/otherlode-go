@@ -1,0 +1,3 @@
+func (r *Router) Host(tpl string) *Route {
+	return r.NewRoute().Host(tpl)
+}

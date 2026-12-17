@@ -1,0 +1,3 @@
+func (r *Router) Path(tpl string) *Route {
+	return r.NewRoute().Path(tpl)
+}

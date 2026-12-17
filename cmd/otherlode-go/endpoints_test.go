@@ -391,7 +391,7 @@ func TestFrameworkMarkersNameTheLinkedPackages(t *testing.T) {
 		names = append(names, m.Str(1))
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"chi-5", "echo-4", "gin"}) {
-		t.Errorf("disabled modules %v, want only the stub gin, echo and chi, which no weave matches", names)
+	if !slices.Equal(names, []string{"chi-5", "echo-4", "gin", "gorilla-mux"}) {
+		t.Errorf("disabled modules %v, want only the stub gin, echo, chi and mux, which no weave matches", names)
 	}
 }
