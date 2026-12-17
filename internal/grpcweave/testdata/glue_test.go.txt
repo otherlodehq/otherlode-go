@@ -1,0 +1,540 @@
+package grpc
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/grpclog"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+type otherlodeCodec struct{}
+
+func (otherlodeCodec) Marshal(v any) ([]byte, error) { return *(v.(*[]byte)), nil }
+func (otherlodeCodec) Unmarshal(b []byte, v any) error {
+	*(v.(*[]byte)) = append([]byte(nil), b...)
+	return nil
+}
+func (otherlodeCodec) Name() string { return "otherlode-raw" }
+
+func init() { encoding.RegisterCodec(otherlodeCodec{}) }
+
+type otherlodeSvc interface{}
+
+type otherlodeImpl1 struct{}
+
+type otherlodeGeneric[T any] struct{}
+
+func otherlodeUnary(srv any, ctx context.Context, dec func(any) error, ic UnaryServerInterceptor) (any, error) {
+	var b []byte
+	if err := dec(&b); err != nil {
+		return nil, err
+	}
+	if ic == nil {
+		return &b, nil
+	}
+	info := &UnaryServerInfo{Server: srv, FullMethod: "x"}
+	return ic(ctx, &b, info, func(ctx context.Context, req any) (any, error) { return req, nil })
+}
+
+func otherlodeStream(srv any, ss ServerStream) error {
+	var b []byte
+	if err := ss.RecvMsg(&b); err != nil {
+		return err
+	}
+	return ss.SendMsg(&b)
+}
+
+func otherlodeDesc(name string, methods, streams []string) *ServiceDesc {
+	d := &ServiceDesc{ServiceName: name, HandlerType: (*otherlodeSvc)(nil)}
+	for _, m := range methods {
+		d.Methods = append(d.Methods, MethodDesc{MethodName: m, Handler: otherlodeUnary})
+	}
+	for i, s := range streams {
+		d.Streams = append(d.Streams, StreamDesc{StreamName: s, Handler: otherlodeStream, ServerStreams: i != 0, ClientStreams: i != 1})
+	}
+	return d
+}
+
+func otherlodeServe(t *testing.T, opts []ServerOption, register func(s *Server)) (*Server, *ClientConn) {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	s := NewServer(opts...)
+	register(s)
+	go s.Serve(lis)
+	t.Cleanup(s.Stop)
+	cc, err := NewClient("passthrough:///x", WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		WithTransportCredentials(insecure.NewCredentials()), WithDefaultCallOptions(CallContentSubtype("otherlode-raw")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cc.Close() })
+	return s, cc
+}
+
+func otherlodeCall(cc *ClientConn, method string) error {
+	in, out := []byte("x"), []byte(nil)
+	return cc.Invoke(context.Background(), method, &in, &out)
+}
+
+func otherlodeStreamCall(cc *ClientConn, method string) error {
+	st, err := cc.NewStream(context.Background(), &StreamDesc{ServerStreams: true, ClientStreams: true}, method)
+	if err != nil {
+		return err
+	}
+	in, out := []byte("x"), []byte(nil)
+	if err := st.SendMsg(&in); err != nil {
+		return err
+	}
+	st.CloseSend()
+	return st.RecvMsg(&out)
+}
+
+func otherlodeRecords() []otherlodeRecord {
+	recs, _, _ := otherlodeTab.read(0)
+	return recs
+}
+
+func otherlodeFind(route string) (otherlodeRecord, bool) {
+	for _, r := range otherlodeRecords() {
+		if r.route == route {
+			return r, true
+		}
+	}
+	return otherlodeRecord{}, false
+}
+
+func otherlodeCount(t *testing.T, route string) uint64 {
+	t.Helper()
+	r, ok := otherlodeFind(route)
+	if !ok {
+		t.Fatalf("%s is not declared", route)
+	}
+	return otherlodeHits[r.slot]
+}
+
+func otherlodeTotal() (n uint64) {
+	for _, h := range otherlodeHits {
+		n += h
+	}
+	return n
+}
+
+func otherlodeWant(t *testing.T, route string, want uint64) {
+	t.Helper()
+	if got := otherlodeCount(t, route); got != want {
+		t.Errorf("%s counted %d, want %d", route, got, want)
+	}
+}
+
+func TestOtherlodeUnaryAndEveryStreamKindCount(t *testing.T) {
+	d := otherlodeDesc("t1.Svc", []string{"U", "Never"}, []string{"C", "S", "B"})
+	_, cc := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, &otherlodeImpl1{}) })
+	for _, m := range []string{"U", "U"} {
+		if err := otherlodeCall(cc, "/t1.Svc/"+m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []string{"C", "S", "B"} {
+		if err := otherlodeStreamCall(cc, "/t1.Svc/"+m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for route, want := range map[string]uint64{"/t1.Svc/U": 2, "/t1.Svc/Never": 0, "/t1.Svc/C": 1, "/t1.Svc/S": 1, "/t1.Svc/B": 1} {
+		otherlodeWant(t, route, want)
+		r, _ := otherlodeFind(route)
+		if r.verb != "POST" || r.pattern != route || r.handlerKind != 3 || r.handler != "google.golang.org/grpc.otherlodeImpl1" {
+			t.Errorf("%s: record %+v", route, r)
+		}
+		if r.slot < 2 {
+			t.Errorf("%s holds slot %d", route, r.slot)
+		}
+	}
+}
+
+func TestOtherlodeAnAliasDescCountsUnderItsOwnName(t *testing.T) {
+	d := otherlodeDesc("t2.Svc", []string{"M"}, []string{"S"})
+	alias := *d
+	alias.ServiceName = "t2.Alias"
+	_, cc := otherlodeServe(t, nil, func(s *Server) {
+		s.RegisterService(d, nil)
+		s.RegisterService(&alias, nil)
+	})
+	for _, m := range []string{"/t2.Svc/M", "/t2.Alias/M", "/t2.Alias/M"} {
+		if err := otherlodeCall(cc, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.GC()
+	for _, m := range []string{"/t2.Alias/S", "/t2.Svc/S"} {
+		if err := otherlodeStreamCall(cc, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for route, want := range map[string]uint64{"/t2.Svc/M": 1, "/t2.Alias/M": 2, "/t2.Svc/S": 1, "/t2.Alias/S": 1} {
+		otherlodeWant(t, route, want)
+	}
+	a, _ := otherlodeFind("/t2.Svc/M")
+	b, _ := otherlodeFind("/t2.Alias/M")
+	if a.slot == b.slot {
+		t.Errorf("an alias shares slot %d", a.slot)
+	}
+}
+
+func TestOtherlodeOneDescOnTwoServersCountsUnderOneIdentity(t *testing.T) {
+	d := otherlodeDesc("t3.Svc", []string{"M"}, []string{"S"})
+	_, cc1 := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	_, cc2 := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	for _, cc := range []*ClientConn{cc1, cc2, cc2} {
+		if err := otherlodeCall(cc, "/t3.Svc/M"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cc := range []*ClientConn{cc1, cc2} {
+		if err := otherlodeStreamCall(cc, "/t3.Svc/S"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherlodeWant(t, "/t3.Svc/M", 3)
+	otherlodeWant(t, "/t3.Svc/S", 2)
+	n := 0
+	for _, r := range otherlodeRecords() {
+		if r.route == "/t3.Svc/M" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d records for one identity", n)
+	}
+}
+
+func TestOtherlodeANilImplementationSendsNoHandlerAndAnImplementationSendsItsType(t *testing.T) {
+	d := otherlodeDesc("t4.Svc", []string{"A"}, nil)
+	e := otherlodeDesc("t4.Ptr", []string{"A"}, nil)
+	f := otherlodeDesc("t4.Gen", []string{"A"}, nil)
+	g := otherlodeDesc("t4.Anon", []string{"A"}, nil)
+	otherlodeServe(t, nil, func(s *Server) {
+		s.RegisterService(d, nil)
+		s.RegisterService(e, &otherlodeImpl1{})
+		s.RegisterService(f, otherlodeGeneric[int]{})
+		s.RegisterService(g, struct{}{})
+	})
+	for route, want := range map[string]struct {
+		kind    int
+		handler string
+	}{
+		"/t4.Svc/A":  {0, ""},
+		"/t4.Ptr/A":  {3, "google.golang.org/grpc.otherlodeImpl1"},
+		"/t4.Gen/A":  {3, "google.golang.org/grpc.otherlodeGeneric"},
+		"/t4.Anon/A": {0, ""},
+	} {
+		r, ok := otherlodeFind(route)
+		if !ok || r.handlerKind != want.kind || r.handler != want.handler || r.handlerFile != "" {
+			t.Errorf("%s: %+v", route, r)
+		}
+	}
+}
+
+func TestOtherlodeTheRegistrantIsTheFirstFrameOutsideTheRootPackage(t *testing.T) {
+	d := otherlodeDesc("t5.Svc", []string{"A"}, nil)
+	NewServer().RegisterService(d, nil)
+	r, _ := otherlodeFind("/t5.Svc/A")
+	if r.registrant != "testing.tRunner" {
+		t.Errorf("registrant %q", r.registrant)
+	}
+	if fn, _ := otherlodeRegistrant(); fn != "testing.tRunner" {
+		t.Errorf("registrant %q", fn)
+	}
+}
+
+func TestOtherlodeANameWithAStarABraceOrNothingIsATemplateLikeAnyOther(t *testing.T) {
+	d1 := otherlodeDesc("t6.St*r", []string{"M"}, nil)
+	d2 := otherlodeDesc("t6.{id}", []string{"M"}, nil)
+	d3 := otherlodeDesc("", []string{"M"}, []string{"S"})
+	_, cc := otherlodeServe(t, nil, func(s *Server) {
+		s.RegisterService(d1, nil)
+		s.RegisterService(d2, nil)
+		s.RegisterService(d3, nil)
+	})
+	for _, m := range []string{"/t6.St*r/M", "/t6.{id}/M", "//M"} {
+		if err := otherlodeCall(cc, m); err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+	if err := otherlodeStreamCall(cc, "//S"); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/t6.St*r/M", "/t6.{id}/M", "//M", "//S"} {
+		otherlodeWant(t, route, 1)
+	}
+}
+
+func TestOtherlodeAnUnknownServiceHandlerAnUnknownMethodAndAMalformedNameCountNothing(t *testing.T) {
+	d := otherlodeDesc("t7.Svc", []string{"M"}, nil)
+	_, cc := otherlodeServe(t, []ServerOption{UnknownServiceHandler(otherlodeStream)}, func(s *Server) { s.RegisterService(d, nil) })
+	before := otherlodeTotal()
+	for _, m := range []string{"/t7.Other/M", "/t7.Svc/Nope", "nomethod", "/nomethod", "/t7.Svc/M/"} {
+		if err := otherlodeStreamCall(cc, m); err != nil {
+			t.Logf("%s: %v", m, err)
+		}
+	}
+	if got := otherlodeTotal(); got != before {
+		t.Errorf("%d hits counted, want none", got-before)
+	}
+	if _, ok := otherlodeFind("/t7.Other/M"); ok {
+		t.Error("an unknown service was declared")
+	}
+	_, cc = otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	before = otherlodeTotal()
+	for _, m := range []string{"/t7.Other/M", "/t7.Svc/Nope", "nomethod"} {
+		_ = otherlodeCall(cc, m)
+	}
+	if got := otherlodeTotal(); got != before {
+		t.Errorf("%d hits counted without a handler, want none", got-before)
+	}
+}
+
+type otherlodeLogger struct {
+	grpclog.DepthLoggerV2
+	mu     sync.Mutex
+	fatals []string
+}
+
+func (l *otherlodeLogger) Fatalf(f string, a ...any) {
+	l.mu.Lock()
+	l.fatals = append(l.fatals, fmt.Sprintf(f, a...))
+	l.mu.Unlock()
+}
+
+func TestOtherlodeAServiceStoredAfterAFatalfThatReturnsIsDeclaredAndCounts(t *testing.T) {
+	lg := &otherlodeLogger{DepthLoggerV2: logger}
+	saved := logger
+	logger = lg
+	t.Cleanup(func() { logger = saved })
+	d := otherlodeDesc("t8.Svc", []string{"M"}, []string{"S"})
+	late := otherlodeDesc("t8.Late", []string{"M"}, nil)
+	var srv *Server
+	_, cc := otherlodeServe(t, nil, func(s *Server) {
+		srv = s
+		s.RegisterService(d, &otherlodeImpl1{})
+		s.RegisterService(d, otherlodeGeneric[int]{})
+	})
+	if len(lg.fatals) != 1 || !strings.Contains(lg.fatals[0], "duplicate service registration") {
+		t.Fatalf("fatals %v", lg.fatals)
+	}
+	if err := otherlodeCall(cc, "/t8.Svc/M"); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherlodeStreamCall(cc, "/t8.Svc/S"); err != nil {
+		t.Fatal(err)
+	}
+	otherlodeWant(t, "/t8.Svc/M", 1)
+	otherlodeWant(t, "/t8.Svc/S", 1)
+	for srv.serveStarted() == false {
+		runtime.Gosched()
+	}
+	srv.RegisterService(late, nil)
+	if len(lg.fatals) != 2 || !strings.Contains(lg.fatals[1], "after Server.Serve") {
+		t.Fatalf("fatals %v", lg.fatals)
+	}
+	if err := otherlodeCall(cc, "/t8.Late/M"); err != nil {
+		t.Fatal(err)
+	}
+	otherlodeWant(t, "/t8.Late/M", 1)
+}
+
+func TestOtherlodeALateServiceIsNotServedBeforeItsSlotsAreSet(t *testing.T) {
+	lg := &otherlodeLogger{DepthLoggerV2: logger}
+	saved := logger
+	logger = lg
+	t.Cleanup(func() { logger = saved })
+	var srv *Server
+	_, cc := otherlodeServe(t, nil, func(s *Server) { srv = s; s.RegisterService(otherlodeDesc("t9.Warm", []string{"M"}, nil), nil) })
+	if err := otherlodeCall(cc, "/t9.Warm/M"); err != nil {
+		t.Fatal(err)
+	}
+	for srv.serveStarted() == false {
+		runtime.Gosched()
+	}
+	zero := otherlodeHits[0]
+	otherlodeMu.Lock()
+	done := make(chan struct{})
+	go func() { srv.RegisterService(otherlodeDesc("t9.Late", []string{"M"}, []string{"S"}), nil); close(done) }()
+	for i := 0; i < 20; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		in, out := []byte("x"), []byte(nil)
+		if err := cc.Invoke(ctx, "/t9.Late/M", &in, &out); status.Code(err) != codes.Unimplemented {
+			t.Errorf("a call before the registration ended gave %v", err)
+		}
+		cancel()
+		time.Sleep(5 * time.Millisecond)
+	}
+	otherlodeMu.Unlock()
+	<-done
+	if err := otherlodeCall(cc, "/t9.Late/M"); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherlodeStreamCall(cc, "/t9.Late/S"); err != nil {
+		t.Fatal(err)
+	}
+	otherlodeWant(t, "/t9.Late/M", 1)
+	otherlodeWant(t, "/t9.Late/S", 1)
+	if otherlodeHits[0] != zero || otherlodeTab.state != 0 {
+		t.Errorf("slot 0 holds %d more and the state is %d", otherlodeHits[0]-zero, otherlodeTab.state)
+	}
+}
+
+func (s *Server) serveStarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.serve
+}
+
+func TestOtherlodeARegistrationWithNoServeIsDeclared(t *testing.T) {
+	d := otherlodeDesc("t9.Svc", []string{"M"}, []string{"S"})
+	NewServer().RegisterService(d, nil)
+	otherlodeWant(t, "/t9.Svc/M", 0)
+	otherlodeWant(t, "/t9.Svc/S", 0)
+}
+
+func TestOtherlodeACallAnInterceptorRejectsCounts(t *testing.T) {
+	d := otherlodeDesc("t10.Svc", []string{"M"}, []string{"S"})
+	reject := func(ctx context.Context, req any, info *UnaryServerInfo, h UnaryHandler) (any, error) {
+		return nil, status.Error(codes.PermissionDenied, "no")
+	}
+	rejectStream := func(srv any, ss ServerStream, info *StreamServerInfo, h StreamHandler) error {
+		return status.Error(codes.PermissionDenied, "no")
+	}
+	_, cc := otherlodeServe(t, []ServerOption{UnaryInterceptor(reject), StreamInterceptor(rejectStream)}, func(s *Server) { s.RegisterService(d, nil) })
+	if err := otherlodeCall(cc, "/t10.Svc/M"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("call: %v", err)
+	}
+	if err := otherlodeStreamCall(cc, "/t10.Svc/S"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("stream: %v", err)
+	}
+	otherlodeWant(t, "/t10.Svc/M", 1)
+	otherlodeWant(t, "/t10.Svc/S", 1)
+}
+
+func TestOtherlodeACallThroughServeHTTPCounts(t *testing.T) {
+	d := otherlodeDesc("t11.Svc", []string{"M"}, []string{"S"})
+	s := NewServer()
+	s.RegisterService(d, nil)
+	for _, m := range []string{"M", "S"} {
+		var body bytes.Buffer
+		body.Write([]byte{0, 0, 0, 0, 1, 'x'})
+		req := httptest.NewRequest(http.MethodPost, "/t11.Svc/"+m, &body)
+		req.ProtoMajor, req.ProtoMinor, req.Proto = 2, 0, "HTTP/2.0"
+		req.Header.Set("Content-Type", "application/grpc+otherlode-raw")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		io.Copy(io.Discard, w.Body)
+	}
+	otherlodeWant(t, "/t11.Svc/M", 1)
+	otherlodeWant(t, "/t11.Svc/S", 1)
+}
+
+func TestOtherlodeConcurrentFirstCallsOnTheirOwnMethodsEachCountOnce(t *testing.T) {
+	const n = 16
+	var methods, streams []string
+	for i := 0; i < n/2; i++ {
+		methods = append(methods, fmt.Sprintf("M%d", i))
+		streams = append(streams, fmt.Sprintf("S%d", i))
+	}
+	d := otherlodeDesc("t12.Svc", methods, streams)
+	_, cc := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, n)
+	for i := 0; i < n/2; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs <- otherlodeCall(cc, fmt.Sprintf("/t12.Svc/M%d", i))
+		}(i)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs <- otherlodeStreamCall(cc, fmt.Sprintf("/t12.Svc/S%d", i))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < n/2; i++ {
+		otherlodeWant(t, fmt.Sprintf("/t12.Svc/M%d", i), 1)
+		otherlodeWant(t, fmt.Sprintf("/t12.Svc/S%d", i), 1)
+	}
+}
+
+func TestOtherlodeSlotsZeroAndOneStayEmpty(t *testing.T) {
+	if otherlodeHits[0] != 0 || otherlodeHits[1] != 0 {
+		t.Errorf("slots 0 and 1 hold %d and %d", otherlodeHits[0], otherlodeHits[1])
+	}
+	if _, state, detail := otherlodeTab.read(0); state != 0 {
+		t.Errorf("state %d %s", state, detail)
+	}
+}
+
+func TestOtherlodeAFailedTableStillServesAndCountsIntoSlotZero(t *testing.T) {
+	otherlodeTab.fail("a test failure")
+	defer func() {
+		otherlodeTab.mu.Lock()
+		otherlodeTab.state, otherlodeTab.detail = 0, ""
+		otherlodeTab.mu.Unlock()
+		otherlodeHits[0] = 0
+	}()
+	d := otherlodeDesc("t13.Svc", []string{"M"}, []string{"S"})
+	_, cc := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	if err := otherlodeCall(cc, "/t13.Svc/M"); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherlodeStreamCall(cc, "/t13.Svc/S"); err != nil {
+		t.Fatal(err)
+	}
+	if _, state, detail := otherlodeTab.read(0); state != 3 || detail != "a test failure" {
+		t.Errorf("state %d %q", state, detail)
+	}
+	if otherlodeHits[0] != 2 {
+		t.Errorf("slot 0 holds %d, want 2", otherlodeHits[0])
+	}
+}
+
+func TestOtherlodeFullSlotsStillServeAndSayTooManyRoutes(t *testing.T) {
+	var methods []string
+	for i := 0; i < otherlodeSlots; i++ {
+		methods = append(methods, fmt.Sprintf("F%d", i))
+	}
+	d := otherlodeDesc("t14.Svc", methods, nil)
+	_, cc := otherlodeServe(t, nil, func(s *Server) { s.RegisterService(d, nil) })
+	if _, state, detail := otherlodeTab.read(0); state != 1 || !strings.HasPrefix(detail, "POST /t14.Svc/F") {
+		t.Fatalf("state %d %q", state, detail)
+	}
+	before := otherlodeHits[0]
+	if err := otherlodeCall(cc, "/t14.Svc/F"+fmt.Sprint(otherlodeSlots-1)); err != nil {
+		t.Fatal(err)
+	}
+	if otherlodeHits[0] != before+1 {
+		t.Errorf("slot 0 holds %d, want %d", otherlodeHits[0], before+1)
+	}
+}

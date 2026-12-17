@@ -15,6 +15,7 @@ const (
 	chi5ModuleName  = "chi-5"
 	chi1ModuleName  = "chi-1"
 	muxModuleName   = "gorilla-mux"
+	grpcModuleName  = "grpc-go"
 	httpSeamVersion = 1
 	ginIDBase       = 8192
 	echo4IDBase     = 16384
@@ -22,6 +23,7 @@ const (
 	chi5IDBase      = 32768
 	muxIDBase       = 40960
 	chi1IDBase      = 49152
+	grpcIDBase      = 57344
 )
 
 // httpRecord and httpSeam must match the layout of the seam types woven into
@@ -145,8 +147,12 @@ func newMuxModule(seam *rawSeam, mainPath, dirs string, index func() map[string]
 	return newRawModule(muxModuleName, "gorilla/mux", muxIDBase, seam, mainPath, dirs, index)
 }
 
+func newGrpcModule(seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {
+	return newModule(grpcModuleName, "grpc-go", grpcIDBase, httpSeamVersion, seam, mainPath, dirs, index)
+}
+
 func (m *httpModule) isFramework() bool {
-	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName || m.name == chi1ModuleName || m.name == muxModuleName
+	return m.name == ginModuleName || m.name == echo4ModuleName || m.name == echo5ModuleName || m.name == chi5ModuleName || m.name == chi1ModuleName || m.name == muxModuleName || m.name == grpcModuleName
 }
 
 func newModule(name, label string, idBase int32, want int, seam *httpSeam, mainPath, dirs string, index func() map[string]map[string]string) *httpModule {

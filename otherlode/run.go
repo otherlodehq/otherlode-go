@@ -184,6 +184,9 @@ func newRun(t *linkedTable, res resource, send func(string, []byte) error, now f
 	if t.mux != nil {
 		r.mods = append(r.mods, newMuxModule((*rawSeam)(t.mux), mainPath, t.dirs, r.classIndex))
 	}
+	if t.grpc != nil {
+		r.mods = append(r.mods, newGrpcModule((*httpSeam)(t.grpc), mainPath, t.dirs, r.classIndex))
+	}
 	scope := make([]string, len(t.entries))
 	for i, e := range t.entries {
 		scope[i] = e.path

@@ -85,6 +85,12 @@ func TestHandlerClassFollowsTheWeaversNames(t *testing.T) {
 		{"main struct handler", 2, "main.T", "", "example.com/app.T", "ServeHTTP", sig},
 		{"struct handler out of scope", 2, "net/http.fileHandler", "", "net/http.fileHandler", "", ""},
 		{"generic struct handler", 2, "example.com/app/lib.G[int]", "", "example.com/app/lib.G", "", ""},
+		{"gRPC implementation", 3, "example.com/app.Impl", "", "example.com/app.Impl", "", ""},
+		{"gRPC implementation in main", 3, "main.Impl", "", "example.com/app.Impl", "", ""},
+		{"gRPC implementation with a method the index holds", 3, "example.com/app.T", "", "example.com/app.T", "", ""},
+		{"gRPC implementation, generic", 3, "example.com/app/lib.G[example.com/x.Y]", "", "example.com/app/lib.G", "", ""},
+		{"gRPC implementation out of scope", 3, "google.golang.org/grpc/health.Server", "", "google.golang.org/grpc/health.Server", "", ""},
+		{"gRPC implementation with no type", 3, "", "", "", "", ""},
 		{"unknown", 0, "", "", "", "", ""},
 	} {
 		class, method, desc := testNamer().handler(c.kind, c.fn, c.file)

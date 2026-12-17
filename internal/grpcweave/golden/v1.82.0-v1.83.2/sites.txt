@@ -1,0 +1,3 @@
+serviceInfo literal <- Server.register
+store methods <- Server.register
+store streams <- Server.register

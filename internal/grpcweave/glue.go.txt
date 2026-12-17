@@ -1,0 +1,97 @@
+package grpc
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"unsafe"
+)
+
+type otherlodePtr = unsafe.Pointer
+
+const (
+	otherlodeMSize = unsafe.Sizeof(MethodDesc{})
+	otherlodeSSize = unsafe.Sizeof(StreamDesc{})
+)
+
+var otherlodeTab otherlodeTable
+
+var otherlodeHits [otherlodeSlots]uint64
+
+var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &otherlodeHits, read: otherlodeRead}
+
+var otherlodeMu sync.Mutex
+
+func otherlodeRead(from int) ([]otherlodeRecord, int, string) { return otherlodeTab.read(from) }
+
+//go:noinline
+func otherlodeRegister(info *serviceInfo, sd *ServiceDesc, ss any) {
+	otherlodeMu.Lock()
+	defer otherlodeMu.Unlock()
+	ms := make([]int32, len(sd.Methods))
+	us := make([]int32, len(sd.Streams))
+	otherlodeAttach(info, sd, ms, us)
+	defer func() {
+		if p := recover(); p != nil {
+			msg := "registering a service failed"
+			switch v := p.(type) {
+			case error:
+				msg = v.Error()
+			case string:
+				msg = v
+			}
+			otherlodeTab.fail(msg)
+		}
+	}()
+	r := otherlodeRecord{verb: "POST"}
+	r.handlerKind, r.handler = otherlodeImpl(ss)
+	r.registrant, r.registrantFile = otherlodeRegistrant()
+	for i := range sd.Methods {
+		ms[i] = otherlodeDeclare(r, sd.ServiceName, sd.Methods[i].MethodName)
+	}
+	for i := range sd.Streams {
+		us[i] = otherlodeDeclare(r, sd.ServiceName, sd.Streams[i].StreamName)
+	}
+}
+
+func otherlodeDeclare(r otherlodeRecord, service, name string) int32 {
+	r.route = "/" + service + "/" + name
+	r.pattern = r.route
+	s := otherlodeTab.assign(r.verb+" "+r.route, 2)
+	otherlodeTab.publish(s, r)
+	return s
+}
+
+func otherlodeRegistrant() (function, file string) {
+	var pcs [64]uintptr
+	n := runtime.Callers(1, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		if f.Function != "" && !strings.HasPrefix(f.Function, "google.golang.org/grpc.") {
+			return f.Function, f.File
+		}
+		if !more {
+			return "", ""
+		}
+	}
+}
+
+func otherlodeImpl(ss any) (kind int, name string) {
+	if ss == nil {
+		return 0, ""
+	}
+	t := reflect.TypeOf(ss)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Name() == "" || t.PkgPath() == "" {
+		return 0, ""
+	}
+	name = t.PkgPath() + "." + t.Name()
+	if i := strings.IndexByte(name, '['); i >= 0 {
+		name = name[:i]
+	}
+	return 3, name
+}

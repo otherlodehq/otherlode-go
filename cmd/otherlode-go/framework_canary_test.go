@@ -126,6 +126,17 @@ func TestFrameworkCanary(t *testing.T) {
 					checkMuxNaming(t, got)
 				}
 			}},
+		{"grpc-go", "google.golang.org/grpc", "OTHERLODE_CANARY_GRPC", "", grpcReleases, grpcDir,
+			func(t *testing.T, dir string, flags ...string) string {
+				return buildEchoRule(t, toolBin, dir, grpcRule, flags...)
+			},
+			func(string) func([]payload) bool { return grpcCounted(grpcWant()) },
+			func(t *testing.T, _ string, got []payload, out string) {
+				checkGrpcCounts(t, got, out)
+				if !t.Failed() {
+					checkGrpcNaming(t, got)
+				}
+			}},
 	}
 	for _, m := range mods {
 		t.Run(m.name, func(t *testing.T) {

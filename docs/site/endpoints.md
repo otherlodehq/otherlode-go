@@ -1,10 +1,10 @@
 ---
 title: Endpoints
-description: How the Go agent finds and counts the routes of net/http's ServeMux, of gin, of echo v4, of echo v5, of chi and of gorilla/mux, how it names a route and its handler, and when it switches a module off.
+description: How the Go agent finds and counts the routes of net/http's ServeMux, of gin, of echo v4, of echo v5, of chi and of gorilla/mux and the methods of grpc-go, how it names a route and its handler, and when it switches a module off.
 order: 40
 ---
 
-The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http`, [gin](#gin), [echo v4](#echo-v4), [echo v5](#echo-v5), [chi](#chi) and [gorilla/mux](#gorillamux). It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
+The agent lists the routes that every `http.ServeMux` in your binary accepts and counts the requests each one receives, so a route that no request reached reads as never called. It counts `net/http`, [gin](#gin), [echo v4](#echo-v4), [echo v5](#echo-v5), [chi](#chi) and [gorilla/mux](#gorillamux), and it counts the methods of a [grpc-go](#grpc-go) server. It is separate from the [method and branch counters](methods-and-branches). It reports a route wherever the code that registered it lives, including the ones `net/http/pprof` and `expvar` register.
 
 The agent records endpoints in the builds it makes with Go 1.26 and Go 1.27. You change nothing in your code. A build that also covers `net/http`, such as `go test -coverpkg=all`, records none. [When the agent switches the module off](#when-the-agent-switches-the-module-off) says why.
 
@@ -63,7 +63,7 @@ The agent sends the include rules the binary was built with in every manifest. T
 
 ## Framework markers
 
-The agent counts the routes of `net/http`'s `ServeMux`, of gin, of echo v4, of echo v5, of chi and of gorilla/mux, and no other router. When the binary links one of these packages, the agent reports a framework marker:
+The agent counts the routes of `net/http`'s `ServeMux`, of gin, of echo v4, of echo v5, of chi and of gorilla/mux, the methods of grpc-go, and no other router. When the binary links one of these packages, the agent reports a framework marker:
 
 | Marker | Package |
 |---|---|
@@ -103,7 +103,7 @@ The path includes the prefix of its router group. The agent sends the path as re
 
 Two registrations of one verb and template, such as two engines that register `GET /health`, are one route. When they name two handler classes or two registrant packages, the route carries neither.
 
-The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release it hasn't read, a copy of gin with a change to a function it reads, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gin from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of gin that it reads with the ones it holds for gin 1.9.0 to 1.9.1, 1.10.0 to 1.10.1, 1.11.0 and 1.12.0. A release or copy of gin with a change to a function it reads, a build that covers gin and a build that places gin inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gin from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
 The module holds up to 8,190 distinct routes. A registration that panics inside gin's tree can use one up without declaring a route. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
@@ -138,7 +138,7 @@ echo keeps the parameters of a route by position, so `/u/:id` registered after `
 
 Two registrations of one verb and template, such as two routers that register `GET /health`, are one route, with the same rule for the handler and registrant.
 
-The agent compares the functions of echo that it reads with the ones it holds for echo 4.11.0 to 4.11.4, 4.12.0, 4.13.0 to 4.13.4, 4.14.0 to 4.16.0 and 4.16.1 to 4.16.6. A release it hasn't read, a copy of echo with a change to a function it reads, a build that covers echo and a build that places echo inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept echo from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of echo that it reads with the ones it holds for echo 4.11.0 to 4.11.4, 4.12.0, 4.13.0 to 4.13.4, 4.14.0 to 4.16.0 and 4.16.1 to 4.16.6. A release or copy of echo with a change to a function it reads, a build that covers echo and a build that places echo inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept echo from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
 The module holds up to 8,190 distinct routes. A registration that replaces a route under another verb or template can use one up without declaring a route, and so can a registration that panics. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
@@ -177,7 +177,7 @@ Two registrations of one verb and template, such as two `Echo` values that regis
 
 An `Echo` counts only when its router is echo's default router, or one or more concurrent routers from `NewConcurrentRouter` over it. A router of another type, such as your own router that wraps the default one, switches the module off with `ROUTES_NOT_COUNTED` when you create that `Echo`. The reason names the router's type. From then on the module declares no route and counts none, on any `Echo`.
 
-The agent compares the functions of echo that it reads with the ones it holds for echo 5.0.0 to 5.0.2, 5.0.3 to 5.0.4, 5.1.0, 5.1.1, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.4.0, 5.4.1 to 5.4.2, 5.4.3 to 5.4.7 and 5.5.0. A release it hasn't read, a copy of echo with a change to a function it reads, a build that covers echo and a build that places echo inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept echo from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of echo that it reads with the ones it holds for echo 5.0.0 to 5.0.2, 5.0.3 to 5.0.4, 5.1.0, 5.1.1, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.4.0, 5.4.1 to 5.4.2, 5.4.3 to 5.4.7 and 5.5.0. A release or copy of echo with a change to a function it reads, a build that covers echo and a build that places echo inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept echo from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
 The module holds up to 8,190 distinct routes. A registration that replaces a route under another template can use one up without declaring a route, and so can a registration that panics. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot switches it off with `ADVICE_FAILED`.
 
@@ -228,13 +228,13 @@ When one template has a `*` route and a verb route, they are two routes. `* /x` 
 
 `Handle("/x/*", sub)`, `Handle("/x", sub)` and `Handle("/x/", sub)` don't shift the path that `sub` matches, so the templates of `sub` repeat the prefix, as `RoutePattern()` does in chi. A route `/x/y` in `sub` is declared as `/x/x/y`.
 
-The agent compares the functions of chi that it reads with the ones it holds. For `chi-5` it holds chi 5.0.0, 5.0.1, 5.0.2 to 5.0.7, 5.0.8, 5.0.9 to 5.0.10, 5.0.11, 5.0.12, 5.0.13 to 5.1.0, 5.2.0 to 5.2.1, 5.2.2, 5.2.3, 5.2.4 to 5.2.5, 5.3.0, 5.3.1, 5.3.2 and 5.4.0 to 5.5.0. For `chi-1` it holds chi 1.5.2 to 1.5.5, whose functions are the ones in chi 5.0.0. A release it hasn't read, a copy of chi with a change to a function it reads, a build that covers chi and a build that places chi inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept chi from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
+The agent compares the functions of chi that it reads with the ones it holds. For `chi-5` it holds chi 5.0.0, 5.0.1, 5.0.2 to 5.0.7, 5.0.8, 5.0.9 to 5.0.10, 5.0.11, 5.0.12, 5.0.13 to 5.1.0, 5.2.0 to 5.2.1, 5.2.2, 5.2.3, 5.2.4 to 5.2.5, 5.3.0, 5.3.1, 5.3.2 and 5.4.0 to 5.5.0. For `chi-1` it holds chi 1.5.2 to 1.5.5, whose functions are the ones in chi 5.0.0. A release or copy of chi with a change to a function it reads, a build that covers chi and a build that places chi inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept chi from being woven, such as the first function that differed, a cover build or the include rules. The binary links and serves as it does without the agent.
 
 Each module holds up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot, or a failure while the agent declares a route, switches it off with `ADVICE_FAILED`.
 
 ## gorilla/mux
 
-The agent declares and counts the routes of gorilla/mux in the `gorilla-mux` module, for `github.com/gorilla/mux` 1.7.0 to 1.8.1. Any other release leaves the module off with `HOOK_UNMATCHED`. It has no setting and needs no change in your code. Keep gorilla/mux outside your include rules: a build that places it inside them leaves the module off. When the module is off, Otherlode reads none of its routes as never called.
+The agent declares and counts the routes of gorilla/mux in the `gorilla-mux` module, for `github.com/gorilla/mux` 1.7.0 to 1.8.1. A release whose code differs from these leaves the module off with `HOOK_UNMATCHED`. It has no setting and needs no change in your code. Keep gorilla/mux outside your include rules: a build that places it inside them leaves the module off. When the module is off, Otherlode reads none of its routes as never called.
 
 A router is declared when it serves its first request, never when you register a route, so a `mux.Router` that never serves declares nothing. The agent walks the router's routes at that moment, including the routes of every sub-router that `Subrouter` made. A route you add to a router after that is declared when that router serves its next request. A router that a route holds as its handler, such as `r.PathPrefix("/nest/").Handler(nested)`, declares its routes when it serves its first request, the same way. A router that a `net/http` `ServeMux` or another framework serves is a router of its own. gorilla/mux matches a route against the whole request path, so its templates are the paths you registered and lack only a prefix that `http.StripPrefix` removed.
 
@@ -269,7 +269,7 @@ A route keeps the verb and the template it had when the agent declared it. Chang
 
 A route without a handler is declared when it gets one.
 
-The agent compares the functions of gorilla/mux that it reads with the ones it holds for gorilla/mux 1.7.0, 1.7.1, 1.7.2, 1.7.3, 1.7.4, 1.8.0 and 1.8.1. A release it hasn't read, a copy of gorilla/mux with a change to a function it reads, a build that covers gorilla/mux and a build that places gorilla/mux inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gorilla/mux from being woven. The binary links and serves as it does without the agent.
+The agent compares the functions of gorilla/mux that it reads with the ones it holds for gorilla/mux 1.7.0, 1.7.1, 1.7.2, 1.7.3, 1.7.4, 1.8.0 and 1.8.1. A release or copy of gorilla/mux with a change to a function it reads, a build that covers gorilla/mux and a build that places gorilla/mux inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept gorilla/mux from being woven. The binary links and serves as it does without the agent.
 
 Two shapes of route switch the module off with `ROUTES_NOT_COUNTED`, because a request then has no one route to count into. The module declares no route from then on, and the reason names the route's template:
 
@@ -289,24 +289,50 @@ The module then switches off with `ROUTES_NOT_COUNTED`, and the reason names the
 
 The module holds up to 8,190 distinct routes. Past that, it switches off with `TOO_MANY_ROUTES`. A request that matches a route with no slot, or a failure while the agent declares a route, switches it off with `ADVICE_FAILED`.
 
+## grpc-go
+
+The agent declares and counts the methods of grpc-go servers in the `grpc-go` module, for `google.golang.org/grpc` 1.63.0 to 1.86.0. A release whose code differs from these leaves the module off with `HOOK_UNMATCHED`. It has no setting and needs no change in your code. Keep grpc-go outside your include rules: a build that places it inside them leaves the module off. When the module is off, Otherlode reads none of its methods as never called.
+
+A method is declared when you register its service, with `Server.RegisterService` or a generated `RegisterXServer` function. The agent declares every method and every stream of the service, whether or not the server ever serves. A `grpc.Server` that you build and never serve declares its methods, and they read never called. grpc's own services are declared like yours: registering the health service declares `POST /grpc.health.v1.Health/Check`, and `reflection.Register` declares the reflection methods.
+
+A call counts for a method when a server found the method in a service you registered. The count comes before the server's interceptors run, so a call that an interceptor rejects still counts. These count nothing and declare nothing:
+
+- A call to a service or method the server doesn't hold, including one that an `UnknownServiceHandler` serves. A proxy built on `UnknownServiceHandler` shows no gRPC endpoints.
+- A call with a malformed method name.
+
+A method is named by the verb `POST` and the template `/pkg.Service/Method`, which is the service name and the method name as you registered them. The verbatim template is the same string, and the template kind is path. The agent doesn't change a name: a service name with `*` or `{` in it, or an empty one, is a template like any other. A unary method and a streaming method look the same, and so do the three kinds of stream.
+
+Otherlode names an endpoint by its verb and template alone, so a gRPC method and an HTTP route with the same verb and template, such as `POST /pkg.Service/Method`, are one endpoint. A call through `Server.ServeHTTP` counts twice: in `net-http` for the `ServeMux` pattern that routed it, and in `grpc-go` for the method.
+
+One service name registered on two servers is one method with one count, and the counts of both servers add. A copy of a `ServiceDesc` under another name declares its own methods under its own name, and each name counts apart, whether the copy is on the same server or on another.
+
+- **Handler.** The handler class is the type of the implementation you passed to `RegisterService`, without the pointer, such as `example.com/shop/orders.Server`. A generic type names the generic type, not the instance. The agent sends no handler method. A nil implementation, or one whose type has no name, sends no handler.
+- **Registrant.** The import path of the package of the first function on the stack that isn't in the root package `google.golang.org/grpc`. For a service that `protoc` generated, that is the generated package, such as `example.com/shop/orderspb`. For the health service it is `google.golang.org/grpc/health/grpc_health_v1`. For a service you register by calling `RegisterService` yourself, it is the package that made the call.
+
+A method whose registrations name two handler classes or two registrant packages carries neither, as a [route](#what-the-agent-records-about-the-handler) does.
+
+The agent compares the functions of grpc-go that it reads with the ones it holds for grpc-go 1.63.0 to 1.86.0. A release or copy of grpc-go with a change to a function it reads, a build that covers grpc-go and a build that places grpc-go inside your include rules leave the module off with `HOOK_UNMATCHED`. The reason says what kept grpc-go from being woven. The binary links and serves as it does without the agent.
+
+The module holds up to 8,190 distinct methods, and each service name counts its methods apart. Past that, it switches off with `TOO_MANY_ROUTES`. A failure while the agent declares a service switches it off with `ADVICE_FAILED`.
+
 ## When the agent switches a module off
 
-The `net/http`, `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1` and `gorilla-mux` modules can each switch themselves off, and one switching off doesn't stop the others. A module that is off counts no route and logs this warning once, with the reason:
+The `net/http`, `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1`, `gorilla-mux` and `grpc-go` modules can each switch themselves off, and one switching off doesn't stop the others. A module that is off counts no route and logs this warning once, with the reason:
 
 ```text
 otherlode: warning: endpoint module net-http disabled itself: <reason>
 ```
 
-The module name is `net-http`, `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1` or `gorilla-mux`.
+The module name is `net-http`, `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1`, `gorilla-mux` or `grpc-go`.
 
-Routes the module declared before it switched off stay in Otherlode's list, and their counts stop. Otherlode lists the module as disabled with its kind and reason, and doesn't read a route that module declared as never called. A `HOOK_UNMATCHED` from `echo-4` or `echo-5` does this for the routes of both echo modules, and one from `chi-5` or `chi-1` does it for the routes of both chi modules. One from `gorilla-mux` does it for the routes of that module alone.
+Routes the module declared before it switched off stay in Otherlode's list, and their counts stop. Otherlode lists the module as disabled with its kind and reason, and doesn't read a route that module declared as never called. A `HOOK_UNMATCHED` from `echo-4` or `echo-5` does this for the routes of both echo modules, and one from `chi-5` or `chi-1` does it for the routes of both chi modules. One from `gorilla-mux` or `grpc-go` does it for the routes or methods of that module alone.
 
 | Kind | What happened | What to do |
 |---|---|---|
-| `HOOK_UNMATCHED` | The build didn't weave `net/http`, gin, echo, chi or gorilla/mux. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release of gin that the agent hasn't read, a copy of gin with a change to a function the agent reads, a build that covers gin or a build that places gin inside your include rules does it. echo v4, echo v5, chi and gorilla/mux have the same causes. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin, echo, chi and gorilla/mux releases. For `github.com/go-chi/chi`, move to chi 1.5.2 to 1.5.5 or to chi v5. For `github.com/gorilla/mux`, move to gorilla/mux 1.7.0 to 1.8.1. Name your own packages in `-coverpkg` instead of `all`. Keep gin, echo, chi and gorilla/mux outside your include rules. |
+| `HOOK_UNMATCHED` | The build didn't weave `net/http`, gin, echo, chi, gorilla/mux or grpc-go. For `net/http`, its source isn't the one this release of otherlode-go read: a new Go release line, a patch release that changed the `net/http` code the agent reads, such as `ServeMux` or `http.Handle`, or a build that covers `net/http` does this. `go test -coverpkg=all` covers it and renames its files. For gin, a release or copy of gin with a change to a function the agent reads, a build that covers gin or a build that places gin inside your include rules does it. echo v4, echo v5, chi, gorilla/mux and grpc-go have the same causes. The binary links and serves as it does without the agent. | Build with a release of otherlode-go that reads your Go release and your gin, echo, chi, gorilla/mux and grpc-go releases. For `github.com/go-chi/chi`, move to chi 1.5.2 to 1.5.5 or to chi v5. For `github.com/gorilla/mux`, move to gorilla/mux 1.7.0 to 1.8.1. For `google.golang.org/grpc`, move to grpc-go 1.63.0 to 1.86.0. Name your own packages in `-coverpkg` instead of `all`. Keep gin, echo, chi, gorilla/mux and grpc-go outside your include rules. |
 | `ROUTES_NOT_COUNTED` | `GODEBUG=httpmuxgo121=1` is set, in the environment, in a `//go:debug` line or in `go.mod`. `ServeMux` then matches routes by the rules of Go 1.21, which keep no pattern to count. The module declares nothing. For echo v5, an `Echo` uses a router that is neither echo's default router nor concurrent routers over it, and the reason names the router's type. The module declares no route from then on. For chi, one `*chi.Mux` is mounted under two different prefixes, or is mounted and also served on its own, and the reason names one of its mount patterns. For gorilla/mux, a route has a handler and a sub-router, or a matcher after its sub-router, or a route served a request that a router reached through `Match` had matched. The reason names the route's template, such as `/api/*`. | Remove the setting to count routes. Use echo's default router, or concurrent routers over it, to count echo v5 routes. Mount each chi router under one prefix, and serve a mounted router only through its mount. For gorilla/mux, give the handler a route of its own, add every matcher of a route before you call `Subrouter`, and reach a router through `Subrouter` or a route of its own rather than through `Match`. |
-| `TOO_MANY_ROUTES` | The binary registered more distinct routes than the module holds: 8,191 in `net/http`, 8,190 in `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1` or `gorilla-mux`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs. |
-| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http`, gin, echo, chi or gorilla/mux goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
+| `TOO_MANY_ROUTES` | The binary registered more distinct routes than the module holds: 8,191 in `net/http`, 8,190 in `gin`, `echo-4`, `echo-5`, `chi-5`, `chi-1`, `gorilla-mux` or `grpc-go`. The module can't count the last one, so it switches off whole and counts none. The route that found no slot, and every new route registered after it, is not declared. | Register fewer distinct verb and template pairs, or fewer services and methods for grpc-go. |
+| `ADVICE_FAILED` | Recording or reading the routes failed. The module switches off, and `net/http`, gin, echo, chi, gorilla/mux or grpc-go goes on as it does without the agent. | Report it to Otherlode with the logged reason. |
 
 To see the second case, run a binary the agent built with the setting:
 

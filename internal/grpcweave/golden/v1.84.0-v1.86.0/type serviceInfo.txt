@@ -1,0 +1,5 @@
+serviceInfo struct {
+	serviceImpl any                    // Implementation for the methods in this service.
+	streams     map[string]*StreamDesc // Streaming descriptors and wrapped unary descriptors for this service.
+	mdata       any
+}

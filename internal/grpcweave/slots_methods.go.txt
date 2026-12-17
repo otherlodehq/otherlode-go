@@ -1,0 +1,11 @@
+package grpc
+
+func otherlodeAttach(info *serviceInfo, sd *ServiceDesc, ms, ss []int32) {
+	if len(sd.Methods) > 0 {
+		info.otherlodeMB = uintptr(otherlodePtr(&sd.Methods[0]))
+	}
+	if len(sd.Streams) > 0 {
+		info.otherlodeSB = uintptr(otherlodePtr(&sd.Streams[0]))
+	}
+	info.otherlodeMS, info.otherlodeSS = ms, ss
+}

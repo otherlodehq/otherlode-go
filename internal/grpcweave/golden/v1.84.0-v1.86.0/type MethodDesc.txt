@@ -1,0 +1,4 @@
+MethodDesc struct {
+	MethodName string
+	Handler    MethodHandler
+}

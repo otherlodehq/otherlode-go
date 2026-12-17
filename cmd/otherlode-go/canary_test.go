@@ -218,18 +218,73 @@ func TestCanaryMuxLeavesTheInitOrderOfTheApplication(t *testing.T) {
 	}
 }
 
+func TestCanaryGrpcLeavesTheInitOrderOfTheApplication(t *testing.T) {
+	dir := fixture(t, "grpcorder")
+	rule := "OTHERLODE_INCLUDE_PACKAGES=example.com/grpcorder,a.example/one,b.example/two,github.com/aaa/pre,github.com/zzz/post,google.golang.org/grpcz,go.a/x,go.z/x"
+	asm := "-gcflags=google.golang.org/grpc=-S"
+	task := func(out string) initTask { return initTaskOf(t, out, "google.golang.org/grpc") }
+	wovenTask := task(buildWith(t, dir, []string{rule}, "build", asm, "-o", "woven", "."))
+	out, err := runIn(dir, goEnv(), "go", "build", asm, "-o", "plain", ".")
+	if err != nil {
+		t.Fatalf("plain build: %v\n%s", err, out)
+	}
+	plainTask := task(out)
+	if wovenTask.size != plainTask.size || plainTask.size == 0 || len(plainTask.rels) == 0 || !slices.Equal(wovenTask.rels, plainTask.rels) {
+		t.Fatalf("grpc init task\nwoven: %+v\nplain: %+v", wovenTask, plainTask)
+	}
+	run := func(bin string) (string, []string) {
+		cmd := exec.Command("./" + bin)
+		cmd.Dir, cmd.Env = dir, append(goEnv(), "OTHERLODE_ENABLED=false", "GODEBUG=inittrace=1")
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err, stderr.String())
+		}
+		return stdout.String(), inittraceOrder(stderr.String())
+	}
+	wOut, wTrace := run("woven")
+	pOut, pTrace := run("plain")
+	if w, p := initLines(wOut), initLines(pOut); !slices.Equal(w, p) || len(w) != 8 {
+		t.Fatalf("init order\nwoven: %q\nplain: %q", w, p)
+	}
+	own := func(p string) bool { return strings.HasPrefix(p, "go.otherlode.dev/") }
+	var extra, kept []string
+	for _, p := range wTrace {
+		if own(p) {
+			extra = append(extra, p)
+		} else {
+			kept = append(kept, p)
+		}
+	}
+	var plainKept []string
+	for _, p := range pTrace {
+		if !own(p) {
+			plainKept = append(plainKept, p)
+		}
+	}
+	if !slices.Equal(kept, plainKept) {
+		t.Fatalf("inittrace order\nwoven: %q\nplain: %q", kept, plainKept)
+	}
+	if want := []string{"go.otherlode.dev/go/otherlode"}; !slices.Equal(extra, want) {
+		t.Fatalf("init lines only the woven build has: %q, want %q", extra, want)
+	}
+}
+
 type initTask struct {
 	size int
 	rels []string
 }
 
-var muxTaskHeader = regexp.MustCompile(`(?m)^github\.com/gorilla/mux\.\.inittask S[A-Z]+ size=(\d+)`)
-
 func muxInitTask(t *testing.T, asm string) initTask {
 	t.Helper()
-	m := muxTaskHeader.FindStringSubmatchIndex(asm)
+	return initTaskOf(t, asm, "github.com/gorilla/mux")
+}
+
+func initTaskOf(t *testing.T, asm, pkg string) initTask {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(pkg) + `\.\.inittask S[A-Z]+ size=(\d+)`).FindStringSubmatchIndex(asm)
 	if m == nil {
-		t.Fatalf("no mux init task in the compiler's output:\n%.2000s", asm)
+		t.Fatalf("no %s init task in the compiler's output:\n%.2000s", pkg, asm)
 	}
 	var task initTask
 	task.size, _ = strconv.Atoi(asm[m[2]:m[3]])

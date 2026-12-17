@@ -1,0 +1,2 @@
+processRPC <- Server.handleStream
+register <- Server.RegisterService

@@ -116,6 +116,15 @@ func (n *namer) handler(kind int, name, file string) (class, method, descriptor 
 			rest = rest[:i]
 		}
 		class, method = n.mapMain(pkg)+"."+rest, "ServeHTTP"
+	case 3:
+		pkg, rest := splitName(name)
+		if pkg == "" {
+			return "", "", ""
+		}
+		if i := strings.IndexByte(rest, '['); i >= 0 {
+			rest = rest[:i]
+		}
+		return n.mapMain(pkg) + "." + rest, "", ""
 	default:
 		return "", "", ""
 	}
