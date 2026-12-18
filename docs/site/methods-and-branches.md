@@ -37,6 +37,15 @@ otherlode: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this releas
 
 `otherlode-go test` and a test binary print neither.
 
+A function in a package your binary links still reports, with no hits if it never runs. What Otherlode cannot show is a package that nothing links at all. To find those, run Go's `deadcode` tool in your module:
+
+```sh
+go install golang.org/x/tools/cmd/deadcode@latest
+deadcode -test ./...
+```
+
+It lists every function that no command and no test of your module reaches, including each function of a package nothing imports. It checks one platform and tag set at a time: the ones you run it with, which `GOOS`, `GOARCH` and its `-tags` flag set.
+
 ### What the agent records about a function
 
 | Fact | Meaning |
