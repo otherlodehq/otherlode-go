@@ -34,8 +34,10 @@ A change that breaks one of these needs an ADR first.
   such. A fatal problem disables the agent entirely: a missing instance is
   visible, a zero-hit one reads as dead code.
 - **An application with the agent runs as it does without it, apart
-  from counting.** Its stack traces keep their line numbers, and its
-  packages gain no exported identifier and no method.
+  from counting and the end of the process.** Its stack traces keep
+  their line numbers, and its packages gain no exported identifier and
+  no method. While the final report is sent, for at most 5 seconds, the
+  process stays alive and its goroutines keep running (ADR 0028).
 - **Shape comes from the original source**, not from what another tool
   rewrote, so other tools never change a result.
 - **The hot path is one array increment.** No lock, map, allocation,

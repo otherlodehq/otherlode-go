@@ -67,3 +67,10 @@ echo stores parameters by position, so `/u/:id` and `/u/:name` land on one tree 
 - A request that matches a replaced route counts, and the endpoint carries no handler.
 - gin's 9-method `Any` and echo v4's 11-method `Any` are one row each.
 - Each read body set has a hit oracle. It registers every route shape, serves one request to each, and checks every declared route counted and slot 0 stayed empty. The shapes include a replaced route, a duplicate, a removed and re-added route, both `RouteNotFound` branches, a panic in registration, a nil handler and `Router().Add`.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **Identity and verb stand:** the template rules, the trailing slash and the host kept out of identity, `Any` as one endpoint with verb `*`, and `Match` as one endpoint per method.
+- **The other *revisit* items stand:** a hit as a match before middleware, what is declared, replaced routes, handler and registrant, and slots.

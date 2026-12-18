@@ -45,3 +45,9 @@ A spike wove `_test.go` files on go1.26.12 and go1.27.5. `go test` output stayed
 - **Leave out conversion and widened edges.** Rejected: it drops `httptest.NewServer(h)`, the common Go handler test, and `reflect` callers, and saves 0.06 MB on `store.test`. A cut in the agent cannot be undone for stored runs.
 - **Refuse a test file the weave cannot take,** as production does. Rejected: a test build that worked on the last version would stop building.
 - **Default a test run's service name to the production one.** Rejected for now: the runtime cannot tell which production service a package belongs to.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **Test callers stay in the manifest.** The growth is in test runs only, and a cut in the agent cannot be undone for stored runs. With the `<pkg>.test` default, they reach a production service only when the adopter sets the service name.

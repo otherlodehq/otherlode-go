@@ -31,3 +31,9 @@ ADR 0026 defines the gate that decides whether a run sets `call_edges_recorded`.
 - **No setting; never send the signal.** Rejected: adopters who accept the listed gaps get no uncalled roots and no clusters.
 - **A build-time flag.** Rejected: the other settings are read at start-up, and the gate already reads what the build recorded.
 - **Name it for the server's verdict, such as `OTHERLODE_UNCALLED`.** Rejected: the agent reports observations; the name says what the run states about its own edges.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **The setting name `OTHERLODE_CALL_EDGES_RECORDED` stands.** It states a fact, as `OTHERLODE_TEST_RUN` does, and mirrors its wire field. The edges go out either way, so a name ending in `_ENABLED` would mislead.

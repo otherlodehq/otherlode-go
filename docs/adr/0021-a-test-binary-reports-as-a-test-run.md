@@ -40,3 +40,10 @@ Decided in the chunk 8 build review. The advisor's rule of no added output under
 - **Delivery warnings.** In a test binary the runtime prints a delivery warning, scheduled or final, only when `OTHERLODE_EXPORT_URL` is set. With the default URL a test run that cannot deliver is missing on the server, which is visible.
 - **What still prints.** A setting the runtime rejects still warns, and so does an endpoint module that turned itself off. Neither is the default case.
 - **A binary built without the tool.** When the runtime finds no table and the main package's import path ends in `.test`, it stays off and prints nothing, so plain `go test` with the blank import is quiet. A production main whose import path ends in `.test` gets the same treatment: the agent is off and the instance is missing, as for any fatal problem, but it prints no error.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **A test run's service name stays `<pkg>.test` by default.** The runtime cannot tell which production service a package belongs to. A build-time name would be a new opt-in setting, never a change of this default.
+- **A binary built without the tool whose main path ends in `.test` stays off and prints nothing.** Without the build table the runtime has no structural fact, and plain `go test` must stay quiet. The link's own check reads the table's test flag instead of the suffix.

@@ -46,3 +46,10 @@ Amended on 2026-12-16, during the build of the gin module and before any release
 Placing a third-party router inside the include rules is rare, and the module reports why it is off. Server ADR 0114 keeps what that withholds to the framework's own endpoints.
 
 Rejected: **probe the original bodies and weave the framework into the result.** It needs a second set of edit anchors per read release, one for each probe layout, which doubles the surface the completeness check guards.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **The module name `gin` stands**, with `echo-4` and `echo-5`, which Luke accepted on 2026-12-17. The server reads the name as written, and it freezes at v0.1.0.
+- **The other *revisit* items stand:** match by exact body set with the completeness check, and weaving outside the include rules as amended.

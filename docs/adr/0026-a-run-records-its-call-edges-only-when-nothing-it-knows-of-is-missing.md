@@ -50,3 +50,9 @@ The Java agent accepts the same for reflection and for an out-of-scope subclass 
 - **Set the signal on every production run.** Rejected: a skip or an unwoven importer loses edges the run can see it lost.
 - **Leave the signal unset until an oracle proves no gap.** Rejected: no oracle covers every program. The hit oracle and the fixtures bound the gaps, and each gap left is listed above.
 - **Gate on the count of edges into skipped packages.** Rejected: a skipped package's own calls are lost too, and that count does not see them.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **The accepted gaps stand as the adopter's documented risk:** an in-scope interface satisfied by a value out-of-scope code builds, methods reached only by reflection, a `//go:linkname` pull from outside the include rules, and assembly calling another package. Each can make a called method read uncalled, and only when the adopter turns the signal on. The call-graph page lists all four.

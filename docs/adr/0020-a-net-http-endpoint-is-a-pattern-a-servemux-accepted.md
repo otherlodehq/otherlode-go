@@ -72,3 +72,10 @@ When the binary links gin, chi, echo, gorilla/mux or grpc-go, the run reports a 
 - **The framework name is `net-http`, the endpoint id is the slot, and there are 8192 slots.** Marker ids are `go-gin`, `go-chi`, `go-echo`, `go-gorilla-mux` and `go-grpc`, each sent when the binary links that framework's own import path.
 - **A build that covers `net/http`,** such as `-coverpkg=all`, hands the compiler rewritten files, so the weave does not match and the module reports `HOOK_UNMATCHED`.
 - **Follow-up.** Go unescapes a pattern's literal segments, so `/caf%C3%A9` and `/café` are one pattern to Go but two identities here.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **Identity stands:** the normalisation rules, the host kept out of identity, and one slot per identity. They merge endpoints and never split one, the shape Luke accepted for chi, gorilla/mux and grpc-go.
+- **The other *revisit* items stand as written:** the weave of std `ServeMux`, a hit as `r.pat != nil`, `httpmuxgo121`, handler naming and the registrant package, and framework markers meaning "linked".

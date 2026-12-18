@@ -58,3 +58,13 @@ The second spike measured what M3 costs:
 
 - `syscall.Exit`, an unrecovered panic, a fatal runtime error and C `exit()` from cgo run no exit hook, so they send no final report.
 - A binary whose exit seam is a stamp sends no final report. The link warns.
+
+## Amended on 2026-12-18: the revisit items, ruled
+
+A Fable agent ruled on the items this record marked *revisit*, at Luke's delegation, after a check of each against the code.
+
+- **The setting is `OTHERLODE_FINAL_REPORT_ENABLED`**, default `true`, for production and test binaries alike. It replaces `OTHERLODE_FINAL_FLUSH`, and the old name is not read. A switch that turns a feature on or off ends in `_ENABLED` in both agents, as `OTHERLODE_ENABLED` and `OTHERLODE_STATIC_BASELINE_ENABLED` do, and "final flush" names only the closing batch, while this switch removes the whole exit send.
+- **The final report stays on by default.** Off would lose the last interval's hits and every run shorter than the flush interval. The agent's invariant now reads "apart from counting and the end of the process": while the final report is sent, for at most 5 seconds, the process stays alive and its goroutines keep running. This covers `os.Exit` and `log.Fatal` as well as a return from `main`.
+- **The cap stays 5 seconds.**
+- **No minimum lifetime.** A short process sends its final report. A cutoff would leave a short job silently absent, and code a long-lived instance declares would read never hit. Compression is no remedy for the size: the collector's ingest refuses any `Content-Encoding` but `identity`. Bytes and run counts from short runs are to be measured once an adopter exists.
+- **A signal still sends no final report, pending a spike.** It is the one way live code can read never hit under default settings: a service with no SIGTERM handler loses the hits since its last flush on every deploy. A spike before v0.1.0 tries a weave of `os/signal`: at delivery, under the package's own lock, it sends the final report only when no handler of the app wants SIGTERM, then dies through the runtime's own signal path. It ships only if every one of the 26 signal cases matches plain Go in status and output, apart from the delay. Any difference parks it, and this gap stays accepted for v0.1.0.
