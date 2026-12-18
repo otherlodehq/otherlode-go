@@ -135,8 +135,8 @@ func settingsDigest() (string, error) {
 
 func importPath() (string, bool) {
 	full := os.Getenv("TOOLEXEC_IMPORTPATH")
-	path, _, variant := strings.Cut(full, " [")
-	return path, variant
+	path, rest, _ := strings.Cut(full, " [")
+	return path, rest == strings.TrimSuffix(path, "_test")+".test]"
 }
 
 func compileArgs(toolPath string, raw []string) ([]string, error) {
