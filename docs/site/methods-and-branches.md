@@ -21,6 +21,22 @@ A function with no body, such as one written in assembly, gets no counter. The a
 
 Go has no classes, so the agent reports a function under the receiver type it belongs to, such as `example.com/shop/orders.Service`. A function with no receiver belongs to its source file, such as `example.com/shop/orders/place.go`. A closure belongs to the class of the function that holds it, and a closure in a package-level variable's initialiser belongs to the variable's source file.
 
+### Classes that never load
+
+Otherlode reports a class as never loaded only from a static baseline. `otherlode-go` makes none, so no Go class reads never loaded. When you set `OTHERLODE_STATIC_BASELINE_ENABLED` to any value other than an empty one or `false`, in any case and with spaces around it ignored, `otherlode-go build` prints one warning and builds the same binary it builds without the setting:
+
+```text
+otherlode-go: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so the build links none
+```
+
+When the agent starts and is on, it prints one more:
+
+```text
+otherlode: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so it sends none
+```
+
+`otherlode-go test` and a test binary print neither.
+
 ### What the agent records about a function
 
 | Fact | Meaning |

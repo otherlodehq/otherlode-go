@@ -151,6 +151,9 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 	if cfg.finalFlush && table.exit != nil {
 		table.exit(r.exitHook)
 	}
+	if cfg.staticBaseline != "" {
+		warn("OTHERLODE_STATIC_BASELINE_ENABLED is '" + cfg.staticBaseline + "', but this release of otherlode-go has no static baseline, so it sends none")
+	}
 	return r, ""
 }
 

@@ -17,6 +17,9 @@ func wrap(sub string, args []string) int {
 	if len(loadRules().include) == 0 {
 		return fatalf("%s", noRulesMessage())
 	}
+	if v := strings.TrimSpace(os.Getenv("OTHERLODE_STATIC_BASELINE_ENABLED")); sub == "build" && v != "" && !strings.EqualFold(v, "false") {
+		fmt.Fprintf(os.Stderr, "otherlode-go: warning: OTHERLODE_STATIC_BASELINE_ENABLED is '%s', but this release of otherlode-go has no static baseline, so the build links none\n", v)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return fatalf("finding its own executable: %v", err)

@@ -1,5 +1,5 @@
 ---
-status: accepted, amends ADR 0018
+status: accepted, amends ADR 0018, parked for v0.1.0 (see the end)
 ---
 
 # The static baseline is made only when the build asks, and claims this module's builds
@@ -80,3 +80,14 @@ A Go class reads never loaded when its package is inside the include rules and n
 ## Amends ADR 0018
 
 The claim covers this module's builds, not every configuration of each `go.mod` on disk. The listing never resolves an import that leaves the module, and the per-`go.mod` resolution of the 2026-12-14 amendment is dropped. A setting read at build decides whether a listing is made. The string lives in the runtime package, so ADR 0018's amendment of ADR 0003 no longer applies.
+
+## Amended on 2026-12-18: parked for v0.1.0
+
+A Fable agent decided this in Luke's place, under the merge gate recorded before the gate ran.
+
+The gate's fresh verifier found a false claim. The module's `go.mod` requires module A only. A second module file in the same directory also requires module X, and a command of the module imports X, which imports a listed package. `otherlode-go build` of another command lists that package, and `go build -modfile` of the first command links it. A `-mod=mod` build that adds the requirement to `go.mod` does the same. The search rests on `go.mod` naming every module that provides a package to a build, which holds only for a read-only or vendor build of that `go.mod`. The gate parks the work on any false claim from that verifier, and the limits above were frozen before it ran.
+
+- **v0.1.0 makes and sends no listing.** The walk, the dependency search, the hash and the wiring are left out of it.
+- **The setting only warns.** This replaces the section "The setting" above. `OTHERLODE_STATIC_BASELINE_ENABLED` set to any value but empty or `false`, ignoring case and surrounding spaces, gives one warning from `otherlode-go build` and one from the agent at start-up. Each warning names the value and says this release has no static baseline. The build's output equals a build without the setting. `otherlode-go test`, a test binary and an agent that is off print nothing about it.
+- **The park does not revive ADR 0018's rule.**
+- **A reopening is a new record after v0.1.0,** with its own gate and its limits frozen before the gate runs.

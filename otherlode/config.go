@@ -32,6 +32,7 @@ type config struct {
 	testRun           bool
 	finalFlush        bool
 	callEdgesRecorded bool
+	staticBaseline    string
 	refusal           string
 }
 
@@ -46,6 +47,9 @@ func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(
 	if testPkg == "" {
 		c.testRun = parseBool(warn, "OTHERLODE_TEST_RUN", get("OTHERLODE_TEST_RUN"), false)
 		c.callEdgesRecorded = parseBool(warn, "OTHERLODE_CALL_EDGES_RECORDED", get("OTHERLODE_CALL_EDGES_RECORDED"), false)
+		if v := get("OTHERLODE_STATIC_BASELINE_ENABLED"); v != "" && !strings.EqualFold(v, "false") {
+			c.staticBaseline = v
+		}
 	}
 	attrs := parseAttributes(warn, getenv("OTEL_RESOURCE_ATTRIBUTES"))
 	pick := func(check func(func(string), string, string) *string, sources ...[2]string) *string {
