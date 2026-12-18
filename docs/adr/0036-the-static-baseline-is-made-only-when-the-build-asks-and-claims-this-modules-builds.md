@@ -1,5 +1,5 @@
 ---
-status: accepted, amends ADR 0018, parked for v0.1.0 (see the end)
+status: accepted, amends ADR 0018, parked for v0.1.0 (see the end), rule superseded by ADR 0037
 ---
 
 # The static baseline is made only when the build asks, and claims this module's builds
