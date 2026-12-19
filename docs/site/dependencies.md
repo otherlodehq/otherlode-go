@@ -46,7 +46,7 @@ A reference belongs to the function that holds it, and a closure holds its own r
 - A reference in a function that has no [entry counter](methods-and-branches#what-gets-an-entry-counter), such as a function named `_` or one with no Go body.
 - The imports of a cgo package, which the agent does not weave. The agent records each of its files' imports.
 
-A function in a file with Go's generated-code header records its references as any other does. Otherlode treats a never-hit one as no evidence that the module is unused, so the module reads as without evidence instead of unreached.
+A function in a [generated file](methods-and-branches#generated-files) records its references as any other does. Otherlode treats a never-hit one as no evidence that the module is unused, so the module reads as without evidence instead of unreached.
 
 A run that skipped anything, such as a cgo package or a function with no Go body, lists the skip with its reason. Otherlode then cannot rule out a reference it never received, so that run's dependencies read as no live reference instead of unreferenced or unreached.
 

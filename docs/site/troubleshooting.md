@@ -40,10 +40,16 @@ otherlode-go: otherlode-go is v0.1.1 but example.com/shop requires go.otherlode.
 otherlode-go: the include rules (net/http) match the standard library package net/http/httptrace, which is never woven; name only your own packages
 ```
 
-**Another `-toolexec` tool is in the build.** `otherlode-go` can't run beside otelc, Orchestrion or another `-toolexec` tool. Remove the named flag from the build flags or `GOFLAGS`.
+**Another `-toolexec` flag is in the build.** A build has one `-toolexec` tool, and `otherlode-go` is it. Remove the flag the message names from the build flags or from `GOFLAGS`. When the message says `go env -w` set it, run `go env -u GOFLAGS`, or set it again without the flag.
 
 ```text
-otherlode-go: otherlode-go runs the build as its -toolexec tool and cannot run beside another one, such as otelc or Orchestrion; remove -toolexec=otelc from the build flags or GOFLAGS
+otherlode-go: otherlode-go runs the build as its -toolexec tool and cannot run beside another one, such as otelc or Orchestrion; remove -toolexec=otelc toolexec from GOFLAGS
+```
+
+**`GOFLAGS` can't be read.** A quote in `GOFLAGS` has no closing quote. Fix the value in the environment or with `go env -w`.
+
+```text
+otherlode-go: GOFLAGS cannot be read: unterminated ' string
 ```
 
 When the go command asks `otherlode-go` to run a program that isn't one of the Go tools, it prints this instead:
@@ -215,6 +221,8 @@ The first leaves out the type's call edges. The second reports the type as skipp
 otherlode: warning: the dependency listing is not sent because the binary carries no build info
 otherlode: warning: the dependency listing is incomplete: 12 entries are left out because the listing exceeds the ingest limits on encoded bytes or elements
 ```
+
+**Spans or traces from otelc or Orchestrion are missing.** A binary built with `otherlode-go` carries only the agent's counters. Build that binary with one tool or the other. See [otelc and Orchestrion](compatibility#otelc-and-orchestrion).
 
 **A count is missing after a deploy or a SIGTERM.** The process ended in a way that sends no final report. See [What the agent sends when the process exits](exit).
 

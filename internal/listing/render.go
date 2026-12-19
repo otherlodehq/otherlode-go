@@ -162,7 +162,7 @@ func (r *renderer) parse(f File) {
 		}
 		return true
 	})
-	r.files = append(r.files, &fileInfo{f: af, base: base, gen: ast.IsGenerated(af), imports: map[string]imp{}})
+	r.files = append(r.files, &fileInfo{f: af, base: base, gen: weave.IsGenerated(af), imports: map[string]imp{}})
 }
 
 func spelledArgs(base string, arg ast.Expr) {

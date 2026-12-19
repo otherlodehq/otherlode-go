@@ -21,3 +21,18 @@ Rejected:
 
 - **Designing coexistence before the cut.** It needs proof that the original source can be read back through otelc's `//line` directives, and a rule for the code otelc generates. Both change the weave just before a release, against the formats of one release of each tool. A mistake there counts the wrong code, which is worse than a refused build. No adopter has asked for it.
 - **Detecting the calling tool by its process or environment.** It guesses at how another tool starts its compiler.
+
+## Amendment: what the refusal reads, and what passes without a message
+
+Amended on 2026-12-19, after a check with otelc 1.3.0 and Orchestrion v1.15.0. A Fable agent ruled it in Luke's place.
+
+- **The `-toolexec` check reads the `GOFLAGS` in effect.** `otherlode-go build` and `otherlode-go test` read it with `go env GOFLAGS`, so a value set with `go env -w` counts, and split it by the go command's rules for quoted fields. Both tools document the quoted form `GOFLAGS="'-toolexec=otelc toolexec'"`, and a split on spaces missed it. A `GOFLAGS` that does not split fails the build.
+- **A plain `go build -toolexec=otherlode-go` has no such check.** The go command lets its own flag override `GOFLAGS`, and the tool does not read `GOFLAGS` at each compile.
+- **A file `otelc setup` left behind is not a refusal.** `otelc.runtime.go` shows that otelc ran once in the module, not that it runs in this build. The file is marked generated (ADR 0015).
+- **A command that wraps `otherlode-go` builds with our probes only.** `orchestrion go tool otherlode-go build`, and `otherlode-go` chained inside either tool's `toolexec`, exit 0 without the other tool's instrumentation and with no message. Our counts are right. `otelc go tool otherlode-go build` is refused by otelc. This replaces "the docs say the two cannot run together": the docs name these commands and say what each builds.
+- **The order where the weave reads otelc's rewrite needs a hand-written compile shim.** No command either tool documents reaches it. It stays an accepted gap.
+
+Rejected:
+
+- **Refusing the build while `otelc.runtime.go` is in a woven package.** otelc's own two-step flow leaves the file in place, so the refusal would block an adopter who builds one binary with each tool from the same package.
+- **Reading `GOFLAGS` at each compile to cover the plain `go build` form.** The tool cannot tell its own `-toolexec` entry from another tool's without guessing at paths.

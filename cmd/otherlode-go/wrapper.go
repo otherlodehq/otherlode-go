@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +10,23 @@ import (
 )
 
 func wrap(sub string, args []string) int {
-	for _, a := range append(strings.Fields(os.Getenv("GOFLAGS")), args...) {
-		if a == "-toolexec" || a == "--toolexec" || strings.HasPrefix(a, "-toolexec=") || strings.HasPrefix(a, "--toolexec=") {
-			return fatalf("otherlode-go runs the build as its -toolexec tool and cannot run beside another one, such as otelc or Orchestrion; remove %s from the build flags or GOFLAGS", a)
+	value, fromEnv := goflagsValue()
+	goflags, err := splitGOFLAGS(value)
+	if err != nil {
+		return fatalf("GOFLAGS cannot be read: %v", err)
+	}
+	for i, fields := range [][]string{goflags, args} {
+		for _, a := range fields {
+			if a == "-toolexec" || a == "--toolexec" || strings.HasPrefix(a, "-toolexec=") || strings.HasPrefix(a, "--toolexec=") {
+				source := "the build flags"
+				if i == 0 {
+					source = "the GOFLAGS that go env -w set"
+					if fromEnv {
+						source = "GOFLAGS"
+					}
+				}
+				return fatalf("otherlode-go runs the build as its -toolexec tool and cannot run beside another one, such as otelc or Orchestrion; remove %s from %s", a, source)
+			}
 		}
 	}
 	if len(loadRules().include) == 0 {
@@ -29,7 +44,7 @@ func wrap(sub string, args []string) int {
 		return fatalf("%v", err)
 	}
 	cmd := exec.Command("go", goArgs...)
-	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"), overlayEnv+"="+overlayFlag(args))
+	cmd.Env = append(os.Environ(), listFlagsEnv+"="+strings.Join(listFlags(args), "\n"), overlayEnv+"="+overlayFlag(goflags, args))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
@@ -41,11 +56,42 @@ func wrap(sub string, args []string) int {
 	return 0
 }
 
-func overlayFlag(args []string) string {
-	flags := append(strings.Fields(os.Getenv("GOFLAGS")), args...)
-	if out, err := exec.Command("go", "env", "GOFLAGS").Output(); err == nil {
-		flags = append(strings.Fields(string(out)), flags...)
+func goflagsValue() (string, bool) {
+	fromEnv := os.Getenv("GOFLAGS") != ""
+	if out, err := exec.Command("go", "env", "-json", "GOFLAGS").Output(); err == nil {
+		var env struct{ GOFLAGS string }
+		if json.Unmarshal(out, &env) == nil {
+			return env.GOFLAGS, fromEnv
+		}
 	}
+	return os.Getenv("GOFLAGS"), fromEnv
+}
+
+func splitGOFLAGS(s string) ([]string, error) {
+	isSpace := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
+	var out []string
+	s = strings.TrimLeftFunc(s, isSpace)
+	for s != "" {
+		if q := s[0]; q == '\'' || q == '"' {
+			i := strings.IndexByte(s[1:], q) + 1
+			if i <= 0 {
+				return nil, fmt.Errorf("unterminated %c string", q)
+			}
+			out, s = append(out, s[1:i]), s[i+1:]
+		} else {
+			i := strings.IndexFunc(s, isSpace)
+			if i < 0 {
+				i = len(s)
+			}
+			out, s = append(out, s[:i]), s[i:]
+		}
+		s = strings.TrimLeftFunc(s, isSpace)
+	}
+	return out, nil
+}
+
+func overlayFlag(goflags, args []string) string {
+	flags := append(append([]string{}, goflags...), args...)
 	for i := 0; i < len(flags); i++ {
 		if flags[i] == "-args" || flags[i] == "--args" {
 			break

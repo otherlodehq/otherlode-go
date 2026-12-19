@@ -134,9 +134,36 @@ func TestGoTestCoverpkgWithAPackageWithoutTestFilesWeaves(t *testing.T) {
 
 func TestRefusesAnotherToolexec(t *testing.T) {
 	dir := fixture(t, "basic")
-	out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"), toolBin, "build", "-o", "app", ".")
-	if err == nil || !strings.Contains(out, "Orchestrion") {
-		t.Fatalf("GOFLAGS: err %v\n%s", err, out)
+	rules := "OTHERLODE_INCLUDE_PACKAGES=example.com/basic"
+	envFile := func(line string) string {
+		p := filepath.Join(t.TempDir(), "env")
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	refused := func(name, wantTail string, env []string, args ...string) {
+		t.Helper()
+		out, err := runIn(dir, goEnv(env...), toolBin, args...)
+		if err == nil || !strings.Contains(out, "Orchestrion") || !strings.Contains(out, wantTail) {
+			t.Fatalf("%s: err %v, want %q\n%s", name, err, wantTail, out)
+		}
+	}
+	refused("GOFLAGS", "remove -toolexec=/usr/bin/env from GOFLAGS", []string{rules, "GOFLAGS=-mod=mod -toolexec=/usr/bin/env"}, "build", "-o", "app", ".")
+	refused("GOFLAGS quoted", "remove -toolexec=otelc toolexec from GOFLAGS", []string{rules, "GOFLAGS='-toolexec=otelc toolexec'"}, "build", "-o", "app", ".")
+	refused("GOFLAGS double quoted", "remove --toolexec=a b from GOFLAGS", []string{rules, `GOFLAGS="--toolexec=a b" -mod=mod`}, "build", "-o", "app", ".")
+	refused("GOFLAGS with -changed", "remove -toolexec=/usr/bin/env from GOFLAGS", []string{rules, "GOFLAGS=-toolexec=/usr/bin/env -mod=mod -changed"}, "build", "-o", "app", ".")
+	refused("GOFLAGS with -json", "remove -toolexec=/usr/bin/env from GOFLAGS", []string{rules, "GOFLAGS=-mod=mod -json -toolexec=/usr/bin/env"}, "build", "-o", "app", ".")
+	refused("GOFLAGS empty value", "remove -toolexec= from GOFLAGS", []string{rules, "GOFLAGS=-toolexec="}, "build", "-o", "app", ".")
+	refused("build argument", "remove -toolexec=/x y from the build flags", []string{rules}, "build", "-toolexec=/x y", "-o", "app", ".")
+	refused("build argument split", "remove -toolexec from the build flags", []string{rules}, "build", "-toolexec", "/x", "-o", "app", ".")
+	refused("go env file", "remove -toolexec=otelc toolexec from the GOFLAGS that go env -w set", []string{rules, "GOFLAGS=", "GOENV=" + envFile("GOFLAGS='-toolexec=otelc toolexec'")}, "build", "-o", "app", ".")
+	if out, err := runIn(dir, goEnv(rules, "GOFLAGS=-mod=mod", "GOENV="+envFile("GOFLAGS='-toolexec=otelc toolexec'")), toolBin, "build", "-o", "app", "."); err != nil {
+		t.Fatalf("GOFLAGS over a go env file: %v\n%s", err, out)
+	}
+	out, err := runIn(dir, goEnv(rules, "GOFLAGS='-mod=mod"), toolBin, "build", "-o", "app", ".")
+	if err == nil || !strings.Contains(out, "otherlode-go: GOFLAGS cannot be read: unterminated ' string") {
+		t.Fatalf("unterminated quote: err %v\n%s", err, out)
 	}
 	for _, chain := range []string{toolBin + " /usr/bin/env", toolBin + " otelc", toolBin + " go", toolBin + " go tool", toolBin + " /x/go tool covdata", toolBin + " /x/go tool covdata percent -i", toolBin + " /x/go tool covdata textfmt -i"} {
 		out, err := runIn(dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic"), "go", "build", "-toolexec="+chain, "-o", "app", ".")

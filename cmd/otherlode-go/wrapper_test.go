@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -75,27 +77,85 @@ func TestLineFile(t *testing.T) {
 	}
 }
 
+func TestSplitGOFLAGS(t *testing.T) {
+	for _, c := range []struct {
+		in      string
+		want    []string
+		wantErr string
+	}{
+		{"", nil, ""},
+		{"  \t\n ", nil, ""},
+		{"-mod=mod -x", []string{"-mod=mod", "-x"}, ""},
+		{"'-toolexec=otelc toolexec'", []string{"-toolexec=otelc toolexec"}, ""},
+		{`"-toolexec=a b" -mod=mod`, []string{"-toolexec=a b", "-mod=mod"}, ""},
+		{"-mod=mod '-toolexec=x'", []string{"-mod=mod", "-toolexec=x"}, ""},
+		{"-mod=mod\t-x\n-a\r-v", []string{"-mod=mod", "-x", "-a", "-v"}, ""},
+		{"-ldflags=-X 'a=b'", []string{"-ldflags=-X", "a=b"}, ""},
+		{"-ldflags=-X='a b'", []string{"-ldflags=-X='a", "b'"}, ""},
+		{"-x'y", []string{"-x'y"}, ""},
+		{`'a"b' "c'd"`, []string{`a"b`, "c'd"}, ""},
+		{"-a  -x", []string{"-a", "-x"}, ""},
+		{"'' -x", []string{"", "-x"}, ""},
+		{"'a'b", []string{"a", "b"}, ""},
+		{"'-x", nil, "unterminated ' string"},
+		{`-mod=mod "-x`, nil, `unterminated " string`},
+	} {
+		got, err := splitGOFLAGS(c.in)
+		if c.wantErr != "" {
+			if err == nil || err.Error() != c.wantErr {
+				t.Errorf("%q: err %v, want %q", c.in, err, c.wantErr)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%q: got %q, %v, want %q", c.in, got, err, c.want)
+		}
+	}
+}
+
 func TestOverlayFlag(t *testing.T) {
+	envFile := func(t *testing.T, line string) string {
+		p := filepath.Join(t.TempDir(), "env")
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
 	for _, c := range []struct {
 		goflags string
+		file    string
 		args    []string
 		want    string
 	}{
-		{"", []string{"-o", "app", "."}, ""},
-		{"", []string{"-overlay", "o.json", "."}, "1"},
-		{"", []string{"--overlay=o.json", "."}, "1"},
-		{"", []string{"-overlay=o.json"}, "1"},
-		{"-mod=mod -overlay=o.json", []string{"."}, "1"},
-		{"", []string{"-overlay", "", "."}, ""},
-		{"", []string{"-overlay=", "."}, ""},
-		{"", []string{"-run", "x", "-args", "-overlay", "o.json"}, ""},
-		{"", []string{"-overlays=x", "."}, ""},
-		{"", []string{"-o", "overlay", "."}, ""},
-		{"", []string{"-tags", "overlay", "x"}, ""},
+		{"", "", []string{"-o", "app", "."}, ""},
+		{"", "", []string{"-overlay", "o.json", "."}, "1"},
+		{"", "", []string{"--overlay=o.json", "."}, "1"},
+		{"", "", []string{"-overlay=o.json"}, "1"},
+		{"-mod=mod -overlay=o.json", "", []string{"."}, "1"},
+		{"'-overlay=my o.json'", "", []string{"."}, "1"},
+		{"-overlay 'my o.json'", "", []string{"."}, "1"},
+		{"", "GOFLAGS=-overlay=o.json", []string{"."}, "1"},
+		{"", "GOFLAGS='-overlay=my o.json'", []string{"."}, "1"},
+		{"-mod=mod", "GOFLAGS=-overlay=o.json", []string{"."}, ""},
+		{"", "", []string{"-overlay", "", "."}, ""},
+		{"", "", []string{"-overlay=", "."}, ""},
+		{"", "", []string{"-run", "x", "-args", "-overlay", "o.json"}, ""},
+		{"", "", []string{"-overlays=x", "."}, ""},
+		{"", "", []string{"-o", "overlay", "."}, ""},
+		{"", "", []string{"-tags", "overlay", "x"}, ""},
 	} {
 		t.Setenv("GOFLAGS", c.goflags)
-		if got := overlayFlag(c.args); got != c.want {
-			t.Errorf("GOFLAGS %q args %q: got %q, want %q", c.goflags, c.args, got, c.want)
+		t.Setenv("GOENV", "off")
+		if c.file != "" {
+			t.Setenv("GOENV", envFile(t, c.file))
+		}
+		value, _ := goflagsValue()
+		fields, err := splitGOFLAGS(value)
+		if err != nil {
+			t.Fatalf("GOFLAGS %q file %q: %v", c.goflags, c.file, err)
+		}
+		if got := overlayFlag(fields, c.args); got != c.want {
+			t.Errorf("GOFLAGS %q file %q args %q: got %q, want %q", c.goflags, c.file, c.args, got, c.want)
 		}
 	}
 }

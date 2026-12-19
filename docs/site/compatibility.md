@@ -39,11 +39,24 @@ Go 1.26 and Go 1.27 name a closure inside a range-over-func loop differently. Fo
 
 `otherlode-go` fails the build in these cases. [Troubleshooting](troubleshooting#the-build-fails) quotes each message and says what to do.
 
-- **Another `-toolexec` tool.** `otherlode-go` runs the build as its own `-toolexec` tool, so it can't run beside another one, such as otelc or Orchestrion. It checks the build flags and `GOFLAGS`.
+- **Another `-toolexec` flag.** `otherlode-go build` and `otherlode-go test` fail when the build flags or `GOFLAGS` hold a `-toolexec` flag. They read `GOFLAGS` as the go command does, so a quoted entry and a value set with `go env -w` both count.
 - **Source another tool rewrote.** A file of a woven package whose first line is a `//line` directive naming a `.go` file. A first line that names another file is woven. A test file with such a line is skipped, as [Test runs](test-runs#test-files-the-agent-skips) says.
 - **A development Go toolchain.**
 - **A list of `.go` files in place of a package.** `otherlode-go build main.go` fails. Name the package by its import path or directory.
 - **Include rules that cover the standard library.** The rules name only your own packages.
+
+## otelc and Orchestrion
+
+otelc and Orchestrion also work as the `-toolexec` tool of a build, and a build has one. Choose one tool for each binary.
+
+`otherlode-go` stops the build when it can see the other tool: a `-toolexec` flag in the build flags or `GOFLAGS`, or a file the other tool rewrote. In other combinations the build succeeds and the binary carries the agent's counters only:
+
+- `orchestrion go tool otherlode-go build` builds without Orchestrion's instrumentation, and prints no message.
+- A `-toolexec` value that runs `otherlode-go` inside `otelc toolexec` or `orchestrion toolexec` builds without that tool's instrumentation, and prints no message.
+
+The agent's counts are right in both. `otelc go tool otherlode-go build` fails with an error from otelc.
+
+`otelc setup` writes `otelc.runtime.go`, and sometimes `otelc.runtime_test.go`, into your packages. The agent marks the code in them as generated, as [Generated files](methods-and-branches#generated-files) says. `orchestrion.tool.go` and `otel.instrumentation.go` carry the `tools` build tag, so they aren't part of your build and the agent reports nothing for them.
 
 ## Build modes
 
@@ -64,7 +77,7 @@ The agent's tests cover `-race`, `-cover`, `-coverpkg`, `-pgo`, `-trimpath`, `-b
 
 - **cgo.** A package that uses cgo isn't woven. It works as it does without the agent, and the agent reports it as skipped with the reason `cgo package, not woven`. A run with a skipped package can't mark its call edges as recorded.
 - **Assembly.** A package with assembly files is woven. A function with no Go body gets no counter and is reported as skipped, as [Methods and branches](methods-and-branches#what-gets-an-entry-counter) says.
-- **Generated code.** Code in a file with a `// Code generated` line is woven and marked as generated.
+- **Generated code.** Code in a generated file is woven and marked as generated. [Generated files](methods-and-branches#generated-files) says which files those are.
 
 ## Frameworks
 

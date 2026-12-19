@@ -69,7 +69,7 @@ Set `OTHERLODE_INCLUDE_PACKAGES` to the import paths whose code you want counted
 OTHERLODE_INCLUDE_PACKAGES=example.com/shop go tool otherlode-go build -o shop .
 ```
 
-`otherlode-go build` takes the same flags and package arguments as `go build`. It runs `go build` with itself as the `-toolexec` tool, so it cannot run beside another `-toolexec` tool such as `otelc` or Orchestrion. [Test runs](test-runs) covers `go tool otherlode-go test`.
+`otherlode-go build` takes the same flags and package arguments as `go build`. It runs `go build` with itself as the `-toolexec` tool, and a build has one `-toolexec` tool, so a binary built with `otherlode-go` carries no instrumentation from `otelc` or Orchestrion. [Compatibility](compatibility#otelc-and-orchestrion) says what happens when you combine them. [Test runs](test-runs) covers `go tool otherlode-go test`.
 
 ### Choose what to count
 
