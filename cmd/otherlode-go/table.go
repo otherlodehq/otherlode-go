@@ -353,12 +353,13 @@ func checkLink(raw []string) error {
 		slices.Sort(missing)
 		return fmt.Errorf("the link holds %s, inside the include rules, but otherlode-go did not list it when it compiled main, so it would not report; build with otherlode-go build or test, which pass -tags, -mod and -modfile to that listing, and with no -overlay that adds a file, since the listing does not read it", strings.Join(missing, ", "))
 	}
-	if _, ok := files[runtimePath]; !ok && strings.HasSuffix(linked, ".test") && len(scope) > 0 {
+	isTest := bytes.Contains(data, []byte(testOpen))
+	if _, ok := files[runtimePath]; !ok && isTest && len(scope) > 0 {
 		fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s links packages inside the include rules but does not import %s, so it reports nothing\n", linked, runtimePath)
 	} else if ok {
 		if reason := exitNote(files[exitweave.Path]); reason != "" {
 			effect := "so it loses the counts made since its last flush"
-			if bytes.Contains(data, []byte(testOpen)) {
+			if isTest {
 				effect = "so a test run shorter than the flush interval reports nothing"
 			}
 			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final report when it exits, %s: %s\n", linked, effect, reason)
