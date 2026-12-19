@@ -1,0 +1,290 @@
+stages:
+  - check
+  - test
+  - release
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - if: $CI_COMMIT_TAG =~ /^rehearsal-/
+
+variables:
+  GOPROXY: https://proxy.golang.org,direct
+  GOMODCACHE: $CI_PROJECT_DIR/.gomodcache
+  GOTOOLCHAIN: local
+  GOFLAGS: ""
+  OTHERLODE_CANARY_GIN:
+    value: ""
+    description: "Canary only: the gin release to test instead of the newest, such as v1.12.0"
+  OTHERLODE_CANARY_ECHO4:
+    value: ""
+    description: "Canary only: the echo v4 release to test instead of the newest, such as v4.16.6"
+  OTHERLODE_CANARY_ECHO5:
+    value: ""
+    description: "Canary only: the echo v5 release to test instead of the newest, such as v5.5.0"
+  OTHERLODE_CANARY_CHI5:
+    value: ""
+    description: "Canary only: the chi v5 release to test instead of the newest, such as v5.5.0"
+  OTHERLODE_CANARY_MUX:
+    value: ""
+    description: "Canary only: the gorilla/mux release to test instead of the newest, such as v1.8.1"
+  OTHERLODE_CANARY_GRPC:
+    value: ""
+    description: "Canary only: the grpc-go release to test instead of the newest, such as v1.86.0"
+
+.go-versions:
+  parallel:
+    matrix:
+      - GO: ["1.26.12", "1.27.5"]
+
+.on-push:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
+
+.go-image:
+  image: golang:$GO-bookworm
+
+.light-image:
+  image: golang:1.26.12-bookworm
+
+# The ./cmd/otherlode-go tests here build one fixture at most.
+check:
+  extends: [.go-versions, .go-image, .on-push]
+  stage: check
+  timeout: 40m
+  script:
+    - |
+      bash -euo pipefail <<'BASH'
+      unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+      if [ -n "$unformatted" ]; then
+        echo "gofmt needed on:"; echo "$unformatted"; exit 1
+      fi
+      go vet ./...
+      go build ./...
+      sh scripts/ci-download-modules.sh
+      go test -short -count=1 -timeout 15m $(go list ./... | grep -v '/cmd/otherlode-go$')
+      go test -short -count=1 -timeout 15m ./cmd/otherlode-go \
+        -run '^Test(Parse|Refuses|ResponseFile|AMainIsTheTestMainByItsGeneratedFile|TestBinary|DemoEndToEnd|RuntimeTurnsOff)'
+      cd demo
+      go vet ./...
+      go test -count=1 ./...
+      BASH
+
+wiretest:
+  extends: [.go-versions, .go-image, .on-push]
+  stage: check
+  timeout: 40m
+  script:
+    - cd wiretest
+    - go vet ./...
+    - go test -count=1 -timeout 30m ./...
+
+.on-push-or-schedule:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+
+shared-files:
+  extends: [.light-image, .on-push-or-schedule]
+  stage: check
+  timeout: 5m
+  script:
+    - git clone --quiet --depth 1 https://github.com/otherlodehq/otherlode-agent.git .otherlode-agent
+    - sh .claude/check-shared.sh .otherlode-agent
+
+prose:
+  extends: [.light-image, .on-push-or-schedule]
+  stage: check
+  timeout: 5m
+  script:
+    - sh .claude/check-prose.sh
+
+commit-messages:
+  extends: [.light-image, .on-push]
+  stage: check
+  timeout: 5m
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      bash -euo pipefail <<'BASH'
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        from=$CI_MERGE_REQUEST_DIFF_BASE_SHA
+        to=${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}
+      else
+        from=$CI_COMMIT_BEFORE_SHA
+        to=$CI_COMMIT_SHA
+      fi
+      if git cat-file -e "$from^{commit}" 2>/dev/null && ! [[ "$from" =~ ^0+$ ]]; then
+        commits=$(git rev-list "$from..$to")
+      else
+        git fetch --quiet --no-tags origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+        commits=$(git rev-list "$to" --not "refs/remotes/origin/$CI_DEFAULT_BRANCH")
+        [ -n "$commits" ] || commits=$to
+      fi
+      failed=0
+      msg=$(mktemp)
+      for c in $commits; do
+        git log -1 --format=%B "$c" > "$msg"
+        if ! sh .githooks/commit-msg "$msg" 2>/dev/null; then
+          echo "$(git log -1 --format='%h %s' "$c") carries a session id or link"
+          failed=1
+        fi
+      done
+      exit $failed
+      BASH
+
+.full-suite:
+  extends: [.go-image]
+  stage: test
+  timeout: 2h
+  parallel:
+    matrix:
+      - GO: ["1.26.12", "1.27.5"]
+        SHARD: [gin, echo4, echo5, chi, mux-grpc, packages, wiretest, rest]
+  script:
+    - |
+      bash -euo pipefail <<'BASH'
+      sh scripts/ci-download-modules.sh
+      families='Gin|Echo4|Echo5|Chi|Mux|Grpc'
+      case "$SHARD" in
+        gin) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestGin' ;;
+        echo4) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestEcho4' ;;
+        echo5) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestEcho5' ;;
+        chi) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestChi' ;;
+        mux-grpc) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^Test(Mux|Grpc)' ;;
+        packages)
+          go test -count=1 -timeout 110m $(go list ./... | grep -v '/cmd/otherlode-go$')
+          cd demo
+          go test -count=1 ./...
+          ;;
+        wiretest)
+          cd wiretest
+          go test -count=1 -timeout 110m ./...
+          ;;
+        rest) go test -count=1 -timeout 110m ./cmd/otherlode-go -skip "^Test($families)" ;;
+        *) echo "unknown shard $SHARD"; exit 1 ;;
+      esac
+      BASH
+
+full-manual:
+  extends: [.full-suite]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+full:
+  extends: [.full-suite]
+  needs:
+    - job: guard
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^rehearsal-/
+
+canary:
+  extends: [.go-versions, .go-image]
+  stage: test
+  timeout: 1h
+  needs: []
+  allow_failure:
+    exit_codes: 77
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH
+  variables:
+    OTHERLODE_FRAMEWORK_CANARY: "1"
+  script:
+    - |
+      bash -uo pipefail <<'BASH'
+      go test ./cmd/otherlode-go -run '^TestFrameworkCanary$' -count=1 -v -timeout 30m 2>&1 | tee canary.log
+      status=${PIPESTATUS[0]}
+      warnings=$(grep -h 'canary: warning:' canary.log | sed 's/^ *[^ ]*: //' || true)
+      if [ -n "$warnings" ]; then
+        echo "Newer framework major:"
+        echo "$warnings"
+      fi
+      if [ "$status" -ne 0 ]; then
+        echo
+        echo "An endpoint module failed against the newest framework release on Go $GO."
+        echo
+        grep -hE '^ *[a-z0-9_]+_test\.go:[0-9]+: ' canary.log | sed 's/^ *//' | head -n 60 || true
+        echo
+        echo "A line that says HOOK_UNMATCHED means a release changed a function the module reads."
+        echo "Diff that release against the newest golden set and add a set for it."
+        echo "A line that says go failed means the release was not built: a release that needs a newer Go,"
+        echo "or the proxy could not be reached. Other lines come from the oracle checks and the build."
+        echo "With no lines above, read the job log: the test may have stopped before it logged anything."
+        exit "$status"
+      fi
+      [ -z "$warnings" ] || exit 77
+      BASH
+  artifacts:
+    when: always
+    paths:
+      - canary.log
+    expire_in: 2 weeks
+
+guard:
+  extends: [.light-image]
+  stage: check
+  timeout: 5m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      bash -euo pipefail <<'BASH'
+      if ! [[ "$CI_COMMIT_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+        echo "tag $CI_COMMIT_TAG is not vX.Y.Z"; exit 1
+      fi
+      version=${CI_COMMIT_TAG#v}
+      git fetch --no-tags origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+      if ! git merge-base --is-ancestor "$CI_COMMIT_SHA" "origin/$CI_DEFAULT_BRANCH"; then
+        echo "the tagged commit $CI_COMMIT_SHA is not on origin/$CI_DEFAULT_BRANCH"; exit 1
+      fi
+      section=$(scripts/changelog-section.sh "$version")
+      if ! [[ "$section" =~ [^[:space:]] ]]; then
+        echo "CHANGELOG.md has no non-empty '## [$version]' section"; exit 1
+      fi
+      BASH
+
+docs:
+  extends: [.light-image]
+  stage: release
+  timeout: 15m
+  needs:
+    - full
+  resource_group: docs-sync
+  allow_failure:
+    exit_codes: 77
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+  variables:
+    GIT_TERMINAL_PROMPT: "0"
+  script:
+    - |
+      bash -euo pipefail <<'BASH'
+      if [ -z "${OTHERLODE_DEV_DOCS_TOKEN:-}" ]; then
+        echo "OTHERLODE_DEV_DOCS_TOKEN is not set, so the docs are not synced."
+        exit 77
+      fi
+      export GH_TOKEN=$OTHERLODE_DEV_DOCS_TOKEN
+      wget -q -O gh.tar.gz https://github.com/cli/cli/releases/download/v2.89.0/gh_2.89.0_linux_amd64.tar.gz
+      echo "d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba3490d8  gh.tar.gz" | sha256sum -c -
+      tar -xzf gh.tar.gz --strip-components=2 -C /usr/local/bin gh_2.89.0_linux_amd64/bin/gh
+      rm gh.tar.gz
+      gh auth setup-git --hostname github.com
+      site=$(mktemp -d)
+      git clone --quiet https://github.com/otherlodehq/otherlode.dev.git "$site"
+      cd "$site"
+      scripts/sync-docs.sh go "$CI_PROJECT_DIR/docs/site" "otherlode-go $CI_COMMIT_TAG" "$CI_COMMIT_TAG"
+      BASH

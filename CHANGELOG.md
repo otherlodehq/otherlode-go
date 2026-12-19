@@ -1,0 +1,20 @@
+# Changelog
+
+This file records every notable change to otherlode-go, in the
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+
+The release pipeline requires a `## [X.Y.Z]` section with a body for each release.
+Keep link reference definitions (`[0.1.0]: https://...`) at the bottom of the file, because the first one
+ends the section that the pipeline reads.
+
+## [Unreleased]
+
+### Added
+
+- **The build tool and the runtime.** `otherlode-go build` and `otherlode-go test` build your app with a counter on each function and branch of the packages your include rules name. The runtime package sends the counts to Otherlode or a collector on a timer. It supports Go 1.26 and Go 1.27. [Build your app with the agent](docs/site/build.md) shows the steps.
+- **Branches.** `if`, `switch`, `select` and loop sites, with their conditions. An error check that only passes the error up is marked as routine. Code in a generated file is woven and marked.
+- **Endpoints.** The routes of `net/http`, gin, echo v4 and v5, chi v5 and v1, and gorilla/mux, and the methods of grpc-go.
+- **Dependencies.** The modules your binary links, and the references from your code to them.
+- **Call edges.** Which functions call which, with an opt-in mark that the run lost none it knows of.
+- **Test runs and the testkit.** A test binary reports as a test run, and `otherlodetest` lets a test read what the agent counted.
+- **A final report at exit.** When `main` returns or the app calls `os.Exit`, the agent sends what it has not sent yet, for at most 5 seconds.

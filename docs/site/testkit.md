@@ -148,6 +148,20 @@ An undeclared function returns, for example:
 otherlodetest: unknown probe "Cancel" in "example.com/shop.Service": the class has no method probe with that name; it has Place
 ```
 
+## Other exported names
+
+| Name | What it is |
+|---|---|
+| `Kit` | What `Attach` and `Current` return. Its methods are the queries above, and they are safe for concurrent use. |
+| `Branch` | One counted outcome that `Branches` returns, with the fields `Line`, `Role`, `Label`, `Condition`, `Key` and `Routine`. |
+| `Endpoint` | One route that `Endpoints` returns, with the fields `Verb`, `Route`, `Pattern`, `HandlerClass`, `HandlerMethod` and `Registrant`. `Verb` is `*` for a pattern with no method. |
+| `DisabledModule` | One endpoint module that counts nothing, with its `Module` and `Reason`. `DisabledEndpointModules` returns it. |
+| `SkippedClass` | One piece of code inside the include rules that has no probe, with its `Class` and `Reason`. `SkippedClasses` returns it. |
+| `Role` | The side of a branch site an outcome counts. Its values are `RoleThen`, `RoleElse`, `RoleCase`, `RoleDefault` and `RoleLoop`, and `RoleUnknown` for a role the testkit doesn't know. |
+| `Routine` | Why an outcome is expected and never worth reporting alone. Its values are `RoutineErrorReturn` and `RoutineThrowOnly`, and `RoutineUnknown` for a kind the testkit doesn't know. An outcome with no kind has an empty `Routine`. |
+| `NotCountedKind` | The type of `NotCountedError`'s `Kind`. Its values are `NotCountedSkipped` and `NotCountedEndpointModuleOff`. |
+| `(*RejectedPayloadError).Unwrap()` | Returns the error that made the payload unreadable, so `errors.Is` and `errors.As` see it. |
+
 ## What isn't there
 
 - **No query for code that never ran.** The testkit answers for the probe you name and has no list of functions with a count of zero. Otherlode's server judges that, with rules the testkit doesn't copy.
