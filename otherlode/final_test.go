@@ -278,13 +278,13 @@ func TestStartAddsTheExitHookInEveryBinary(t *testing.T) {
 	}
 }
 
-func TestStartAddsNoHookInAnyBinaryWhenTheFinalFlushIsOff(t *testing.T) {
+func TestStartAddsNoHookInAnyBinaryWhenTheFinalReportIsOff(t *testing.T) {
 	for _, test := range []string{"example.com/a", ""} {
 		tbl, added := startTable(t)
 		tbl.test = test
 		withTable(t, tbl)
 		out := quiet(t)
-		if r := start(env(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}), out, []string{"app"}); r == nil || *added != 0 {
+		if r := start(env(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": "false"}), out, []string{"app"}); r == nil || *added != 0 {
 			t.Fatalf("test %q: run %v, hooks added %d", test, r, *added)
 		}
 		if s := printed(t, out); s != "" {
@@ -293,15 +293,15 @@ func TestStartAddsNoHookInAnyBinaryWhenTheFinalFlushIsOff(t *testing.T) {
 	}
 }
 
-func TestAnInvalidFinalFlushValueWarnsAndKeepsTheHook(t *testing.T) {
+func TestAnInvalidFinalReportValueWarnsAndKeepsTheHook(t *testing.T) {
 	tbl, added := startTable(t)
 	tbl.test = ""
 	withTable(t, tbl)
 	out := quiet(t)
-	if r := start(env(map[string]string{"OTHERLODE_FINAL_FLUSH": "maybe"}), out, []string{"app"}); r == nil || *added != 1 {
+	if r := start(env(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": "maybe"}), out, []string{"app"}); r == nil || *added != 1 {
 		t.Fatalf("run %v, hooks added %d", r, *added)
 	}
-	if s := printed(t, out); !strings.Contains(s, "otherlode: warning: OTHERLODE_FINAL_FLUSH must be true or false, not 'maybe'") {
+	if s := printed(t, out); !strings.Contains(s, "otherlode: warning: OTHERLODE_FINAL_REPORT_ENABLED must be true or false, not 'maybe'") {
 		t.Fatalf("start printed %q", s)
 	}
 }

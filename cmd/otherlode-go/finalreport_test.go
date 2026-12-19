@@ -179,9 +179,9 @@ func TestTheExitWaitAgainstAnEndpointThatNeverAnswers(t *testing.T) {
 		env      []string
 		min, max time.Duration
 	}{
-		{"final flush off", []string{"OTHERLODE_FINAL_FLUSH=false"}, 0, 2500 * time.Millisecond},
+		{"final report off", []string{"OTHERLODE_FINAL_REPORT_ENABLED=false"}, 0, 2500 * time.Millisecond},
 		{"agent off", []string{"OTHERLODE_ENABLED=false"}, 0, 2500 * time.Millisecond},
-		{"final flush on", nil, 4500 * time.Millisecond, 8 * time.Second},
+		{"final report on", nil, 4500 * time.Millisecond, 8 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res := runApp(t, woven, trEnv(url, c.env...), nil)
@@ -195,18 +195,18 @@ func TestTheExitWaitAgainstAnEndpointThatNeverAnswers(t *testing.T) {
 	}
 }
 
-func TestFinalFlushOffSendsNothingAtExitAndAnInvalidValueStaysOn(t *testing.T) {
+func TestFinalReportOffSendsNothingAtExitAndAnInvalidValueStaysOn(t *testing.T) {
 	woven := wovenClosing(t)
 	col, url := newCollector(t)
-	res := runApp(t, woven, trEnv(url, "OTHERLODE_FINAL_FLUSH=false"), nil, "exit")
+	res := runApp(t, woven, trEnv(url, "OTHERLODE_FINAL_REPORT_ENABLED=false"), nil, "exit")
 	if res.code != 3 || res.stdout != "exiting\n" || res.stderr != "" {
 		t.Fatalf("run %+v", res)
 	}
 	if got := col.snapshot(); len(got) != 0 {
 		t.Errorf("%d payloads", len(got))
 	}
-	res = runApp(t, woven, trEnv(url, "OTHERLODE_FINAL_FLUSH=maybe"), nil)
-	if res.code != 0 || !strings.Contains(res.stderr, "OTHERLODE_FINAL_FLUSH must be true or false, not 'maybe'") {
+	res = runApp(t, woven, trEnv(url, "OTHERLODE_FINAL_REPORT_ENABLED=maybe"), nil)
+	if res.code != 0 || !strings.Contains(res.stderr, "OTHERLODE_FINAL_REPORT_ENABLED must be true or false, not 'maybe'") {
 		t.Fatalf("run %+v", res)
 	}
 	if got := col.snapshot(); len(finalFlushes(got)) != 1 {
@@ -217,7 +217,7 @@ func TestFinalFlushOffSendsNothingAtExitAndAnInvalidValueStaysOn(t *testing.T) {
 func TestAProductionMainWithAStampedExitSeamWarnsAtTheLink(t *testing.T) {
 	tool := exitMismatchTool(t, "go1.99")
 	bin, out := trBuild(t, tool, "build", "./cmd/closing")
-	want := "otherlode-go: warning: " + closingMain + " sends no final flush when it exits, so it loses the counts made since its last flush: "
+	want := "otherlode-go: warning: " + closingMain + " sends no final report when it exits, so it loses the counts made since its last flush: "
 	if !strings.Contains(out, want) || !strings.Contains(out, "go1.99") {
 		t.Errorf("the link did not print %q:\n%s", want, out)
 	}
@@ -233,7 +233,7 @@ func TestAProductionMainWithAStampedExitSeamWarnsAtTheLink(t *testing.T) {
 		t.Errorf("a main with no hook sent %d payloads at exit", len(got))
 	}
 	_, ok := trBuild(t, toolBin, "build", "./cmd/closing")
-	if strings.Contains(ok, "final flush") {
+	if strings.Contains(ok, "otherlode-go: warning") {
 		t.Errorf("a matched exithook warned:\n%s", ok)
 	}
 }

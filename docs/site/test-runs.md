@@ -95,14 +95,14 @@ The final report is the manifest if it hasn't gone yet, then the counts that cha
 - With an endpoint that accepts connections and never answers, the exit takes 5 seconds longer.
 - The agent prints nothing at exit.
 
-Goroutines your tests started keep running during the wait. A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes, for example a goroutine that calls `t.Log` after its test ended. Set `OTHERLODE_FINAL_FLUSH=false` to remove the wait. A test run shorter than the flush interval then reports nothing. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`. [What the agent sends when the process exits](exit) covers the wait, the exits that send no report and the setting.
+Goroutines your tests started keep running during the wait. A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes, for example a goroutine that calls `t.Log` after its test ended. Set `OTHERLODE_FINAL_REPORT_ENABLED=false` to remove the wait. A test run shorter than the flush interval then reports nothing. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`. [What the agent sends when the process exits](exit) covers the wait, the exits that send no report and the setting.
 
 A panic and a `-timeout` expiry don't run the exit report. Their counts since the last flush are lost.
 
 The exit report needs `otherlode-go` to read the Go release's `internal/runtime/exithook` package, which it does for Go 1.26 and Go 1.27. It also needs that package to reach the compiler unchanged. A build that covers every package, such as `go test -coverpkg=all`, rewrites it, and so does a changed Go release. The binary then links and runs without the exit report, and the link prints a warning that starts like this:
 
 ```text
-otherlode-go: warning: example.com/shop.test sends no final flush when it exits, so a test run shorter than the flush interval reports nothing
+otherlode-go: warning: example.com/shop.test sends no final report when it exits, so a test run shorter than the flush interval reports nothing
 ```
 
 The scheduled flush still runs. For a release `otherlode-go` doesn't read, update `otherlode-go`.

@@ -30,7 +30,7 @@ type config struct {
 	token             string
 	flushInterval     time.Duration
 	testRun           bool
-	finalFlush        bool
+	finalReport       bool
 	callEdgesRecorded bool
 	staticBaseline    string
 	refusal           string
@@ -41,7 +41,7 @@ func loadConfig(getenv func(string) string, mainPath, testPkg string, warn func(
 	c := config{
 		enabled:       parseBool(warn, "OTHERLODE_ENABLED", get("OTHERLODE_ENABLED"), true),
 		testRun:       true,
-		finalFlush:    parseBool(warn, "OTHERLODE_FINAL_FLUSH", get("OTHERLODE_FINAL_FLUSH"), true),
+		finalReport:   parseBool(warn, "OTHERLODE_FINAL_REPORT_ENABLED", get("OTHERLODE_FINAL_REPORT_ENABLED"), true),
 		flushInterval: parseInterval(warn, get("OTHERLODE_FLUSH_INTERVAL_SECONDS")),
 	}
 	if testPkg == "" {

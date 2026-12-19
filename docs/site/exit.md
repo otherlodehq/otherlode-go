@@ -76,24 +76,24 @@ Your app's goroutines keep running during the wait:
 
 ## Short runs
 
-A binary that exits before its first flush sends its full manifest, and its run reads as ended cleanly. A startup failure, `--help` and a health check subcommand all do this. For a command that runs often, such as a health check, set `OTHERLODE_FINAL_FLUSH=false`.
+A binary that exits before its first flush sends its full manifest, and its run reads as ended cleanly. A startup failure, `--help` and a health check subcommand all do this. For a command that runs often, such as a health check, set `OTHERLODE_FINAL_REPORT_ENABLED=false`.
 
 ## Turn the final report off
 
-`OTHERLODE_FINAL_FLUSH` is `true` by default. With `false`, the agent sends no final report and the exit adds no wait. Counts made since the last flush are then lost, and a test run shorter than the flush interval reports nothing. The setting ignores case and surrounding spaces, and an empty value counts as `true`. A value that is neither `true` nor `false` prints a warning and leaves the setting `true`:
+`OTHERLODE_FINAL_REPORT_ENABLED` is `true` by default. With `false`, the agent sends no final report and the exit adds no wait. Counts made since the last flush are then lost, and a test run shorter than the flush interval reports nothing. The setting ignores case and surrounding spaces, and an empty value counts as `true`. A value that is neither `true` nor `false` prints a warning and leaves the setting `true`:
 
 ```text
-otherlode: warning: OTHERLODE_FINAL_FLUSH must be true or false, not 'maybe', so it stays true
+otherlode: warning: OTHERLODE_FINAL_REPORT_ENABLED must be true or false, not 'maybe', so it stays true
 ```
 
-A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes. Set `OTHERLODE_FINAL_FLUSH=false` to remove the wait. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`.
+A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes. Set `OTHERLODE_FINAL_REPORT_ENABLED=false` to remove the wait. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`.
 
 ## A build that cannot send it
 
 `otherlode-go` reads the Go release's `internal/runtime/exithook` package to add the exit hook. It reads Go 1.26 and Go 1.27. A build that covers every package, such as `-coverpkg=all`, rewrites that package, and another Go release can change it. The binary then links and runs without the final report, and the link prints a warning:
 
 ```text
-otherlode-go: warning: example.com/shop/cmd/orders sends no final flush when it exits, so it loses the counts made since its last flush: internal/runtime/exithook hooks.go is not among the files the compiler received
+otherlode-go: warning: example.com/shop/cmd/orders sends no final report when it exits, so it loses the counts made since its last flush: internal/runtime/exithook hooks.go is not among the files the compiler received
 ```
 
 The scheduled flush still runs. For a Go release `otherlode-go` doesn't read, update `otherlode-go` to a version that reads it.

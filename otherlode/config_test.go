@@ -81,22 +81,31 @@ func TestEnabledFalseTurnsOff(t *testing.T) {
 	}
 }
 
-func TestFinalFlushSetting(t *testing.T) {
-	if c, logs := load(nil, "x"); !c.finalFlush || len(logs) != 0 {
-		t.Fatalf("default: final flush %v logs %q", c.finalFlush, logs)
+func TestFinalReportSetting(t *testing.T) {
+	if c, logs := load(nil, "x"); !c.finalReport || len(logs) != 0 {
+		t.Fatalf("default: final report %v logs %q", c.finalReport, logs)
 	}
-	if c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x"); c.finalFlush || len(logs) != 0 {
-		t.Fatalf("false: final flush %v logs %q", c.finalFlush, logs)
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": "false"}, "x"); c.finalReport || len(logs) != 0 {
+		t.Fatalf("false: final report %v logs %q", c.finalReport, logs)
 	}
-	if c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": " TRUE "}, "x"); !c.finalFlush || len(logs) != 0 {
-		t.Fatalf("true: final flush %v logs %q", c.finalFlush, logs)
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": " TRUE "}, "x"); !c.finalReport || len(logs) != 0 {
+		t.Fatalf("true: final report %v logs %q", c.finalReport, logs)
 	}
-	c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": "nope"}, "x")
-	if !c.finalFlush || len(logs) != 1 || !strings.Contains(logs[0], "OTHERLODE_FINAL_FLUSH must be true or false, not 'nope'") {
-		t.Fatalf("invalid: final flush %v logs %q", c.finalFlush, logs)
+	c, logs := load(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": "nope"}, "x")
+	if !c.finalReport || len(logs) != 1 || !strings.Contains(logs[0], "OTHERLODE_FINAL_REPORT_ENABLED must be true or false, not 'nope'") {
+		t.Fatalf("invalid: final report %v logs %q", c.finalReport, logs)
 	}
-	if c, _ := loadTest(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x", "example.com/a"); c.finalFlush {
+	if c, _ := loadTest(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": "false"}, "x", "example.com/a"); c.finalReport {
 		t.Fatal("false in a test binary")
+	}
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_REPORT_ENABLED": ""}, "x"); !c.finalReport || len(logs) != 0 {
+		t.Fatalf("empty: final report %v logs %q", c.finalReport, logs)
+	}
+	if c, logs := load(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x"); !c.finalReport || len(logs) != 0 {
+		t.Fatalf("old name: final report %v logs %q", c.finalReport, logs)
+	}
+	if c, _ := loadTest(map[string]string{"OTHERLODE_FINAL_FLUSH": "false"}, "x", "example.com/a"); !c.finalReport {
+		t.Fatal("old name in a test binary")
 	}
 }
 

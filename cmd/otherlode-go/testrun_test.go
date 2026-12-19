@@ -268,7 +268,7 @@ func TestTestBinaryKeepsItsServiceNameAndAPinnedOne(t *testing.T) {
 	}
 }
 
-func TestExitSendsTheFinalFlush(t *testing.T) {
+func TestExitSendsTheFinalReport(t *testing.T) {
 	for _, c := range []struct {
 		name, pkg string
 		env       []string
@@ -395,7 +395,7 @@ func TestAFuzzWorkerReportsNothing(t *testing.T) {
 
 func TestAMainBuiltThroughTheToolAddsTheHookAndSendsAFinalReport(t *testing.T) {
 	app, out := trBuild(t, toolBin, "build", "./cmd/app")
-	if strings.Contains(out, "final flush") {
+	if strings.Contains(out, "otherlode-go: warning") {
 		t.Fatalf("the build printed:\n%s", out)
 	}
 	url := refusingURL(t)
@@ -418,7 +418,7 @@ func TestAMainBuiltThroughTheToolAddsTheHookAndSendsAFinalReport(t *testing.T) {
 	}
 }
 
-func TestFinalFlushUnderRaceAndCover(t *testing.T) {
+func TestFinalReportUnderRaceAndCover(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		flags []string
@@ -468,7 +468,7 @@ func exitMismatchTool(t *testing.T, line string) string {
 func TestExithookThatDoesNotMatchLinksWithoutAHookAndTheLinkSaysSo(t *testing.T) {
 	tool := exitMismatchTool(t, "go1.99")
 	bin, out := trBuild(t, tool, "test", "-c", ".")
-	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test", "final flush", "go1.99"} {
+	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test", "final report", "go1.99"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the link did not print %q:\n%s", want, out)
 		}
@@ -483,7 +483,7 @@ func TestExithookThatDoesNotMatchLinksWithoutAHookAndTheLinkSaysSo(t *testing.T)
 		t.Errorf("a binary with no hook sent %d payloads at exit", len(got))
 	}
 	_, appOut := trBuild(t, tool, "build", "./cmd/app")
-	if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final flush when it exits, so it loses the counts made since its last flush: "; !strings.Contains(appOut, want) || !strings.Contains(appOut, "go1.99") || strings.Contains(appOut, "test run") {
+	if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final report when it exits, so it loses the counts made since its last flush: "; !strings.Contains(appOut, want) || !strings.Contains(appOut, "go1.99") || strings.Contains(appOut, "test run") {
 		t.Errorf("a main that is no test binary did not get the production warning:\n%s", appOut)
 	}
 }
@@ -499,7 +499,7 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 	t.Helper()
 	bin, out := trBuild(t, toolBin, sub, args...)
 	if sub == "build" {
-		if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final flush when it exits, so it loses the counts made since its last flush: "; !strings.Contains(out, want) || !strings.Contains(out, reason) || strings.Contains(out, "test run") {
+		if want := "otherlode-go: warning: example.com/testrun/cmd/app sends no final report when it exits, so it loses the counts made since its last flush: "; !strings.Contains(out, want) || !strings.Contains(out, reason) || strings.Contains(out, "test run") {
 			t.Errorf("%s: the link did not print the production warning %q:\n%s", name, want, out)
 		}
 		col, url := newCollector(t)
@@ -512,7 +512,7 @@ func linksWithoutAHook(t *testing.T, name, reason string, sub string, args ...st
 		}
 		return
 	}
-	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test sends no final flush", reason} {
+	for _, want := range []string{"otherlode-go: warning:", trPackage + ".test sends no final report", reason} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%s: the link did not print %q:\n%s", name, want, out)
 		}

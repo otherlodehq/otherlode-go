@@ -361,7 +361,7 @@ func checkLink(raw []string) error {
 			if bytes.Contains(data, []byte(testOpen)) {
 				effect = "so a test run shorter than the flush interval reports nothing"
 			}
-			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final flush when it exits, %s: %s\n", linked, effect, reason)
+			fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s sends no final report when it exits, %s: %s\n", linked, effect, reason)
 		}
 	}
 	return nil
