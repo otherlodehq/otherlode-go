@@ -245,7 +245,12 @@ func TestParseCorpusAgainstGoCommand(t *testing.T) {
 				return nil
 			}
 			seen[path] = true
-			counts[o.compare(path, data)]++
+			got := o.compare(path, data)
+			if got == stricter {
+				_, err := Parse(data)
+				t.Errorf("%s: go command accepts, Parse refuses: %v", path, err)
+			}
+			counts[got]++
 			return nil
 		})
 	}

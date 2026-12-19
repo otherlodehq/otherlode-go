@@ -24,7 +24,7 @@ func main() {
 	case "build", "test":
 		os.Exit(wrap(os.Args[1], os.Args[2:]))
 	case "version":
-		fmt.Println("otherlode-go", toolVersion())
+		fmt.Println("otherlode-go", shownVersion(toolVersion()))
 		return
 	}
 	args := os.Args[1:]

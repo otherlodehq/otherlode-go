@@ -47,6 +47,8 @@ go tool otherlode-go version
 otherlode-go v0.1.0
 ```
 
+A tool built from a source checkout prints `otherlode-go a development build`.
+
 In a CI image where you can't add a tool dependency, install the tool with `go install`. The version you install must be the version `go.mod` requires:
 
 ```bash
