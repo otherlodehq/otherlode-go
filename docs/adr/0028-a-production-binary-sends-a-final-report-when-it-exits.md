@@ -68,3 +68,22 @@ A Fable agent ruled on the items this record marked *revisit*, at Luke's delegat
 - **The cap stays 5 seconds.**
 - **No minimum lifetime.** A short process sends its final report. A cutoff would leave a short job silently absent, and code a long-lived instance declares would read never hit. Compression is no remedy for the size: the collector's ingest refuses any `Content-Encoding` but `identity`. Bytes and run counts from short runs are to be measured once an adopter exists.
 - **A signal still sends no final report, pending a spike.** It is the one way live code can read never hit under default settings: a service with no SIGTERM handler loses the hits since its last flush on every deploy. A spike before v0.1.0 tries a weave of `os/signal`: at delivery, under the package's own lock, it sends the final report only when no handler of the app wants SIGTERM, then dies through the runtime's own signal path. It ships only if every one of the 26 signal cases matches plain Go in status and output, apart from the delay. Any difference parks it, and this gap stays accepted for v0.1.0.
+
+## Amended on 2026-12-19: the signal spike fired its kill rule
+
+The spike the amendment above set out ran on go1.26.12 and go1.27.5 in 44 cases, each against plain Go, 5 runs a case and 100 for races. The first spike's 26 cases were not kept, so this matrix was rebuilt to cover them and the cases Fable added. It wove `os/signal` by a patched copy of each Go root, held a hidden SIGTERM registration outside the handler map, and at delivery sent the final report when no app handler wanted SIGTERM, then died through the runtime's own signal path.
+
+- **What matched.** Every case without a goroutine that acts during the wait: no handler, with the collector answering, hanging or refusing; handlers that exit, re-raise, stop or reset; `Ignore` and `Ignored`; a second SIGTERM; an early `Stop` racing delivery; PID 1; c-archive and c-shared. The final report arrived with its closing batch.
+- **What did not, so the kill rule fires.** The process stays alive while the report is sent, so the app's goroutines run on:
+  - a goroutine that panics or calls `syscall.Exit` during the wait sets exit 2 or 5 where plain Go dies by SIGTERM;
+  - output from goroutines during the wait appears where plain Go prints none;
+  - an app whose `Stop` races a SIGTERM from another goroutine died by the signal in 66 to 71% of runs against 27 to 30% for plain Go;
+  - goroutine dumps gain the `os/signal` receive goroutine.
+  The cause is the mechanism, not the prototype, so no revision of it passes.
+- **The rule.** The signal gap is accepted for v0.1.0. A process that dies by a signal sends no final report, as the rule above says, and an app that wants one handles SIGTERM and returns from `main`. The docs say so.
+- **Facts the spike found.**
+  - `Notify` and `cancel` differ between go1.26 and go1.27; `Ignore`, `Reset`, `Stop` and `process` do not.
+  - Plain Go dies by a SIGTERM its parent ignored, and `Ignored` answers false. Only SIGHUP and SIGINT keep an inherited ignore.
+  - At PID 1, plain Go exits 2 on go1.26 and dies by SIGTERM (status 143) on go1.27.
+  - Under the agent as it ships, a SIGTERM that arrives during the exit wait kills a process that plain Go would have ended with its own exit code. That is the exit window this record accepts.
+
