@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -183,6 +184,68 @@ func TestEveryRegistrationAndLookupCallerIsRead(t *testing.T) {
 	}
 }
 
+func TestEverySetCallsSetEndpointOnlyFromInsertRouteAndInsertRouteOnlyFromHandle(t *testing.T) {
+	setCall := regexp.MustCompile(`(\w+)\.setEndpoint\(method, handler, pattern\)`)
+	setThenReturn := regexp.MustCompile(`(\w+)\.setEndpoint\(method, handler, pattern\)\n\s+return (\w+)\n`)
+	for _, set := range goldenSets(t) {
+		callers, _ := lines("callers.txt", set)
+		var toSet, toInsert []string
+		for _, c := range callers {
+			switch {
+			case strings.HasPrefix(c, "node.setEndpoint <- "):
+				toSet = append(toSet, c)
+			case strings.HasPrefix(c, "node.InsertRoute <- "):
+				toInsert = append(toInsert, c)
+			}
+		}
+		if !slices.Equal(toSet, []string{"node.setEndpoint <- node.InsertRoute"}) {
+			t.Errorf("%s: setEndpoint is called from %v", set, toSet)
+		}
+		if !slices.Equal(toInsert, []string{"node.InsertRoute <- Mux.handle"}) {
+			t.Errorf("%s: InsertRoute is called from %v", set, toInsert)
+		}
+		for _, k := range []string{"node.setEndpoint", "node.InsertRoute", "Mux.handle"} {
+			if !slices.Contains(read, k) {
+				t.Errorf("%s is not read", k)
+			}
+		}
+		insert, err := golden.ReadFile("golden/" + set + "/" + fwweave.GoldenName("node.InsertRoute"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls, pairs := setCall.FindAllSubmatch(insert, -1), setThenReturn.FindAllSubmatch(insert, -1)
+		if len(calls) == 0 || len(calls) != len(pairs) {
+			t.Errorf("%s: %d setEndpoint calls and %d followed by a return of the same node", set, len(calls), len(pairs))
+		}
+		for _, p := range pairs {
+			if !bytes.Equal(p[1], p[2]) {
+				t.Errorf("%s: %s.setEndpoint is followed by return %s", set, p[1], p[2])
+			}
+		}
+		handle, err := golden.ReadFile("golden/" + set + "/" + fwweave.GoldenName("Mux.handle"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := bytes.Count(handle, []byte("return mx.tree.InsertRoute(method, pattern, h)\n")); n != 1 || bytes.Count(handle, []byte("InsertRoute")) != 1 {
+			t.Errorf("%s: Mux.handle calls InsertRoute %d times in a return", set, n)
+		}
+	}
+}
+
+func TestTheRegistrationHookWrapsTheInsertRouteReturnOnce(t *testing.T) {
+	const want = "otherlodeR := otherlodeBegin(mx, method, pattern, handler); defer otherlodeEnd(&otherlodeR); return otherlodeAfter(&otherlodeR, mx.tree.InsertRoute(method, pattern, h))"
+	for _, v := range chiVersions() {
+		res, in := weaveOf(t, v, false, nil)
+		all := editedText(t, res, in)
+		if n := strings.Count(all, want); n != 1 {
+			t.Errorf("%s: %d hooks", v, n)
+		}
+		if strings.Contains(all, "otherlodeWrote") || strings.Contains(all, "otherlodeCur") {
+			t.Errorf("%s: the old write hook is woven", v)
+		}
+	}
+}
+
 func TestEveryReadReleaseIsWoven(t *testing.T) {
 	for _, v := range chiVersions() {
 		for _, race := range []bool{false, true} {
@@ -297,6 +360,40 @@ func TestEveryWovenReleaseCompiles(t *testing.T) {
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("%s race=%t: %v\n%s", v, race, err, out)
 			}
+		}
+	}
+}
+
+func initSymbols(t *testing.T, dir string) []string {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-buildmode=archive", "-o", filepath.Join(dir, "x.a"), ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := exec.Command("go", "tool", "nm", "-size", filepath.Join(dir, "x.a")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var syms []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); strings.Contains(l, "init") && len(f) >= 3 {
+			syms = append(syms, strings.Join(f[1:], " "))
+		}
+	}
+	slices.Sort(syms)
+	return syms
+}
+
+func TestAWovenChiAddsNoInitWork(t *testing.T) {
+	for _, v := range []string{"v5.0.0", "v5.5.0", "v1.5.5"} {
+		dir, _ := releaseFiles(t, v)
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+pathOf(v)+"\n\n"+goDirective(t, v)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		plain, woven := initSymbols(t, dir), initSymbols(t, wovenModule(t, v, false))
+		if len(plain) == 0 || !slices.Equal(plain, woven) {
+			t.Errorf("%s: init symbols differ\nplain %v\nwoven %v", v, plain, woven)
 		}
 	}
 }
@@ -485,12 +582,12 @@ func TestFilesAreMatchedByContentNotByName(t *testing.T) {
 func TestAnImportTheBuildLacksLeavesChiUnwoven(t *testing.T) {
 	dir, names := releaseFiles(t, "v5.5.0")
 	in := input(t, dir, names, false)
-	in.Imports = func(p string) bool { return p != "sort" }
+	in.Imports = func(p string) bool { return p != "strings" }
 	res, err := Weave(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Reason, "sort") {
+	if !strings.Contains(res.Reason, "strings") {
 		t.Fatalf("reason %q", res.Reason)
 	}
 }

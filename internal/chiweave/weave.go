@@ -59,7 +59,7 @@ type Result struct {
 	Reason string
 }
 
-var addedImports = []string{"net/http", "sort", "strings", "sync"}
+var addedImports = []string{"net/http", "strings", "sync"}
 
 var read = []string{
 	"type Mux", "type node", "type nodes", "type endpoint", "type endpoints", "type Context", "type ChainHandler", "type methodTyp",
@@ -125,16 +125,16 @@ func edits(s shape, race bool) []edit {
 	return []edit{
 		{"type endpoint", "handler http.Handler\n", "; otherlodeSlot int32; otherlodeInfo *otherlodeEp", 1},
 		{"type Context", "parentCtx context.Context\n", "; otherlodeSlot int32", 1},
-		{"type Mux", "inline bool\n", "; otherlodeState *otherlodeMux; otherlodeMount *otherlodePending", 1},
+		{"type Mux", "inline bool\n", "; otherlodeState *otherlodeMux; otherlodeMount *otherlodePending; otherlodeTree sync.Mutex", 1},
 		{"func NewMux", s.pool, " otherlodeDeclare(mux);", 1},
 		{"Mux.ServeHTTP", "if rctx != nil {\n", late, 1},
 		{"Mux.Mount", "func (mx *Mux) Mount(pattern string, handler http.Handler) {\n", " defer otherlodeMountEnd(mx);", 1},
 		{"Mux.Mount", mark + "mountHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n", "otherlodeMountSet(mx, pattern, handler); ", 1},
-		{"Mux.handle", mark + "return mx.tree.InsertRoute(method, pattern, h)\n", "otherlodeBegin(mx, method, pattern, handler); defer otherlodeEnd(); ", 1},
+		{"Mux.Mount", mark + "n.subroutes = subroutes\n", "otherlodeTreeLock(mx); defer otherlodeTreeUnlock(mx); ", 1},
+		{"Mux.handle", mark + "return mx.tree.InsertRoute(method, pattern, h)\n", "otherlodeR := otherlodeBegin(mx, method, pattern, handler); defer otherlodeEnd(&otherlodeR); ", 1},
+		{"Mux.handle", "return " + mark + "mx.tree.InsertRoute(method, pattern, h)\n", "otherlodeAfter(&otherlodeR, ", 1},
+		{"Mux.handle", "return mx.tree.InsertRoute(method, pattern, h)" + mark + "\n", ")", 1},
 		{"Mux.routeHTTP", mark + "h.ServeHTTP(w, r)\n", hit, 1},
-		{"node.setEndpoint", "h := n.endpoints.Value(mALL)\n\t\th.handler = handler\n", "; otherlodeWrote(h, mALL)", 1},
-		{"node.setEndpoint", "h := n.endpoints.Value(m)\n\t\t\th.handler = handler\n", "; otherlodeWrote(h, m)", 1},
-		{"node.setEndpoint", "h := n.endpoints.Value(method)\n\t\th.handler = handler\n", "; otherlodeWrote(h, method)", 1},
 		{"node.findRoute", mark + "return xn\n", slot, 2},
 	}
 }
@@ -420,9 +420,10 @@ func analyze(in Input, srcs [][]byte, planned map[int][]int, set string) (caller
 						t := info.Types[sel.X].Type
 						switch {
 						case sel.Sel.Name == "handler" && isEP(t) && !covered(x.Pos(), x.End()):
-							if stubWrite(sel.X) {
+							switch {
+							case stubWrite(sel.X):
 								sites = append(sites, "stub write <- "+where)
-							} else {
+							case where != "node.setEndpoint":
 								fail("stores the handler of an endpoint")
 							}
 						case sel.Sel.Name == "handler" && unknown(t) && !covered(x.Pos(), x.End()):

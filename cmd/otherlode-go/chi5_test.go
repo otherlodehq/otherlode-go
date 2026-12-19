@@ -238,6 +238,51 @@ func TestChi5RoutesAreCountedUnderRace(t *testing.T) {
 	}
 }
 
+func chi5LockWant() map[string]int64 {
+	want := map[string]int64{"GET /root": 40, "GET /api/a": 40, "GET /da": 40, "GET /db": 40, "GET /m/s39": 40}
+	for i := range 8 {
+		want[fmt.Sprintf("GET /api/n%d", i)] = 40
+		want[fmt.Sprintf("GET /late%d", i)] = 40
+	}
+	for i := range 39 {
+		want[fmt.Sprintf("GET /m/s%d", i)] = 0
+	}
+	return want
+}
+
+func TestChi5RegistrationsDuringAFirstRequestAreAllDeclaredAndCounted(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		flags   []string
+	}{{"v5.0.0", nil}, {"v5.5.0", nil}, {"v5.0.0", []string{"-race"}}, {"v5.5.0", []string{"-race"}}} {
+		t.Run(c.version+strings.Join(c.flags, ""), func(t *testing.T) {
+			dir := chi5Dir(t, c.version)
+			chi5Copy(t, dir, "lock/main.go", "main.go", "")
+			app := buildEchoRule(t, toolBin, dir, chi5Rule, c.flags...)
+			want := chi5LockWant()
+			got, out := runGinApp(t, app, chi5Counted(want))
+			if strings.Contains(out, "DATA RACE") || strings.Contains(out, "panic") {
+				t.Fatalf("race report or crash:\n%s", out)
+			}
+			if d := disabledIn(got); len(d) != 0 {
+				t.Fatalf("disabled modules %v\napp output:\n%s", d, out)
+			}
+			eps := chi5Endpoints(got)
+			for k, n := range want {
+				switch e := eps[k]; {
+				case e == nil:
+					t.Errorf("no endpoint %q", k)
+				case e.hits != n:
+					t.Errorf("endpoint %q has %d hits, want %d", k, e.hits, n)
+				}
+			}
+			if len(eps) != len(want) {
+				t.Errorf("%d endpoints are declared, want %d", len(eps), len(want))
+			}
+		})
+	}
+}
+
 func TestChi5ASubMuxUnderTwoPrefixesSwitchesTheModuleOff(t *testing.T) {
 	for _, v := range []string{"v5.0.0", "v5.5.0"} {
 		t.Run(v, func(t *testing.T) {

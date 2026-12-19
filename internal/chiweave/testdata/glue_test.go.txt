@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -330,5 +331,346 @@ func TestAMountOverADeclaredRouteCountsEveryRequestThatReachesIt(t *testing.T) {
 	}
 	if otherlodeHits[0] != 0 {
 		t.Errorf("slot 0 has %d hits", otherlodeHits[0])
+	}
+}
+
+func TestTheVerbOfEveryStandardMethodIsItsName(t *testing.T) {
+	saved, savedAll := map[string]methodTyp{}, mALL
+	for k, v := range methodMap {
+		saved[k] = v
+	}
+	defer func() {
+		for k := range methodMap {
+			if _, ok := saved[k]; !ok {
+				delete(methodMap, k)
+			}
+		}
+		mALL = savedAll
+	}()
+	RegisterMethod("BREW")
+	if len(methodMap) < 10 {
+		t.Fatalf("methodMap has %d entries", len(methodMap))
+	}
+	for name, mt := range methodMap {
+		if got := otherlodeVerbOf(mt); got != name {
+			t.Errorf("verb of %d is %q, want %q", mt, got, name)
+		}
+	}
+	if got := otherlodeVerbOf(methodMap["BREW"]); got != "BREW" {
+		t.Errorf("verb of a registered method is %q", got)
+	}
+	var verbs int
+	for _, mt := range []methodTyp{mSTUB, mALL, mGET | mPOST, mGET | mSTUB, 0, mALL | mSTUB} {
+		if got := otherlodeVerbOf(mt); got != "" {
+			t.Errorf("verb of %d is %q, want none", mt, got)
+		}
+		verbs++
+	}
+	if verbs == 0 {
+		t.Fatal("no combined value was checked")
+	}
+}
+
+func refJoin(chain, pattern string) string {
+	p := chain + pattern
+	for strings.Contains(p, "/*/") {
+		p = strings.ReplaceAll(p, "/*/", "/")
+	}
+	return p
+}
+
+func refNorm(full string) string {
+	var b strings.Builder
+	for i := 0; i < len(full); i++ {
+		if full[i] != '{' {
+			b.WriteByte(full[i])
+			continue
+		}
+		depth, j := 1, i+1
+		for ; j < len(full) && depth > 0; j++ {
+			switch full[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+		}
+		name := full[i+1 : j-1]
+		if depth > 0 {
+			name = full[i+1:]
+		}
+		if k := strings.IndexByte(name, ':'); k >= 0 {
+			name = name[:k]
+		}
+		b.WriteString("{" + name + "}")
+		i = j - 1
+	}
+	p := b.String()
+	if p != "/" {
+		p = strings.TrimSuffix(p, "//")
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}
+
+func tryNorm(f func(string) string, s string) (out string, panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	return f(s), false
+}
+
+func TestTheJoinAndTheNormalisedRouteKeepTheirText(t *testing.T) {
+	parts := []string{"", "/", "//", "/a", "/a/", "/a//", "/*", "/a/*", "/*/", "/*/*", "/{id}", "/{id:[0-9]+}", "/{a:{1,2}}/x", "/{open", "/{open:[a-z]", "{", "}", "/x/{id}/", "/{}", "/a/*/b/*"}
+	for _, a := range parts {
+		for _, b := range parts {
+			if got, want := otherlodeJoin(a, b), refJoin(a, b); got != want {
+				t.Errorf("join(%q, %q) = %q, want %q", a, b, got, want)
+			}
+		}
+		for _, b := range append([]string{""}, parts...) {
+			got, gp := tryNorm(otherlodeNorm, a+b)
+			want, wp := tryNorm(refNorm, a+b)
+			if got != want || gp != wp {
+				t.Errorf("norm(%q) = %q %t, want %q %t", a+b, got, gp, want, wp)
+			}
+		}
+	}
+}
+
+func other(w http.ResponseWriter, r *http.Request) {}
+
+func TestAnMALLWriteToADeclaredRouterPublishesInSortedMethodOrder(t *testing.T) {
+	for iter := 0; iter < 60; iter++ {
+		reset()
+		r := NewRouter()
+		r.Get("/x", ok)
+		send(r, "GET", "/x")
+		r.Handle("/x", http.HandlerFunc(other))
+		recs, _, _ := otherlodeTab.read(0)
+		var got []string
+		for _, rec := range recs {
+			got = append(got, rec.verb)
+		}
+		if want := "GET,*,GET"; strings.Join(got, ",") != want {
+			t.Fatalf("run %d: published verbs %v, want %s", iter, got, want)
+		}
+	}
+}
+
+func TestARegistrationOnAnUndeclaredRouterDoesNotTakeThePackageLock(t *testing.T) {
+	reset()
+	otherlodeMu.Lock()
+	released := false
+	defer func() {
+		if !released {
+			otherlodeMu.Unlock()
+		}
+	}()
+	done := make(chan bool)
+	go func() {
+		r := NewRouter()
+		r.Get("/a", ok)
+		r.Handle("/b", http.HandlerFunc(ok))
+		r.Route("/c", func(s Router) { s.Get("/d", ok) })
+		done <- true
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a registration on an undeclared router waited for the package lock")
+	}
+	otherlodeMu.Unlock()
+	released = true
+}
+
+func TestARegistrationOnADeclaredRouterTakesThePackageLockBeforeTheTreeLock(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Get("/a", ok)
+	send(r, "GET", "/a")
+	otherlodeMu.Lock()
+	done := make(chan bool)
+	go func() {
+		r.Get("/b", ok)
+		done <- true
+	}()
+	select {
+	case <-done:
+		t.Fatal("a registration on a declared router did not wait for the package lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !r.otherlodeTree.TryLock() {
+		t.Error("a registration waiting for the package lock holds the tree lock")
+	} else {
+		r.otherlodeTree.Unlock()
+	}
+	otherlodeMu.Unlock()
+	<-done
+	send(r, "GET", "/b")
+	if n := hitsOf(t, "GET", "/b"); n != 1 {
+		t.Errorf("GET /b has %d hits, want 1", n)
+	}
+}
+
+func TestAWalkWaitsForTheTreeLockOfAMountedRouter(t *testing.T) {
+	reset()
+	sub := NewRouter()
+	sub.Get("/a", ok)
+	r := NewRouter()
+	r.Get("/root", ok)
+	r.Mount("/api", sub)
+	sub.otherlodeTree.Lock()
+	done := make(chan bool)
+	go func() {
+		send(r, "GET", "/root")
+		done <- true
+	}()
+	select {
+	case <-done:
+		t.Fatal("the first request walked a router whose tree lock was held")
+	case <-time.After(100 * time.Millisecond):
+	}
+	sub.otherlodeTree.Unlock()
+	<-done
+	send(r, "GET", "/api/a")
+	if n := hitsOf(t, "GET", "/api/a"); n != 1 {
+		t.Errorf("GET /api/a has %d hits, want 1", n)
+	}
+}
+
+func TestARegistrationOnAMountedRouterDuringTheRootsFirstRequestDeclaresEveryRoute(t *testing.T) {
+	for iter := 0; iter < 200; iter++ {
+		reset()
+		sub := NewRouter()
+		sub.Get("/a", ok)
+		r := NewRouter()
+		r.Get("/root", ok)
+		r.Mount("/api", sub)
+		done := make(chan bool)
+		go func() {
+			for i := 0; i < 20; i++ {
+				sub.Get(fmt.Sprintf("/n%d", i), ok)
+			}
+			done <- true
+		}()
+		send(r, "GET", "/root")
+		<-done
+		send(r, "GET", "/api/a")
+		for i := 0; i < 20; i++ {
+			if code := send(r, "GET", fmt.Sprintf("/api/n%d", i)); code != 200 {
+				t.Fatalf("run %d: GET /api/n%d answered %d", iter, i, code)
+			}
+		}
+		if st, d := stateOf(); st != 0 {
+			t.Fatalf("run %d: state %d %q", iter, st, d)
+		}
+		if otherlodeHits[0] != 0 {
+			t.Fatalf("run %d: slot 0 has %d hits", iter, otherlodeHits[0])
+		}
+		for _, route := range []string{"/api/a", "/api/n0", "/api/n19"} {
+			if n := hitsOf(t, "GET", route); n != 1 {
+				t.Fatalf("run %d: GET %s has %d hits, want 1", iter, route, n)
+			}
+		}
+	}
+}
+
+func TestARegistrationOnADeclaredRouterDuringAnotherRootsFirstRequestDeclaresEveryRoute(t *testing.T) {
+	for iter := 0; iter < 200; iter++ {
+		reset()
+		a := NewRouter()
+		a.Get("/a", ok)
+		send(a, "GET", "/a")
+		sub := NewRouter()
+		for i := 0; i < 50; i++ {
+			sub.Get(fmt.Sprintf("/s%d", i), ok)
+		}
+		b := NewRouter()
+		b.Get("/b", ok)
+		b.Mount("/m", sub)
+		done := make(chan bool)
+		go func() {
+			for i := 0; i < 20; i++ {
+				a.Get(fmt.Sprintf("/late%d", i), ok)
+			}
+			done <- true
+		}()
+		send(b, "GET", "/b")
+		<-done
+		for i := 0; i < 20; i++ {
+			send(a, "GET", fmt.Sprintf("/late%d", i))
+		}
+		send(b, "GET", "/m/s49")
+		if st, d := stateOf(); st != 0 {
+			t.Fatalf("run %d: state %d %q", iter, st, d)
+		}
+		if otherlodeHits[0] != 0 {
+			t.Fatalf("run %d: slot 0 has %d hits", iter, otherlodeHits[0])
+		}
+		for _, c := range [][2]string{{"GET", "/late0"}, {"GET", "/late19"}, {"GET", "/b"}, {"GET", "/m/s49"}} {
+			if n := hitsOf(t, c[0], c[1]); n != 1 {
+				t.Fatalf("run %d: %s %s has %d hits, want 1", iter, c[0], c[1], n)
+			}
+		}
+	}
+}
+
+func TestAPanicInInsertRouteStoresNothingAndReleasesEveryLock(t *testing.T) {
+	reset()
+	r := NewRouter()
+	r.Get("/a", ok)
+	send(r, "GET", "/a")
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("no panic")
+			}
+		}()
+		r.Get("/bad/{x", ok)
+	}()
+	if !r.otherlodeTree.TryLock() {
+		t.Fatal("the tree lock is held after a panic")
+	}
+	r.otherlodeTree.Unlock()
+	if !otherlodeMu.TryLock() {
+		t.Fatal("the package lock is held after a panic")
+	}
+	otherlodeMu.Unlock()
+	recs, _, _ := otherlodeTab.read(0)
+	if len(recs) != 1 {
+		t.Errorf("%d records, want 1", len(recs))
+	}
+	r.Get("/b", ok)
+	send(r, "GET", "/b")
+	if n := hitsOf(t, "GET", "/b"); n != 1 {
+		t.Errorf("GET /b has %d hits, want 1", n)
+	}
+}
+
+func TestAMountOnAMountedRouterDuringTheRootsFirstRequestDeclaresIt(t *testing.T) {
+	for iter := 0; iter < 200; iter++ {
+		reset()
+		inner := NewRouter()
+		inner.Get("/x", ok)
+		sub := NewRouter()
+		sub.Get("/a", ok)
+		r := NewRouter()
+		r.Get("/root", ok)
+		r.Mount("/api", sub)
+		done := make(chan bool)
+		go func() {
+			sub.Mount("/s", inner)
+			done <- true
+		}()
+		send(r, "GET", "/root")
+		<-done
+		if code := send(r, "GET", "/api/s/x"); code != 200 {
+			t.Fatalf("run %d: GET /api/s/x answered %d", iter, code)
+		}
+		if st, d := stateOf(); st != 0 {
+			t.Fatalf("run %d: state %d %q", iter, st, d)
+		}
+		if n := hitsOf(t, "GET", "/api/s/x"); n != 1 {
+			t.Fatalf("run %d: GET /api/s/x has %d hits, want 1", iter, n)
+		}
 	}
 }

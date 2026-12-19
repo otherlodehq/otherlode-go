@@ -143,3 +143,25 @@ A Fable agent decided this at Luke's delegation, after the revisit round's bench
 - **mux's lock that lets a running taker go first.** Deferred. It stops the hand-off and not the hold time. It is tried only if the glue still blocks above the bar.
 - **Accept and document the cost.** Rejected while the fix stays inside the kill rule.
 
+## Amended on 2026-12-19: chi's lock after the build
+
+A Fable agent decided this at Luke's delegation, after the build was measured.
+
+- **What was built** is the design of the amendment above, with two additions:
+  - An `mALL` write to a declared mux takes a mount's walk first, then the methods in the order of their method bits. It followed map order before, so slot numbers varied between runs.
+  - `Mount` takes its owner's tree lock for its one store of `subroutes`, after its last registration. A walk then never reads that field while chi writes it.
+- **The kill rule did not fire.** `Mux.handle`, `InsertRoute` and `setEndpoint` are the same in every read release, and every `setEndpoint` call in `InsertRoute` returns that node. A test pins both per release. A test that drops the walk's tree lock gives 74 race reports.
+- **Measured** on 4 CPUs (Xeon, 2.3 GHz), go1.27.5, chi v5.5.0, as medians of 10 runs of 2 s, wall time per request, as a ratio to unwoven:
+
+  | Case | CPUs | Before | After |
+  |---|---|---|---|
+  | A 5-route router built per request | 1 | 1.64 | 1.41 |
+  | A 5-route router built per request | 4 | 2.35 | 1.54 |
+  | A 500-route router built per request | 1 | 1.65 | 1.51 |
+  | A 500-route router built per request | 4 | 4.93 | 1.75 |
+  | One shared router | 1 and 4 | 1.18, 1.17 | 1.24, 1.21 |
+
+  The 500-route case is faster on 4 CPUs than on 1, and the shared router is unchanged within noise. The 5-route case misses its bar on 1 CPU and on 4, and the 500-route case misses its 1-CPU bar by 0.01.
+- **The remaining cost is open.** On 1 CPU it is glue work, mostly the first-serve walk, plus allocation: with the collector mostly off (`GOGC=2000`) the ratio is 1.25. On 4 CPUs it is the walk, which holds the package lock for 3.5 to 5 µs per router: with the collector mostly off, unwoven runs 2.5 times faster on 4 CPUs than on 1, and woven 1.6 times. The next change takes the walk off the package lock. Its bar is a 4-CPU ratio at most the 1-CPU ratio plus 0.1, with nothing worse than this build. It stops first if a build with the walk off the lock, made only to measure, misses that bar. It also stops if any path can wait on one tree lock while it holds another without a tested bound. Cutting the walk's allocations is a separate item.
+- **The bar's line on blocking is withdrawn.** A lock that lets a running taker go first, built with `TryLock` and a `sync.Cond` and with no init work, cut the glue's share of blocking from 45.6% to 16.8% with no gain in wall time (1.77 against 1.69 on 4 CPUs). The share predicts nothing, and that lock is rejected.
+- **Accepting and documenting the cost** stays rejected while the next change is open.

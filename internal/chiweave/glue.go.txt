@@ -2,7 +2,6 @@ package chi
 
 import (
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"unsafe"
@@ -17,7 +16,6 @@ var otherlodeSeamVar = otherlodeSeam{version: 1, size: otherlodeSlots, hits: &ot
 var (
 	otherlodeTabMu sync.Mutex
 	otherlodeMu    sync.Mutex
-	otherlodeCur   otherlodeReg
 	otherlodeIdent map[int32][3]string
 	otherlodeWalks map[*Mux]*otherlodeMux
 )
@@ -50,8 +48,11 @@ type otherlodePending struct {
 
 type otherlodeReg struct {
 	mux     *Mux
+	owner   *Mux
 	info    *otherlodeEp
+	method  methodTyp
 	pattern string
+	pkg     bool
 }
 
 func otherlodeTake()    { otherlodeTabMu.Lock() }
@@ -105,15 +106,18 @@ func otherlodeMountSet(mx *Mux, pattern string, handler http.Handler) {
 
 func otherlodeMountEnd(mx *Mux) { mx.otherlodeMount = nil }
 
-func otherlodeBegin(mx *Mux, method methodTyp, pattern string, handler http.Handler) {
-	otherlodeMu.Lock()
-	otherlodeCur = otherlodeReg{}
+func otherlodeTreeLock(mx *Mux) { otherlodeOwner(mx).otherlodeTree.Lock() }
+
+func otherlodeTreeUnlock(mx *Mux) { otherlodeOwner(mx).otherlodeTree.Unlock() }
+
+func otherlodeInfoOf(mx *Mux, method methodTyp, handler http.Handler) (info *otherlodeEp) {
 	defer func() {
 		if p := recover(); p != nil {
 			otherlodeRecovered(p)
+			info = nil
 		}
 	}()
-	info := &otherlodeEp{kind: otherlodeVerb}
+	info = &otherlodeEp{kind: otherlodeVerb}
 	if p := mx.otherlodeMount; p != nil {
 		info.kind, info.route, info.pc, info.typ = otherlodeMountPlain, p.route, p.pc, p.typ
 		if p.sub != nil {
@@ -125,15 +129,99 @@ func otherlodeBegin(mx *Mux, method methodTyp, pattern string, handler http.Hand
 		}
 		info.pc, info.typ = otherlodeWords(otherlodeAdopter(handler))
 	}
-	otherlodeCur = otherlodeReg{mux: mx, info: info, pattern: pattern}
+	return info
 }
 
-func otherlodeEnd() {
-	otherlodeCur = otherlodeReg{}
-	otherlodeMu.Unlock()
+func otherlodeBegin(mx *Mux, method methodTyp, pattern string, handler http.Handler) otherlodeReg {
+	r := otherlodeReg{mux: mx, owner: otherlodeOwner(mx), method: method, pattern: pattern}
+	r.info = otherlodeInfoOf(mx, method, handler)
+	o := r.owner
+	o.otherlodeTree.Lock()
+	if o.otherlodeState != nil {
+		o.otherlodeTree.Unlock()
+		otherlodeMu.Lock()
+		o.otherlodeTree.Lock()
+		r.pkg = true
+	}
+	return r
+}
+
+func otherlodeEnd(r *otherlodeReg) {
+	r.owner.otherlodeTree.Unlock()
+	if r.pkg {
+		otherlodeMu.Unlock()
+	}
+}
+
+func otherlodeAfter(r *otherlodeReg, n *node) *node {
+	if r.info != nil && n != nil {
+		otherlodeStore(r, n)
+	}
+	return n
+}
+
+func otherlodeStore(r *otherlodeReg, n *node) {
+	var st *otherlodeMux
+	if r.pkg {
+		st = r.owner.otherlodeState
+	}
+	if r.method&mALL != mALL {
+		r.wrote(n.endpoints[r.method], r.method, st)
+		return
+	}
+	r.wrote(n.endpoints[mALL], mALL, st)
+	if st == nil {
+		for _, m := range methodMap {
+			if h := n.endpoints[m]; h != nil {
+				h.otherlodeInfo = r.info
+			}
+		}
+		return
+	}
+	var buf [32]methodTyp
+	keys := buf[:0]
+	for _, m := range methodMap {
+		keys = append(keys, m)
+	}
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
+	for _, m := range keys {
+		r.wrote(n.endpoints[m], m, st)
+	}
 }
 
 func otherlodeVerbOf(m methodTyp) string {
+	switch m {
+	case mCONNECT:
+		return http.MethodConnect
+	case mDELETE:
+		return http.MethodDelete
+	case mGET:
+		return http.MethodGet
+	case mHEAD:
+		return http.MethodHead
+	case mOPTIONS:
+		return http.MethodOptions
+	case mPATCH:
+		return http.MethodPatch
+	case mPOST:
+		return http.MethodPost
+	case mPUT:
+		return http.MethodPut
+	case mTRACE:
+		return http.MethodTrace
+	case mSTUB:
+		return ""
+	}
+	if m == mALL || m&(m-1) != 0 {
+		return ""
+	}
+	if q := methodMap["QUERY"]; q != 0 && q == m {
+		return "QUERY"
+	}
 	for name, mt := range methodMap {
 		if mt == m {
 			return name
@@ -142,15 +230,12 @@ func otherlodeVerbOf(m methodTyp) string {
 	return ""
 }
 
-func otherlodeWrote(h *endpoint, key methodTyp) {
-	c := &otherlodeCur
-	if c.mux == nil || c.info == nil {
+func (c *otherlodeReg) wrote(h *endpoint, key methodTyp, st *otherlodeMux) {
+	if h == nil {
 		return
 	}
 	old := h.otherlodeInfo
 	h.otherlodeInfo = c.info
-	owner := otherlodeOwner(c.mux)
-	st := owner.otherlodeState
 	if st == nil {
 		return
 	}
@@ -200,19 +285,32 @@ func otherlodeWrote(h *endpoint, key methodTyp) {
 
 func otherlodeAssign(h *endpoint, verb, full string, info *otherlodeEp) {
 	route := otherlodeNorm(full)
-	pattern := full
-	if verb != "*" {
-		pattern = verb + " " + full
-	}
 	slot := otherlodeTab.assign(verb, route)
 	h.otherlodeSlot = slot
-	if slot >= 2 {
-		if otherlodeIdent == nil {
-			otherlodeIdent = map[int32][3]string{}
+	if slot < 2 {
+		return
+	}
+	if otherlodeIdent == nil {
+		otherlodeIdent = map[int32][3]string{}
+	}
+	id := otherlodeIdent[slot]
+	pattern := id[2]
+	if id[0] != verb || id[1] != route || !otherlodeIsPattern(pattern, verb, full) {
+		pattern = full
+		if verb != "*" {
+			pattern = verb + " " + full
 		}
 		otherlodeIdent[slot] = [3]string{verb, route, pattern}
 	}
 	otherlodeTab.publish(slot, otherlodeRecord{verb: verb, route: route, pattern: pattern, pc: info.pc, typ: info.typ})
+}
+
+func otherlodeIsPattern(pattern, verb, full string) bool {
+	if verb == "*" {
+		return pattern == full
+	}
+	n := len(verb)
+	return len(pattern) == n+1+len(full) && pattern[:n] == verb && pattern[n] == ' ' && pattern[n+1:] == full
 }
 
 func otherlodeAnswer(slot int32, info *otherlodeEp) {
@@ -277,6 +375,8 @@ func otherlodeWalkMux(mx *Mux, chain string) {
 	}
 	otherlodeWalks[mx] = st
 	defer delete(otherlodeWalks, mx)
+	mx.otherlodeTree.Lock()
+	defer mx.otherlodeTree.Unlock()
 	otherlodeWalkNode(mx.tree, chain)
 	mx.otherlodeState = st
 }
@@ -305,34 +405,51 @@ func otherlodeWalkNode(n *node, chain string) {
 }
 
 func otherlodeDeclareNode(n *node, chain string) {
-	keys := make([]int, 0, len(n.endpoints))
-	for m := range n.endpoints {
-		keys = append(keys, int(m))
+	type held struct {
+		m  methodTyp
+		ep *endpoint
 	}
-	sort.Ints(keys)
-	for _, k := range keys {
-		m := methodTyp(k)
-		verb := otherlodeVerbOf(m)
-		ep := n.endpoints[m]
-		if verb == "" || ep == nil || ep.otherlodeSlot != 0 || ep.otherlodeInfo == nil {
+	var buf [16]held
+	eps := buf[:0]
+	for m, ep := range n.endpoints {
+		if ep == nil || ep.otherlodeSlot != 0 || ep.otherlodeInfo == nil {
 			continue
 		}
-		info := ep.otherlodeInfo
+		if ep.otherlodeInfo.kind == otherlodeMountMux {
+			if otherlodeVerbOf(m) != "" {
+				ep.otherlodeSlot = 1
+			}
+			continue
+		}
+		eps = append(eps, held{m, ep})
+	}
+	for i := 1; i < len(eps); i++ {
+		for j := i; j > 0 && eps[j].m < eps[j-1].m; j-- {
+			eps[j], eps[j-1] = eps[j-1], eps[j]
+		}
+	}
+	for _, h := range eps {
+		verb := otherlodeVerbOf(h.m)
+		if verb == "" {
+			continue
+		}
+		info := h.ep.otherlodeInfo
 		switch info.kind {
 		case otherlodeVerb:
-			otherlodeAssign(ep, verb, otherlodeJoin(chain, ep.pattern), info)
+			otherlodeAssign(h.ep, verb, otherlodeJoin(chain, h.ep.pattern), info)
 		case otherlodeAll:
-			otherlodeAssign(ep, "*", otherlodeJoin(chain, ep.pattern), info)
-		case otherlodeMountMux:
-			ep.otherlodeSlot = 1
+			otherlodeAssign(h.ep, "*", otherlodeJoin(chain, h.ep.pattern), info)
 		default:
-			otherlodeAssign(ep, "*", otherlodeJoin(chain, info.route), info)
+			otherlodeAssign(h.ep, "*", otherlodeJoin(chain, info.route), info)
 		}
 	}
 }
 
 func otherlodeJoin(chain, pattern string) string {
-	p := chain + pattern
+	p := pattern
+	if chain != "" {
+		p = chain + pattern
+	}
 	for strings.Contains(p, "/*/") {
 		p = strings.ReplaceAll(p, "/*/", "/")
 	}
@@ -340,32 +457,38 @@ func otherlodeJoin(chain, pattern string) string {
 }
 
 func otherlodeNorm(full string) string {
-	var b strings.Builder
-	for i := 0; i < len(full); i++ {
-		if full[i] != '{' {
-			b.WriteByte(full[i])
-			continue
-		}
-		depth, j := 1, i+1
-		for ; j < len(full) && depth > 0; j++ {
-			switch full[j] {
-			case '{':
-				depth++
-			case '}':
-				depth--
+	p := full
+	if strings.IndexByte(full, '{') >= 0 {
+		var b strings.Builder
+		b.Grow(len(full))
+		for i := 0; i < len(full); i++ {
+			if full[i] != '{' {
+				b.WriteByte(full[i])
+				continue
 			}
+			depth, j := 1, i+1
+			for ; j < len(full) && depth > 0; j++ {
+				switch full[j] {
+				case '{':
+					depth++
+				case '}':
+					depth--
+				}
+			}
+			name := full[i+1 : j-1]
+			if depth > 0 {
+				name = full[i+1:]
+			}
+			if k := strings.IndexByte(name, ':'); k >= 0 {
+				name = name[:k]
+			}
+			b.WriteByte('{')
+			b.WriteString(name)
+			b.WriteByte('}')
+			i = j - 1
 		}
-		name := full[i+1 : j-1]
-		if depth > 0 {
-			name = full[i+1:]
-		}
-		if k := strings.IndexByte(name, ':'); k >= 0 {
-			name = name[:k]
-		}
-		b.WriteString("{" + name + "}")
-		i = j - 1
+		p = b.String()
 	}
-	p := b.String()
 	if p != "/" {
 		p = strings.TrimSuffix(p, "//")
 		p = strings.TrimSuffix(p, "/")
