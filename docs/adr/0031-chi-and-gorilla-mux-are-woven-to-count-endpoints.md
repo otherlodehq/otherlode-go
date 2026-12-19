@@ -120,3 +120,26 @@ The independent review of the mux build led to these changes. A Fable agent deci
 ## Amended on 2026-12-17: Luke accepted the open items
 
 Luke accepted every item this record leaves open for him, as written. The record stands unchanged, and nothing open for Luke here gates the first release any longer.
+
+## Amended on 2026-12-19: chi's lock costs a router built per request
+
+A Fable agent decided this at Luke's delegation, after the revisit round's benchmark (decision D4).
+
+- **The 2026-12-17 sentence "chi is unchanged" is wrong.** It is wrong in fact: on 4 CPUs, an app that builds a 5-route chi router per request and serves one request through it took 26 to 37 µs woven against 10.4 to 10.9 µs unwoven, and 34 to 36 µs against 18 to 23 µs on one CPU. It is wrong in mechanism: a `sync.Mutex` hands the lock to a waiter once one has waited over 1 ms. A router of 500 routes built per request ran 3.75 to 4.4 times slower woven on 4 CPUs, and woven did not speed up with more CPUs.
+- **Two causes.** `otherlodeBegin` holds the process-wide `otherlodeMu` across chi's whole `InsertRoute`, so every registration on every router in the process runs one at a time. And the glue names a method by ranging over `methodMap` for each key, about a hundred map steps for each `Route` or `Mount` node, in the walk and again at each write.
+- **The fix.**
+  - The glue names a standard method by a switch over the `methodTyp` block of each read release. `methodMap` remains the fallback for a method added with `RegisterMethod`. The walk allocates less.
+  - Each mux gains an unexported tree lock. A registration holds its owner's tree lock across `InsertRoute` and a hook after it in `Mux.handle`. The hook does what the write hook in `setEndpoint` did, on the keys `setEndpoint` wrote, so the registration's info no longer passes through a package variable. A registration on a declared owner also takes the package lock, before the tree lock.
+  - A walk holds the package lock, then each mux's tree lock while it reads that tree. The order is always package lock, then tree lock, then a mounted sub-mux's tree lock. A walk never reads a map chi is writing, since a registration on any mux the walk reads holds that mux's tree lock.
+  - Slots, identities, answers, refusals and switch-offs are as before, and the hit path is unchanged.
+- **The bar,** on the same benchmark, as medians of at least 10 runs: the small router per request at most 1.3 times unwoven on 1 CPU and on 4, with the 4-CPU ratio at most the 1-CPU ratio plus 0.1; a 500-route router per request at most 1.5 times on 1 CPU, and faster on 4 CPUs than on 1; one shared router as before; and no glue frame above 5% of blocking on 4 CPUs.
+- **The kill rule.** If the walk cannot be kept apart from a registration, if the hook needs glue that differs by release beyond golden files, or if a read release's `InsertRoute` does not return the node `setEndpoint` wrote, the change stops at the cheaper method naming, and this record states the remaining cost. A window where a walk can read a map chi is writing is never shipped.
+- **"Under the glue's lock"** in this record's concurrency line and in ADR 0032's first declaration rule means the package lock plus the tree locks above.
+
+### Options considered
+
+- **Cheaper glue work only.** It fixes most of the one-CPU cost and not the serialised registrations. Kept as the fallback.
+- **Drop the package lock at registration and take nothing in its place.** Rejected. That lock also keeps a root's first walk from reading a sub-mux's endpoint map while another goroutine registers on it, and chi itself reads a sub-mux only when a request routes there. Without it a first request could crash the process.
+- **mux's lock that lets a running taker go first.** Deferred. It stops the hand-off and not the hold time. It is tried only if the glue still blocks above the bar.
+- **Accept and document the cost.** Rejected while the fix stays inside the kill rule.
+
