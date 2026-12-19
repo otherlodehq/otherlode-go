@@ -165,3 +165,29 @@ A Fable agent decided this at Luke's delegation, after the build was measured.
 - **The remaining cost is open.** On 1 CPU it is glue work, mostly the first-serve walk, plus allocation: with the collector mostly off (`GOGC=2000`) the ratio is 1.25. On 4 CPUs it is the walk, which holds the package lock for 3.5 to 5 µs per router: with the collector mostly off, unwoven runs 2.5 times faster on 4 CPUs than on 1, and woven 1.6 times. The next change takes the walk off the package lock. Its bar is a 4-CPU ratio at most the 1-CPU ratio plus 0.1, with nothing worse than this build. It stops first if a build with the walk off the lock, made only to measure, misses that bar. It also stops if any path can wait on one tree lock while it holds another without a tested bound. Cutting the walk's allocations is a separate item.
 - **The bar's line on blocking is withdrawn.** A lock that lets a running taker go first, built with `TryLock` and a `sync.Cond` and with no init work, cut the glue's share of blocking from 45.6% to 16.8% with no gain in wall time (1.77 against 1.69 on 4 CPUs). The share predicts nothing, and that lock is rejected.
 - **Accepting and documenting the cost** stays rejected while the next change is open.
+
+## Amended on 2026-12-19: chi's walk stays on the package lock
+
+A Fable agent ruled this at Luke's delegation, after two builds made only to measure the walk off the package lock. The kill rule of the amendment above fired, so the walk keeps the package lock and the build above is what ships.
+
+- **The first build** took the package lock out of the first-serve walk and wrapped each route's identity work in a new global lock. Each route then took three contended global locks, where the shipped walk takes one per walk. The 5-route router per request fell to 1.15 times unwoven on 4 CPUs, against 1.65 for the shipped build in the same run. The 500-route router per request rose from 1.79 to 1.91 on 4 CPUs, confirmed on a rerun. The build also had a data race: the walk's read of a mux's state had been covered only by the package lock.
+- **The second build** collects a mux's routes during the walk and takes the table lock once per mux, before that mux's tree lock is released. It reads and writes a mux's state under that mux's tree lock, which fixes the race, but a mux walked while its own tree lock is held would wait on itself. Its lock blocking in the 500-route case on 4 CPUs was 0.34 s against 4.13 s for the shipped build.
+- **Measured** as the median over 12 runs of each run's ratio to that run's own unwoven, with the order of the builds rotated per run. A second, separately built copy of the shipped build was byte-identical to it and differed from it by up to 0.16. That difference is the noise floor.
+
+  | Case | CPUs | Shipped | Copy | Second build |
+  |---|---|---|---|---|
+  | A 5-route router built per request | 1 | 1.38 | 1.45 | 1.57 |
+  | A 5-route router built per request | 4 | 1.79 | 1.91 | 1.10 |
+  | A 500-route router built per request | 1 | 1.45 | 1.44 | 1.52 |
+  | A 500-route router built per request | 4 | 1.71 | 1.88 | 1.75 |
+  | One shared router | 1 | 1.26 | 1.19 | 1.25 |
+  | One shared router | 4 | 1.14 | 1.19 | 1.17 |
+
+- **The bar was missed on 1 CPU.** The 4-CPU line passed: the 5-route case fell to 1.10. But on 1 CPU the second build was worse than the shipped build by more than the noise floor: 0.19 in the 5-route case against a floor of 0.07, and 0.07 in the 500-route case against 0.01. The CPU-time ratios agree. The 500-route and shared-router cases on 4 CPUs were within noise. The ruling allowed one more build after the first and no third, so the change stops here.
+- **The cost is the one the amendment above measured.** A chi router built per request costs about 1.4 times unwoven on 1 CPU and 1.5 to 1.8 times on 4 CPUs. One shared router, the common case, costs about 1.2 times. Most of the 4-CPU part is the first-serve walk held on the package lock.
+- **Open:** the first build was slower than the shipped build with one shared router on 4 CPUs, by 0.11 against a floor of 0.05, although it changes nothing that router runs after its first request. That is unexplained. Cutting the walk's allocations stays a separate item.
+
+### Options considered
+
+- **A third build that removes the second build's per-mux allocations.** Rejected by the ruling, which allowed one more build only.
+- **Ship the second build for its 4-CPU gain.** Rejected. It is worse on 1 CPU, and it adds a path where a mux can wait on its own tree lock.
