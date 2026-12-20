@@ -161,3 +161,10 @@ The record says an `-overlay` build attempts no listing, and no consequence name
 - **The work is kept** in git history, merged without changes into the tree by commit 05c28f1: the runtime at ed1a987, and the build side with the file check at 7b45c83, with the verifier's scripts in `parked-6b/`.
 - **Unverified:** an overlayfs view of a directory gives the same inode under another device, so `os.SameFile` does not match the two paths. The verifier could not mount one without root.
 - **A reopening is Luke's call** and a new record. Its premise would be that the tool reads no go command grammar: flags, environment and overlay come from the go command, run in the build's own directory with its own arguments. Any error from that command, and any overlay, fails the listing closed. Both false claims become fixtures, the overlayfs case is settled first, and a fresh gate is frozen before it runs.
+
+## Amended on 2026-12-20: where the parked work lives
+
+Before the repository went public, the working branch that held commit 05c28f1 was deleted, and with it 05c28f1, ed1a987 and 7b45c83. The parked work lives on two branches, each one commit on master's c997a75:
+
+- `parked/6b-runtime` at 9069db8, with ed1a987's tree.
+- `parked/6b-build` at 9e2208e, with 7b45c83's tree. Its `parked-6b/` scripts read `W` and `V` from the environment in place of one session's paths.
