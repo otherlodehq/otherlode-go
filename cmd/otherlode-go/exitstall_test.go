@@ -55,7 +55,7 @@ func TestExitCancelsAnInFlightScheduledSendAndTheFinalFlushStillLands(t *testing
 			}))
 			defer srv.Close()
 			bin := testBin(t, ".", tc.flags...)
-			env := trEnv(srv.URL, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "TR_CASE=sleep", "TR_SLEEP_MS=2500")
+			env := trEnv(srv.URL, "OTHERLODE_FLUSH_INTERVAL_SECONDS=1", "TR_CASE=sleep", "TR_SLEEP_MS=2500", "GORACE=atexit_sleep_ms=0")
 			res := runBin(t, bin, env)
 			time.Sleep(200 * time.Millisecond)
 			mu.Lock()
@@ -69,6 +69,9 @@ func TestExitCancelsAnInFlightScheduledSendAndTheFinalFlushStillLands(t *testing
 				t.Fatalf("run %+v", res)
 			}
 			off := runBin(t, bin, disabled(env))
+			if off.code != 0 || off.out != "PASS\n" {
+				t.Fatalf("disabled run %+v", off)
+			}
 			if res.took > off.took+500*time.Millisecond {
 				t.Errorf("took %v, off %v", res.took, off.took)
 			}
