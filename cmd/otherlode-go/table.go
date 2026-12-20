@@ -62,7 +62,15 @@ func goList(toolPath, path string, test bool) ([]listed, error) {
 	}
 	args = append(args, "--", target)
 	cmd := exec.Command(goCommand(toolPath), args...)
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS="+strings.Join(dropToolexec(strings.Fields(os.Getenv("GOFLAGS"))), " "))
+	fields, err := splitGOFLAGS(os.Getenv("GOFLAGS"))
+	if err != nil {
+		return nil, fmt.Errorf("GOFLAGS cannot be read: %v", err)
+	}
+	goflags, err := listGOFLAGS(fields)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS="+goflags)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -115,7 +123,7 @@ func runtimeVersion(p listed) string {
 func dropToolexec(flags []string) []string {
 	var out []string
 	for _, f := range flags {
-		if !strings.HasPrefix(strings.TrimPrefix(f, "-"), "-toolexec") {
+		if !strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(f, "-"), "-"), "toolexec") {
 			out = append(out, f)
 		}
 	}
@@ -377,4 +385,28 @@ func exitNote(archive string) string {
 		return ""
 	}
 	return exitweave.Note(data)
+}
+
+func listGOFLAGS(fields []string) (string, error) {
+	var out []string
+	for _, f := range dropToolexec(fields) {
+		if a := strings.TrimPrefix(strings.TrimPrefix(f, "-"), "-"); a == "json" || strings.HasPrefix(a, "json=") || a == "test" || strings.HasPrefix(a, "test=") {
+			continue
+		}
+		switch {
+		case f != "" && !strings.ContainsAny(f, " \t\n\r") && f[0] != '\'' && f[0] != '"':
+		case !strings.Contains(f, "'"):
+			f = "'" + f + "'"
+		case !strings.Contains(f, `"`):
+			f = `"` + f + `"`
+		default:
+			return "", fmt.Errorf("GOFLAGS cannot be passed on: %s holds both quote kinds", f)
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		// An empty GOFLAGS makes the go command read the go env file's.
+		return "-json=false", nil
+	}
+	return strings.Join(out, " "), nil
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -157,5 +158,61 @@ func TestOverlayFlag(t *testing.T) {
 		if got := overlayFlag(fields, c.args); got != c.want {
 			t.Errorf("GOFLAGS %q file %q args %q: got %q, want %q", c.goflags, c.file, c.args, got, c.want)
 		}
+	}
+}
+
+func TestListGOFLAGSFields(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{nil, "-json=false"},
+		{[]string{"-json"}, "-json=false"},
+		{[]string{"-test", "-x", "--test=true"}, "-x"},
+		{[]string{"-toolexec=x"}, "-json=false"},
+		{[]string{"-mod=mod", "-json", "--json", "-json=true", "-json=false", "--json=true", "-toolexec=a", "--toolexec=b", "-x"}, "-mod=mod -x"},
+		{[]string{"-jsonx", "-mod=mod"}, "-jsonx -mod=mod"},
+		{[]string{"-ldflags=-X a=b"}, "'-ldflags=-X a=b'"},
+		{[]string{"-ldflags=-X a=\"b\""}, "'-ldflags=-X a=\"b\"'"},
+		{[]string{"-ldflags=-X a='b' c"}, "\"-ldflags=-X a='b' c\""},
+		{[]string{"'x", "\"y"}, "\"'x\" '\"y'"},
+		{[]string{"-ldflags=a'b", "-p=2"}, "-ldflags=a'b -p=2"},
+		{[]string{"tab\there"}, "'tab\there'"},
+		{[]string{""}, "''"},
+	} {
+		got, err := listGOFLAGS(c.in)
+		if err != nil || got != c.want {
+			t.Errorf("%q: got %q, %v, want %q", c.in, got, err, c.want)
+			continue
+		}
+		back, err := splitGOFLAGS(got)
+		if err != nil {
+			t.Errorf("%q: %v", c.in, err)
+			continue
+		}
+		for _, f := range back {
+			if f == "-json=false" {
+				continue
+			}
+			if !slices.Contains(c.in, f) {
+				t.Errorf("%q: split %q gave %q", c.in, got, f)
+			}
+		}
+	}
+}
+
+func TestListGOFLAGSRefusesAFieldItCannotQuote(t *testing.T) {
+	for _, in := range [][]string{{"-a b'c\"d", "-x"}, {"'a\"b c"}} {
+		if got, err := listGOFLAGS(in); err == nil {
+			t.Errorf("%q: got %q, want an error", in, got)
+		}
+	}
+}
+
+func TestNoRulesMessageNamesTheModuleWithJSONInGOFLAGS(t *testing.T) {
+	t.Chdir(fixture(t, "basic"))
+	t.Setenv("GOFLAGS", "-json")
+	if msg := noRulesMessage(); !strings.HasSuffix(msg, "="+"example.com/basic") {
+		t.Errorf("got %q", msg)
 	}
 }

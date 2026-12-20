@@ -311,3 +311,68 @@ func TestTestBinaryLinkingNoWovenPackageDoesNotWarn(t *testing.T) {
 		t.Fatalf("test output:\n%s", out)
 	}
 }
+
+func TestBuildWithJSONInGOFLAGS(t *testing.T) {
+	goenv := func(line string) string {
+		p := filepath.Join(t.TempDir(), "env")
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		name  string
+		plain bool
+		env   []string
+	}{
+		{"GOFLAGS", false, []string{"GOFLAGS=-mod=mod -json", "GOENV=" + goenv("GOPROXY=off")}},
+		{"GOFLAGS only json", false, []string{"GOFLAGS=-json", "GOENV=" + goenv("GOPROXY=off")}},
+		{"go env file", false, []string{"GOFLAGS=", "GOENV=" + goenv("GOFLAGS=-mod=mod -json")}},
+		{"go env file only json", false, []string{"GOFLAGS=", "GOENV=" + goenv("GOFLAGS=-json")}},
+		{"go env file double dash", false, []string{"GOFLAGS=", "GOENV=" + goenv("GOFLAGS=-mod=mod --json=true")}},
+		{"plain go build, go env file", true, []string{"GOFLAGS=", "GOENV=" + goenv("GOFLAGS='-ldflags=-s -w' -json")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := fixture(t, "basic")
+			env := append([]string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic"}, c.env...)
+			name, args := toolBin, []string{"build", "-o", "app", "."}
+			if c.plain {
+				name, args = "go", []string{"build", "-toolexec=" + toolBin, "-o", "app", "."}
+			}
+			out, err := runIn(dir, goEnv(env...), name, args...)
+			if err != nil {
+				t.Fatalf("build: %v\n%s", err, out)
+			}
+			col, url := newCollector(t)
+			startApp(t, filepath.Join(dir, "app"), appEnv(url))
+			got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+			hits, _, _ := hitsAfterFirstComplete(got)
+			if hits[probeKey{"example.com/basic/shop.Service", "Place"}] != 1 {
+				t.Fatalf("hits %v", hits)
+			}
+		})
+	}
+}
+
+func TestBuildKeepsAQuotedGOFLAGSFieldWhole(t *testing.T) {
+	dir := fixture(t, "basic")
+	spaced := filepath.Join(t.TempDir(), "my  mods")
+	if err := os.MkdirAll(spaced, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spaced, "go.mod"), mod, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goenv := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(goenv, []byte("GOPROXY=off\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOENV=" + goenv, "GOFLAGS=-mod=mod '-modfile=" + filepath.Join(spaced, "go.mod") + "'"}
+	if out, err := runIn(dir, goEnv(env...), toolBin, "build", "-o", "app", "."); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+}

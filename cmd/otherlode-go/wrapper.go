@@ -145,7 +145,7 @@ func listFlags(args []string) []string {
 
 func noRulesMessage() string {
 	msg := includeEnv + " is not set; set it to the comma-separated import paths whose code should be counted"
-	if out, err := exec.Command("go", "list", "-m").Output(); err == nil {
+	if out, err := exec.Command("go", "list", "-m", "-json=false").Output(); err == nil {
 		if mod, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); mod != "" {
 			msg += ", such as " + includeEnv + "=" + mod
 		}
