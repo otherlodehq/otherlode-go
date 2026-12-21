@@ -106,8 +106,7 @@ A change that breaks one of these needs an ADR first.
   constraint.
 - **No comment or doc comment cites an ADR.** It says what the code
   does or must do. The reasons stay in the ADR.
-- Write in simplified technical English: short sentences, one main clause
-  each, plain words, no idioms.
+- Write in plain words with no idioms.
 - Run the `unslop` skill over any comment before treating it as
   finished: no em dashes, no stock AI phrasing ("crucial," "seamless,"
   "robust," "leverage"), no sentence that restates the code.
