@@ -20,6 +20,13 @@ var _ = expvar.NewInt
 
 func hello(w http.ResponseWriter, r *http.Request) {}
 
+func generic[T any](w http.ResponseWriter, r *http.Request) {}
+
+//go:noinline
+func makeGeneric[T any]() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {}
+}
+
 type mainT struct{}
 
 func (mainT) ServeHTTP(w http.ResponseWriter, r *http.Request) {}
@@ -50,6 +57,8 @@ func setup() {
 	http.Handle("/m/struct", &mainT{})
 	http.HandleFunc("/m/value", mainT{}.Method)
 	http.HandleFunc("/m/closure", func(w http.ResponseWriter, r *http.Request) {})
+	http.HandleFunc("/m/generic", generic[int])
+	http.HandleFunc("/m/genericclosure", makeGeneric[int]())
 	http.Handle("/m/otel", wrap.NewHandler(http.HandlerFunc(hello), "op"))
 	http.Handle("/m/mw", wrap.Mw(http.HandlerFunc(hello)))
 	lib.Register()

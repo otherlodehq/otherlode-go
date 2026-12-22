@@ -66,7 +66,7 @@ func disabledIn(got []payload) []pbtest.Msg {
 
 var serveWant = map[string]int64{
 	"* /exact": 2, "* /sub/*": 2, "* /w/{id}": 2, "* /t/*": 1, "* /h": 1, "* /dollar": 1, "GET /g": 2, "POST /p": 1,
-	"* /redir/*": 0, "* /viahandler": 3, "* /m/struct": 1, "* /m/value": 1, "* /m/closure": 1, "* /m/otel": 1, "* /m/mw": 1,
+	"* /redir/*": 0, "* /viahandler": 3, "* /m/struct": 1, "* /m/value": 1, "* /m/closure": 1, "* /m/generic": 0, "* /m/genericclosure": 0, "* /m/otel": 1, "* /m/mw": 1,
 	"GET /debug/pprof/*": 0, "GET /debug/pprof/cmdline": 1, "GET /debug/vars": 1,
 	"* /l/func": 1, "* /l/struct": 1, "* /l/later": 1, "* /y/func": 1, "* /y/struct": 1,
 	"* /rep/a": 3, "POST /rep/b": 3,
@@ -186,6 +186,8 @@ func checkNaming(t *testing.T, got []payload) {
 		"* /m/struct":              {"example.com/endpoints.mainT", "ServeHTTP", mainPkg},
 		"* /m/value":               {"example.com/endpoints.mainT", "Method", mainPkg},
 		"* /m/closure":             {"example.com/endpoints/main.go", "setup.func1", mainPkg},
+		"* /m/generic":             {"example.com/endpoints/main.go", "generic[...]", mainPkg},
+		"* /m/genericclosure":      {"example.com/endpoints/main.go", "makeGeneric[...].func1", mainPkg},
 		"* /m/otel":                {"example.com/endpoints/wrap.handler", "ServeHTTP", mainPkg},
 		"GET /debug/pprof/cmdline": {"net/http/pprof/pprof.go", "", "net/http/pprof"},
 		"GET /debug/vars":          {"expvar/expvar.go", "", "expvar"},
@@ -201,7 +203,7 @@ func checkNaming(t *testing.T, got []payload) {
 			continue
 		}
 		l := e.loc
-		if l.Str(7) != w.class || l.Str(11) != w.registrant || l.Str(8) != w.method || (w.method != "" && l.Str(9) != handlerSig) || (w.method == "" && (l.Has(8) || l.Has(9))) {
+		if l.Str(7) != w.class || l.Str(11) != w.registrant || l.Str(8) != w.method || (w.method != "" && strings.Replace(l.Str(9), "[T any]", "", 1) != handlerSig) || (w.method == "" && (l.Has(8) || l.Has(9))) {
 			t.Errorf("endpoint %q: class %q method %q descriptor %q registrant %q, want %+v", k, l.Str(7), l.Str(8), l.Str(9), l.Str(11), w)
 		}
 	}

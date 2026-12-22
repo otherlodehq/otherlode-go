@@ -133,6 +133,11 @@ func (n *namer) handler(kind int, name, file string) (class, method, descriptor 
 	if d, ok := n.index[class][method]; ok && method != "" {
 		return class, method, d
 	}
+	for generic, d := range n.index[class] {
+		if strings.Contains(generic, "[...]") && strings.ReplaceAll(generic, "[...]", "") == method {
+			return class, generic, d
+		}
+	}
 	return class, "", ""
 }
 
@@ -151,7 +156,7 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 	if strings.HasPrefix(rest, "(") {
 		end := strings.IndexByte(rest, ')')
 		if end < 0 || end+2 > len(rest) || rest[end+1] != '.' {
-			return "", ""
+			return n.renamedCopy(fp, file)
 		}
 		method := rest[end+2:]
 		if !confirmedMethod(method) {
