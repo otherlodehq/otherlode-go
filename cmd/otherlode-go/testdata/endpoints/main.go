@@ -22,9 +22,13 @@ func hello(w http.ResponseWriter, r *http.Request) {}
 
 func generic[T any](w http.ResponseWriter, r *http.Request) {}
 
-//go:noinline
-func makeGeneric[T any]() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {}
+type controller[T any] struct{}
+
+func (*controller[T]) list(w http.ResponseWriter, r *http.Request) {}
+
+func (c *controller[T]) routes() {
+	http.HandleFunc("/m/wrapped", c.list)
+	http.HandleFunc("/m/genericclosure", func(w http.ResponseWriter, r *http.Request) {})
 }
 
 type mainT struct{}
@@ -58,7 +62,7 @@ func setup() {
 	http.HandleFunc("/m/value", mainT{}.Method)
 	http.HandleFunc("/m/closure", func(w http.ResponseWriter, r *http.Request) {})
 	http.HandleFunc("/m/generic", generic[int])
-	http.HandleFunc("/m/genericclosure", makeGeneric[int]())
+	(&controller[int]{}).routes()
 	http.Handle("/m/otel", wrap.NewHandler(http.HandlerFunc(hello), "op"))
 	http.Handle("/m/mw", wrap.Mw(http.HandlerFunc(hello)))
 	lib.Register()

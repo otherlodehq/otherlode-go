@@ -109,6 +109,10 @@ func (n *namer) handler(kind int, name, file string) (class, method, descriptor 
 	switch kind {
 	case 1:
 		class, method = n.functionClass(name, file)
+		// Go wraps a generic function or method value in a closure, so closure numbers in generic code differ from the listing's.
+		if strings.Contains(name, "[") && closureElem.MatchString(method[strings.LastIndexByte(method, '.')+1:]) {
+			method = ""
+		}
 	case 2:
 		pkg, rest, ok := strings.Cut(name, ".")
 		if !ok {
@@ -133,10 +137,8 @@ func (n *namer) handler(kind int, name, file string) (class, method, descriptor 
 	if d, ok := n.index[class][method]; ok && method != "" {
 		return class, method, d
 	}
-	for generic, d := range n.index[class] {
-		if strings.Contains(generic, "[...]") && strings.ReplaceAll(generic, "[...]", "") == method {
-			return class, generic, d
-		}
+	if d, ok := n.index[class][method+"[...]"]; ok && method != "" {
+		return class, method + "[...]", d
 	}
 	return class, "", ""
 }
