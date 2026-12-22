@@ -71,8 +71,7 @@ A change that breaks one of these needs an ADR first.
 - **Docs follow behaviour, not every code change.** A change that adds
   behaviour a customer can see or set, or modifies behaviour a `docs/site`
   page documents, updates that page in the same commit.
-- **Docs voice and style.** Customer docs follow the `copy-style` skill's
-  `docs.md`.
+- **Customer copy** keeps to the limits in the `copy-style` skill.
 - **Run what a doc tells a reader to do.** A change to a how-to or a
   technical doc is done only after you run every command, step and check
   it describes and see the result it promises. When a step cannot run as
@@ -106,9 +105,6 @@ A change that breaks one of these needs an ADR first.
   constraint.
 - **No comment or doc comment cites an ADR.** It says what the code
   does or must do. The reasons stay in the ADR.
-- Write in plain words with no idioms.
-- Run the `unslop` skill over any comment before treating it as
-  finished: no em dashes, no stock AI phrasing ("crucial," "seamless,"
-  "robust," "leverage"), no sentence that restates the code.
+- `unslop` applies to comments too.
 - Never describe code relative to time ("now," "currently," "previously
   did X," "new in this change"). Say what the code does; git holds when.
