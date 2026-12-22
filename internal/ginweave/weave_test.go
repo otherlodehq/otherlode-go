@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.otherlode.dev/go/internal/surfacetest"
 )
 
 var releases = []string{"v1.9.0", "v1.9.1", "v1.10.0", "v1.10.1", "v1.11.0", "v1.12.0"}
@@ -381,4 +383,18 @@ func goldenSets(t *testing.T) []string {
 		}
 	}
 	return out
+}
+
+func TestTheWeaveAddsNothingAnApplicationCanSee(t *testing.T) {
+	res, in := weaveOf(t, releases[len(releases)-1], false, nil)
+	if res.Reason != "" {
+		t.Fatal(res.Reason)
+	}
+	var before, after []string
+	for _, i := range in.Files {
+		before, after = append(before, in.Args[i]), append(after, res.Args[i])
+	}
+	after = append(after, res.Args[len(in.Args):]...)
+	surfacetest.Check(t, before, after)
+	surfacetest.CheckNoInitWork(t, before, after)
 }

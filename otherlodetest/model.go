@@ -50,7 +50,6 @@ type outcome struct {
 }
 
 type endpointInfo struct {
-	id            int32
 	verb          string
 	route         string
 	pattern       string
@@ -132,7 +131,7 @@ func (m *model) addManifest(msg *wiredec.Message) {
 	}
 	for _, e := range msg.Msgs(6) {
 		id := int32(e.Int(1))
-		m.endpoints[id] = &endpointInfo{id: id, verb: e.Str(2), route: e.Str(3), pattern: e.Str(4), handlerClass: e.Str(7), handlerMethod: e.Str(8), registrant: e.Str(11)}
+		m.endpoints[id] = &endpointInfo{verb: e.Str(2), route: e.Str(3), pattern: e.Str(4), handlerClass: e.Str(7), handlerMethod: e.Str(8), registrant: e.Str(11)}
 	}
 	for _, d := range msg.Msgs(7) {
 		dm := DisabledModule{Module: d.Str(1), Reason: d.Str(2)}

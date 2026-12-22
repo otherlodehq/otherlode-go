@@ -820,3 +820,37 @@ func TestCallEdgesRecordedPassesTheCollectorAndTheDecoderWhenTheSettingIsOn(t *t
 		t.Fatal("no manifest body arrived")
 	}
 }
+
+func TestAManifestAtTheRuntimesLimitsPassesTheCollector(t *testing.T) {
+	const elements, size = 100_000, 16 << 20
+	if ingest.MaxManifestElements != elements {
+		t.Fatalf("the collector takes %d elements, and the runtime sends up to %d", ingest.MaxManifestElements, elements)
+	}
+	m := &pb.ProbeManifest{Resource: &pb.ResourceAttributes{ServiceName: "svc", ServiceInstanceId: "i-1", RunId: "r-1", Platform: pb.Platform_GO}}
+	for i := range elements - 1 {
+		m.Probes = append(m.Probes, &pb.ProbeLocation{ProbeIndex: int32(i), ClassName: "example.com/a.T"})
+	}
+	each := (size - proto.Size(m)) / len(m.Probes)
+	for _, p := range m.Probes {
+		p.MethodName = strings.Repeat("m", each-4)
+	}
+	m.Probes[0].MethodName += strings.Repeat("m", size-proto.Size(m)-2)
+	body, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > size || len(body) < size-1024 {
+		t.Fatalf("the manifest is %d bytes, not close under %d", len(body), size)
+	}
+	_, srv, _ := ingestServer(t)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/otherlode/manifest", "application/x-protobuf", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("the collector answered %d: %s", resp.StatusCode, b)
+	}
+}

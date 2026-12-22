@@ -125,6 +125,32 @@ func TestCanaryCacheKeyCoversRules(t *testing.T) {
 	}
 }
 
+func TestCanaryCacheKeyCoversTheExcludeRules(t *testing.T) {
+	dir := fixture(t, "basic")
+	counted := func(exclude string) bool {
+		buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "OTHERLODE_EXCLUDE_PACKAGES=" + exclude}, "build", "-o", "app", ".")
+		col, url := newCollector(t)
+		startApp(t, filepath.Join(dir, "app"), appEnv(url))
+		got := col.waitFor(t, func(p []payload) bool { _, _, ok := hitsAfterFirstComplete(p); return ok })
+		_, locs, _ := hitsAfterFirstComplete(got)
+		for k := range locs {
+			if k.class == "example.com/basic/shop.Service" {
+				return true
+			}
+		}
+		return false
+	}
+	if counted("example.com/basic/shop") {
+		t.Fatal("shop counted while excluded")
+	}
+	if !counted("") {
+		t.Fatal("shop not counted once no rule excludes it")
+	}
+	if counted("example.com/basic/shop") {
+		t.Fatal("shop counted while excluded again")
+	}
+}
+
 func TestCanaryCacheKeyCoversTheToolBinary(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "otherlode-go")
 	cmd := exec.Command("go", "build", "-ldflags=-s", "-o", other, ".")

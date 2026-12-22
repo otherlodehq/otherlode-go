@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.otherlode.dev/go/internal/fwweave"
+	"go.otherlode.dev/go/internal/surfacetest"
 )
 
 const readRange = "grpc-go v1.63.0 to v1.86.0"
@@ -606,4 +607,16 @@ func TestTheWovenGlueKeepsItsRules(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTheWeaveAddsNothingAnApplicationCanSee(t *testing.T) {
+	res, in := weaveOf(t, grpcReleases[len(grpcReleases)-1], false)
+	if res.Reason != "" {
+		t.Fatal(res.Reason)
+	}
+	var before, after []string
+	for _, i := range in.Files {
+		before, after = append(before, in.Args[i]), append(after, res.Args[i])
+	}
+	surfacetest.Check(t, before, append(after, res.Args[len(in.Args):]...))
 }

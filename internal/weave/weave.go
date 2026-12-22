@@ -808,7 +808,7 @@ func descriptor(sig *types.Signature, seen map[string]string) string {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(tp.At(i).Obj().Name() + " " + types.TypeString(tp.At(i).Constraint(), qf))
+			b.WriteString(tp.At(i).Obj().Name() + " " + typeText(tp.At(i).Constraint(), qf))
 		}
 		b.WriteByte(']')
 	}
@@ -820,28 +820,32 @@ func descriptor(sig *types.Signature, seen map[string]string) string {
 		}
 		t := params.At(i).Type()
 		if sig.Variadic() && i == params.Len()-1 {
-			b.WriteString("..." + types.TypeString(t.(*types.Slice).Elem(), qf))
+			b.WriteString("..." + typeText(t.(*types.Slice).Elem(), qf))
 			continue
 		}
-		b.WriteString(types.TypeString(t, qf))
+		b.WriteString(typeText(t, qf))
 	}
 	b.WriteByte(')')
 	res := sig.Results()
 	switch res.Len() {
 	case 0:
 	case 1:
-		b.WriteString(" " + types.TypeString(res.At(0).Type(), qf))
+		b.WriteString(" " + typeText(res.At(0).Type(), qf))
 	default:
 		b.WriteString(" (")
 		for i := 0; i < res.Len(); i++ {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(types.TypeString(res.At(i).Type(), qf))
+			b.WriteString(typeText(res.At(i).Type(), qf))
 		}
 		b.WriteByte(')')
 	}
 	return b.String()
+}
+
+func typeText(t types.Type, qf types.Qualifier) string {
+	return manifest.DropTags(types.TypeString(t, qf))
 }
 
 func splice(in Input, edits []edit) []byte {

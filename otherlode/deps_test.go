@@ -1,8 +1,10 @@
 package otherlode
 
 import (
+	"os"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -138,5 +140,27 @@ func TestMainModuleLongerThanADependencyWins(t *testing.T) {
 	}
 	if id := m.dependencyOf("example.com/other"); id != 1 {
 		t.Errorf("a path under the dependency maps to %d", id)
+	}
+}
+
+func TestNewRunWritesTheHomeFolderAsTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bi := buildInfo("example.com/app", replaced("example.com/lib", "v1.0.0", home+"/src/lib", ""))
+	r := newRun(&linkedTable{format: tableFormat}, resource{}, (&fakeSink{}).send, func() int64 { return 1 }, func(string) {}, bi)
+	if len(r.deps) != 1 || r.deps[0].location != "example.com/lib => ~/src/lib" {
+		t.Fatalf("dependencies %+v", r.deps)
+	}
+}
+
+func TestTheModuleRequiresNothing(t *testing.T) {
+	b, err := os.ReadFile("../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) > 0 && strings.HasPrefix(f[0], "require") {
+			t.Errorf("go.mod holds %q, and every build that links the runtime would take it", line)
+		}
 	}
 }

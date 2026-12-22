@@ -140,7 +140,10 @@ func TestOverlayFlag(t *testing.T) {
 		{"-mod=mod", "GOFLAGS=-overlay=o.json", []string{"."}, ""},
 		{"", "", []string{"-overlay", "", "."}, ""},
 		{"", "", []string{"-overlay=", "."}, ""},
-		{"", "", []string{"-run", "x", "-args", "-overlay", "o.json"}, ""},
+		{"", "", []string{"-run", "x", "-args", "-overlay", "o.json"}, "1"},
+		{"", "", []string{"-asmflags", "-args", "-overlay=o.json", "."}, "1"},
+		{"", "", []string{"-gcflags", "--args", "-overlay", "o.json", "."}, "1"},
+		{"", "", []string{"-run", "x", "-args", "-v"}, ""},
 		{"", "", []string{"-overlays=x", "."}, ""},
 		{"", "", []string{"-o", "overlay", "."}, ""},
 		{"", "", []string{"-tags", "overlay", "x"}, ""},
@@ -150,7 +153,10 @@ func TestOverlayFlag(t *testing.T) {
 		if c.file != "" {
 			t.Setenv("GOENV", envFile(t, c.file))
 		}
-		value, _ := goflagsValue()
+		value, _, err := goflagsValue(nil)
+		if err != nil {
+			t.Fatalf("GOFLAGS %q file %q: %v", c.goflags, c.file, err)
+		}
 		fields, err := splitGOFLAGS(value)
 		if err != nil {
 			t.Fatalf("GOFLAGS %q file %q: %v", c.goflags, c.file, err)

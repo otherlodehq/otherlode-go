@@ -2,6 +2,7 @@ package otherlodetest
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -231,36 +232,39 @@ func normalVerb(v string) string {
 	return strings.ToUpper(v)
 }
 
-func (m *model) endpoint(verb, route string) (*endpointInfo, error) {
+func (m *model) endpointCalls(verb, route string) (int64, error) {
 	verb = normalVerb(verb)
 	if len(m.disabled) > 0 {
 		d := m.disabled[0]
-		return nil, &NotCountedError{Subject: fmt.Sprintf("the endpoint %s %s", verb, route), Kind: NotCountedEndpointModuleOff, Reason: fmt.Sprintf("endpoint module %s is off: %s", d.Module, d.Reason)}
+		return 0, &NotCountedError{Subject: fmt.Sprintf("the endpoint %s %s", verb, route), Kind: NotCountedEndpointModuleOff, Reason: fmt.Sprintf("endpoint module %s is off: %s", d.Module, d.Reason)}
 	}
 	var routes []string
-	for _, e := range m.endpoints {
+	var n int64
+	found := false
+	for id, e := range m.endpoints {
 		if e.verb == verb && e.route == route {
-			return e, nil
+			n, found = n+m.epHits[id], true
 		}
 		routes = append(routes, e.verb+" "+e.route)
 	}
+	if found {
+		return n, nil
+	}
 	sort.Strings(routes)
-	return nil, &UnknownEndpointError{Verb: verb, Route: route, Reason: "the manifest names no such route; it names " + nameList(routes, 12)}
+	return 0, &UnknownEndpointError{Verb: verb, Route: route, Reason: "the manifest names no such route; it names " + nameList(routes, 12)}
 }
 
 // CallCount returns how many requests matched the route. The verb is
-// "*" or "" for a pattern with no method.
+// "*" or "" for a pattern with no method. When more than one endpoint
+// module declares the route, their counts are added, so a request that
+// passes through two routers counts once for each.
 func (k *Kit) CallCount(verb, route string) (int64, error) {
 	m, err := k.lock()
 	if err != nil {
 		return 0, err
 	}
 	defer m.mu.Unlock()
-	e, err := m.endpoint(verb, route)
-	if err != nil {
-		return 0, err
-	}
-	return m.epHits[e.id], nil
+	return m.endpointCalls(verb, route)
 }
 
 // WasCalled reports whether at least one request matched the route.
@@ -277,10 +281,11 @@ func (k *Kit) Endpoints() ([]Endpoint, error) {
 	}
 	defer m.mu.Unlock()
 	out := make([]Endpoint, 0, len(m.endpoints))
-	for _, e := range m.endpoints {
+	for _, id := range slices.Sorted(maps.Keys(m.endpoints)) {
+		e := m.endpoints[id]
 		out = append(out, Endpoint{Verb: e.verb, Route: e.route, Pattern: e.pattern, HandlerClass: e.handlerClass, HandlerMethod: e.handlerMethod, Registrant: e.registrant})
 	}
-	sort.Slice(out, func(i, j int) bool {
+	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Route != out[j].Route {
 			return out[i].Route < out[j].Route
 		}

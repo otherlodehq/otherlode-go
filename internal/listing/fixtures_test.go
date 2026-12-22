@@ -89,9 +89,9 @@ func g[T interface{ ~int | string }, U interface{ io.Reader }, V ~[]T](v V) {}
 	}
 }
 
-func TestStructTagWithBackslashAndNewline(t *testing.T) {
+func TestStructTagsAreLeftOut(t *testing.T) {
 	got := agree(t, fp, map[string]string{"a.go": "package p\n\nimport \"io\"\n\nfunc f(x struct {\n\tA, B int `json:\"a\\\\b\"`\n\tC string \"k:\\\"v\\\"\\n\"\n\tio.Reader\n\t*T\n\t_ int\n}) {}\n\ntype T struct{}\n"})
-	want := "func(struct{A int \"json:\\\"a\\\\\\\\b\\\"\"; B int \"json:\\\"a\\\\\\\\b\\\"\"; C string \"k:\\\"v\\\"\\n\"; io.Reader; *example.com/p.T; _ int})"
+	want := "func(struct{A int; B int; C string; io.Reader; *example.com/p.T; _ int})"
 	if d := probeOf(t, got, fp+"/a.go", "f").Descriptor; d != want {
 		t.Fatalf("%s\n%s", d, want)
 	}
@@ -518,5 +518,22 @@ func TestOtelcHeaderMarksAGeneratedFile(t *testing.T) {
 	})
 	if !probeOf(t, got, fp+"/a.go", "f").Generated || probeOf(t, got, fp+"/b.go", "g").Generated || probeOf(t, got, fp+"/c.go", "h").Generated {
 		t.Fatal("generated marks")
+	}
+}
+
+func TestStructTagsAreLeftOutOfNestedTypes(t *testing.T) {
+	got := agree(t, fp, map[string]string{"a.go": `package p
+
+type Box[T any] struct{ v T }
+
+func f(*struct{ A int "secret" }, []struct{ A int "secret" }, map[struct{ A int "secret" }]func(struct{ A int "secret" }), chan struct{ A int "secret" }, Box[struct{ A int "secret" }], interface{ M(struct{ A int "secret" }) }, ...struct{ A struct{ B int "secret" } "secret" }) {
+}
+
+func g[T ~struct{ A int "secret" }](T) (x struct{ A int "secret" }) { return }
+`})
+	for _, name := range []string{"f", "g[...]"} {
+		if d := probeOf(t, got, fp+"/a.go", name).Descriptor; strings.Contains(d, "secret") {
+			t.Errorf("%s: %s", name, d)
+		}
 	}
 }

@@ -10,7 +10,11 @@ import (
 )
 
 func wrap(sub string, args []string) int {
-	value, fromEnv := goflagsValue()
+	chdir, _ := splitChdir(args)
+	value, fromEnv, err := goflagsValue(chdir)
+	if err != nil {
+		return fatalf("go env failed, so GOFLAGS cannot be read: %v", err)
+	}
 	goflags, err := splitGOFLAGS(value)
 	if err != nil {
 		return fatalf("GOFLAGS cannot be read: %v", err)
@@ -56,15 +60,18 @@ func wrap(sub string, args []string) int {
 	return 0
 }
 
-func goflagsValue() (string, bool) {
+func goflagsValue(chdir []string) (string, bool, error) {
 	fromEnv := os.Getenv("GOFLAGS") != ""
-	if out, err := exec.Command("go", "env", "-json", "GOFLAGS").Output(); err == nil {
-		var env struct{ GOFLAGS string }
-		if json.Unmarshal(out, &env) == nil {
-			return env.GOFLAGS, fromEnv
-		}
+	out, err := exec.Command("go", append(append([]string{"env"}, chdir...), "-json", "GOFLAGS")...).Output()
+	var env struct{ GOFLAGS string }
+	if err == nil {
+		err = json.Unmarshal(out, &env)
 	}
-	return os.Getenv("GOFLAGS"), fromEnv
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		err = errors.New(strings.TrimSpace(string(ee.Stderr)))
+	}
+	return env.GOFLAGS, fromEnv, err
 }
 
 func splitGOFLAGS(s string) ([]string, error) {
@@ -91,21 +98,16 @@ func splitGOFLAGS(s string) ([]string, error) {
 }
 
 func overlayFlag(goflags, args []string) string {
+	// Never stop at -args: it can be another flag's value, before an -overlay the go command reads.
 	flags := append(append([]string{}, goflags...), args...)
-	for i := 0; i < len(flags); i++ {
-		if flags[i] == "-args" || flags[i] == "--args" {
-			break
-		}
-		if !strings.HasPrefix(flags[i], "-") {
+	for i, f := range flags {
+		if !strings.HasPrefix(f, "-") {
 			continue
 		}
-		a := strings.TrimPrefix(strings.TrimPrefix(flags[i], "-"), "-")
+		a := strings.TrimPrefix(strings.TrimPrefix(f, "-"), "-")
 		switch {
-		case a == "overlay" && i+1 < len(flags):
-			if flags[i+1] != "" {
-				return "1"
-			}
-			i++
+		case a == "overlay" && i+1 < len(flags) && flags[i+1] != "":
+			return "1"
 		case strings.HasPrefix(a, "overlay=") && a != "overlay=":
 			return "1"
 		}
@@ -163,12 +165,19 @@ func goArgs(sub, self string, args []string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("its own path %s holds both quote characters, which -toolexec cannot pass", self)
 	}
-	out := []string{sub}
-	// The go command accepts -C only as the first flag.
-	if len(args) > 0 && (strings.HasPrefix(args[0], "-C=") || strings.HasPrefix(args[0], "--C=")) {
-		out, args = append(out, args[0]), args[1:]
-	} else if len(args) > 1 && (args[0] == "-C" || args[0] == "--C") {
-		out, args = append(out, args[0], args[1]), args[2:]
-	}
+	chdir, args := splitChdir(args)
+	out := append([]string{sub}, chdir...)
 	return append(append(out, "-toolexec="+self+" "+wrappedArg), args...), nil
+}
+
+func splitChdir(args []string) (chdir, rest []string) {
+	// The go command accepts -C only as the first flag.
+	n := 0
+	switch {
+	case len(args) > 0 && (strings.HasPrefix(args[0], "-C=") || strings.HasPrefix(args[0], "--C=")):
+		n = 1
+	case len(args) > 1 && (args[0] == "-C" || args[0] == "--C"):
+		n = 2
+	}
+	return args[:n], args[n:]
 }
