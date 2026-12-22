@@ -135,6 +135,8 @@ A query returns an error when it can't give a true count. Use `errors.As` to tel
 | `*UnsettledError` | `Settle` couldn't get all the counts |
 | `*RejectedPayloadError` | The testkit couldn't read a report. Every later call returns the same error, and it unwraps to the cause |
 
+When two endpoint modules declare the same verb and route, `CallCount` and `WasCalled` add their counts, and `Endpoints()` lists the route once for each.
+
 **If any endpoint module is off, `CallCount` and `WasCalled` always return `NotCountedEndpointModuleOff`**, even for a route in another framework. `DisabledEndpointModules` tells you which one and why.
 
 An unknown function gives, for example:

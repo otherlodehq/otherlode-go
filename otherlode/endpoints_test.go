@@ -473,3 +473,14 @@ func TestSlotsRunningOutAfterTheCountersAreReadDropsTheReading(t *testing.T) {
 		}
 	}
 }
+
+func TestAPanicWhileReadingRoutesDisablesTheModule(t *testing.T) {
+	f := newFakeSeam()
+	f.read = func(int) ([]httpRecord, int, string) { panic("boom") }
+	sink, clock := &fakeSink{}, int64(1000)
+	endpointRun(t, f, sink, &clock).flush()
+	d := disabledOf(sink.take()[0])
+	if len(d) != 1 || d[0].Str(1) != httpModuleName || d[0].Uint(4) != disabledAdviceFailed || d[0].Str(2) != "reading the routes of net/http failed: boom" {
+		t.Fatalf("disabled %v", d)
+	}
+}

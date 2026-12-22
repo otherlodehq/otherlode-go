@@ -47,7 +47,9 @@ func refHandler(h http.Handler) (kind int, name, file string) {
 	if t.Name() == "" || t.PkgPath() == "" {
 		return 0, "", ""
 	}
-	return 2, t.PkgPath() + "." + t.Name(), ""
+	// Name() returns part of a struct tag when a type argument's tag holds a bracket.
+	name, _, _ = strings.Cut(t.String(), "[")
+	return 2, t.PkgPath() + name[strings.LastIndexByte(name, '.'):], ""
 }
 
 func rawHello(http.ResponseWriter, *http.Request) {}
@@ -130,7 +132,7 @@ func TestRawWordsNameTheExpectedShapes(t *testing.T) {
 		"named func type":  "2 go.otherlode.dev/go/otherlode.rawFunc",
 		"pointer":          "2 go.otherlode.dev/go/otherlode.rawPtr",
 		"struct":           "2 go.otherlode.dev/go/otherlode.rawVal",
-		"generic type":     "2 go.otherlode.dev/go/otherlode.rawGenType[int]",
+		"generic type":     "2 go.otherlode.dev/go/otherlode.rawGenType",
 		"anonymous struct": "0 ",
 		"nil func":         "0 ",
 		"nil pointer":      "2 go.otherlode.dev/go/otherlode.rawPtr",

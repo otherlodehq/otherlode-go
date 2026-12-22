@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unsafe"
+
+	"go.otherlode.dev/go/internal/manifest"
 )
 
 const (
@@ -174,7 +176,7 @@ func (m *httpModule) disable(now int64, kind uint64, reason string) {
 func (m *httpModule) poll(now int64) {
 	defer func() {
 		if p := recover(); p != nil {
-			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(toString(p)))
+			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(manifest.DropTags(toString(p))))
 		}
 	}()
 	if m.isFramework() && m.seam.version == 0 {
@@ -222,7 +224,7 @@ func (m *httpModule) poll(now int64) {
 	case seamMuxGo121:
 		m.disable(now, disabledRoutesNotCount, "GODEBUG httpmuxgo121=1 makes net/http match routes by its Go 1.21 rules, which have no pattern to count")
 	case seamRouter:
-		m.disable(now, disabledRoutesNotCount, "an echo router of type "+printable(detail)+" is in use, and "+m.label+" counts the routes of its default router only")
+		m.disable(now, disabledRoutesNotCount, "an echo router of type "+printable(manifest.DropTags(detail))+" is in use, and "+m.label+" counts the routes of its default router only")
 	case seamDoubleMount:
 		m.disable(now, disabledRoutesNotCount, "a "+m.label+" router is served under two different prefixes, one of them "+printable(detail)+", and "+m.label+" counts no route")
 	case seamHandlerAndSubrouter:
@@ -232,7 +234,7 @@ func (m *httpModule) poll(now int64) {
 	case seamTakenOver:
 		m.disable(now, disabledRoutesNotCount, "a "+m.label+" route "+printable(detail)+" served a request that another route had matched, and "+m.label+" counts no route")
 	case seamFailed:
-		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(detail))
+		m.disable(now, disabledAdviceFailed, "registering a route in "+m.label+" failed: "+printable(manifest.DropTags(detail)))
 	case seamOn:
 	default:
 		m.disable(now, disabledAdviceFailed, "the routes of "+m.label+" are in state "+strconv.Itoa(state)+", which this runtime does not read")

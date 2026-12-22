@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.otherlode.dev/go/internal/fwweave"
+	"go.otherlode.dev/go/internal/surfacetest"
 )
 
 func replaceIn(t *testing.T, file, old, new string) func(string) {
@@ -556,4 +557,19 @@ func TestEchoInTheStampIsReasonedAndStandsAlone(t *testing.T) {
 		t.Fatal("no reason")
 	}
 	checkStamp(t, res, in)
+}
+
+func TestTheWeaveAddsNothingAnApplicationCanSee(t *testing.T) {
+	v := echoVersions(t)
+	res, in := weaveOf(t, v[len(v)-1], false, nil)
+	if res.Reason != "" {
+		t.Fatal(res.Reason)
+	}
+	var before, after []string
+	for _, i := range in.Files {
+		before, after = append(before, in.Args[i]), append(after, res.Args[i])
+	}
+	after = append(after, res.Args[len(in.Args):]...)
+	surfacetest.Check(t, before, after)
+	surfacetest.CheckNoInitWork(t, before, after)
 }

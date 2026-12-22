@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.otherlode.dev/go/internal/fwweave"
+	"go.otherlode.dev/go/internal/surfacetest"
 )
 
 const readRange = "gorilla/mux 1.7.0 to 1.8.1"
@@ -631,4 +632,17 @@ func TestMuxInTheStampIsReasonedAndStandsAlone(t *testing.T) {
 		t.Fatal("no reason")
 	}
 	checkStamp(t, res, in)
+}
+
+func TestTheWeaveAddsNothingAnApplicationCanSee(t *testing.T) {
+	v := muxVersions()
+	res, in := weaveOf(t, v[len(v)-1], false, nil)
+	if res.Reason != "" {
+		t.Fatal(res.Reason)
+	}
+	var before, after []string
+	for _, i := range in.Files {
+		before, after = append(before, in.Args[i]), append(after, res.Args[i])
+	}
+	surfacetest.Check(t, before, append(after, res.Args[len(in.Args):]...))
 }

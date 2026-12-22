@@ -5,12 +5,15 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.otherlode.dev/go/internal/surfacetest"
 )
 
 func goroots(t *testing.T) map[string]string {
@@ -255,4 +258,63 @@ func TestAChangedBodyOfAnyReadFunctionLeavesNet_httpUnwoven(t *testing.T) {
 			unwoven(t, in, "the body of "+c.described+" in net/http "+c.file+" does not match")
 		})
 	}
+}
+
+func TestARegistrationThatPanicsSwitchesNetHTTPOff(t *testing.T) {
+	in := input(t, runtime.GOROOT(), line(runtime.Version()), false)
+	res, err := Weave(in)
+	if err != nil || res.Reason != "" {
+		t.Fatalf("%v %q", err, res.Reason)
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":   "module example.com/glue\n\ngo 1.26\n",
+		"stubs.go": "package http\n\ntype pattern struct {\n\tstr           string\n\totherlodeSlot int32\n}\n\ntype Handler any\n\ntype HandlerFunc func()\n\nvar use121 bool\n",
+		"glue_test.go": `package http
+
+import "testing"
+
+func TestRegister(t *testing.T) {
+	otherlodeRegister(nil, nil)
+	if _, state, detail := otherlodeRead(0); state != 3 || detail == "" {
+		t.Fatalf("state %d detail %q", state, detail)
+	}
+}
+`,
+	}
+	for _, a := range res.Args[len(in.Args):] {
+		b, err := os.ReadFile(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[filepath.Base(a)] = string(b)
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "test", "-count=1", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestTheWeaveAddsNothingAnApplicationCanSee(t *testing.T) {
+	in := input(t, runtime.GOROOT(), line(runtime.Version()), false)
+	res, err := Weave(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason != "" {
+		t.Fatal(res.Reason)
+	}
+	var before, after []string
+	for _, i := range in.Files {
+		before, after = append(before, in.Args[i]), append(after, res.Args[i])
+	}
+	after = append(after, res.Args[len(in.Args):]...)
+	surfacetest.Check(t, before, after)
+	surfacetest.CheckNoInitWork(t, before, after)
 }

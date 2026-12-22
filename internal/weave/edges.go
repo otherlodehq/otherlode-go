@@ -133,10 +133,10 @@ func (w *weaver) callee(f *types.Func, kind manifest.EdgeKind, sel *types.Select
 		}
 	case *types.Interface:
 		e.Form = manifest.FormUnnamed
-		e.Owner = types.TypeString(t, func(p *types.Package) string { return p.Path() })
+		e.Owner = typeText(t, func(p *types.Package) string { return p.Path() })
 	default:
 		e.Form = manifest.FormUnnamed
-		e.Owner = types.TypeString(t, func(p *types.Package) string { return p.Path() })
+		e.Owner = typeText(t, func(p *types.Package) string { return p.Path() })
 	}
 	if e.Form == manifest.FormUnnamed {
 		e.Sig = canonSig(f.Name(), pkg, sig)
@@ -202,7 +202,7 @@ func (w *weaver) abstractEdge(f *types.Func, kind manifest.EdgeKind, sel *types.
 	}
 	return manifest.Edge{
 		Kind: kind, Form: manifest.FormUnnamed, Name: f.Name(), Arity: sig.Params().Len(),
-		Owner:      types.TypeString(via, func(p *types.Package) string { return p.Path() }),
+		Owner:      typeText(via, func(p *types.Package) string { return p.Path() }),
 		Descriptor: descriptor(sig, map[string]string{}),
 		Sig:        canonSig(f.Name(), f.Pkg(), sig),
 	}, true

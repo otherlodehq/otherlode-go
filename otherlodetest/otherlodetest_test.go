@@ -3,6 +3,7 @@ package otherlodetest
 import (
 	"encoding/binary"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -454,5 +455,48 @@ func TestCurrentInAFuzzWorkerSaysSoInItsFailure(t *testing.T) {
 	r := &recorder{}
 	if Current(r); !strings.Contains(r.failed, "fuzz worker") {
 		t.Fatalf("failure %q", r.failed)
+	}
+}
+
+func TestARouteThatTwoModulesDeclareCountsTheRequestsOfBoth(t *testing.T) {
+	for name, hits := range map[string][2]uint64{"first only": {3, 0}, "second only": {0, 3}, "both": {1, 2}} {
+		k := kitWith(t, manifest(withEndpoint(2, "GET", "/a"), withEndpoint(8194, "GET", "/a"), withEndpoint(3, "GET", "/b")),
+			epBatch(1, epDelta(2, hits[0]), epDelta(8194, hits[1])))
+		for range 50 {
+			n, err := k.CallCount("GET", "/a")
+			called, cerr := k.WasCalled("GET", "/a")
+			if err != nil || cerr != nil || n != 3 || !called {
+				t.Fatalf("%s: CallCount %d, %v; WasCalled %v, %v", name, n, err, called, cerr)
+			}
+		}
+	}
+}
+
+func TestEndpointsOfOneRouteKeepOneOrder(t *testing.T) {
+	const n = 40
+	routes := []string{"/c", "/a", "/b"}
+	var all []func(*pb)
+	for id := range n {
+		all = append(all, func(w *pb) {
+			w.bytes(6, (&pb{}).varint(1, uint64(id*8192+1)).str(2, "GET").str(3, routes[id%3]).str(11, strconv.Itoa(id)).b)
+		})
+	}
+	k := kitWith(t, manifest(all...))
+	for range 50 {
+		got, err := k.Endpoints()
+		if err != nil || len(got) != n {
+			t.Fatalf("Endpoints %+v, %v", got, err)
+		}
+		last := map[string]int{}
+		for _, e := range got {
+			id, err := strconv.Atoi(e.Registrant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before, ok := last[e.Route]; ok && id < before {
+				t.Fatalf("%s lists %d after %d", e.Route, id, before)
+			}
+			last[e.Route] = id
+		}
 	}
 }

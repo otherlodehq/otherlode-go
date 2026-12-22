@@ -227,3 +227,62 @@ func TestAFlushCutOffByTheAttachPrintsNothing(t *testing.T) {
 		t.Fatalf("warnings %q", warned)
 	}
 }
+
+func TestTwoStartsWithAPinnedInstanceHaveTwoRunIDs(t *testing.T) {
+	tbl, _ := startTable(t)
+	tbl.test = ""
+	withTable(t, tbl)
+	pinned := env(map[string]string{"OTHERLODE_SERVICE_INSTANCE_ID": "i-1"})
+	first, second := start(pinned, quiet(t), []string{"app"}), start(pinned, quiet(t), []string{"app"})
+	if first == nil || second == nil || first.res.instanceID != "i-1" || second.res.instanceID != "i-1" {
+		t.Fatalf("runs %v %v", first, second)
+	}
+	if first.res.runID == "" || first.res.runID == second.res.runID {
+		t.Fatalf("run ids %q and %q", first.res.runID, second.res.runID)
+	}
+}
+
+func TestEveryPayloadNamesTheAgentVersion(t *testing.T) {
+	old := readBuildInfo
+	t.Cleanup(func() { readBuildInfo = old })
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Path: "example.com/a", Deps: []*debug.Module{{Path: modulePath, Version: "v0.4.0"}}}, true
+	}
+	tbl, _ := startTable(t)
+	withTable(t, tbl)
+	r := start(env(nil), quiet(t), []string{"x.test"})
+	if r == nil {
+		t.Fatal("no run")
+	}
+	sink := &fakeSink{}
+	r.send, r.quiet = sink.send, false
+	r.flush()
+	got := sink.take()
+	if len(got) != 2 || got[0].path != manifestPath || got[1].path != deltaPath {
+		t.Fatalf("sent %v", got)
+	}
+	for i, res := range []int{14, 1} {
+		if v := got[i].msg.Msg(res).Str(8); v != "v0.4.0" {
+			t.Errorf("%s names agent version %q", got[i].path, v)
+		}
+	}
+}
+
+func TestARulesSettingThatDiffersFromTheBuildsWarns(t *testing.T) {
+	for _, key := range []string{"OTHERLODE_INCLUDE_PACKAGES", "OTHERLODE_EXCLUDE_PACKAGES"} {
+		t.Run(key, func(t *testing.T) {
+			tbl, _ := startTable(t)
+			tbl.include, tbl.exclude = "example.com/a", "example.com/a/gen"
+			withTable(t, tbl)
+			t.Setenv("OTHERLODE_INCLUDE_PACKAGES", tbl.include)
+			t.Setenv("OTHERLODE_EXCLUDE_PACKAGES", tbl.exclude)
+			t.Setenv(key, "example.com/other")
+			out := quiet(t)
+			start(env(nil), out, []string{"x.test"})
+			want := "otherlode: warning: " + key + " is 'example.com/other' here but '"
+			if got := printed(t, out); strings.Count(got, "only the build's rules apply") != 1 || !strings.Contains(got, want) {
+				t.Errorf("printed %q", got)
+			}
+		})
+	}
+}

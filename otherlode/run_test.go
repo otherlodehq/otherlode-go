@@ -592,3 +592,34 @@ func TestLocationCarriesThePackagesInManifestOrder(t *testing.T) {
 		t.Errorf("elements %d, want %d plus one for each package", elements, withoutElements)
 	}
 }
+
+func TestARefusedDeltaIsSentAgain(t *testing.T) {
+	sink, clock := &fakeSink{}, int64(1000)
+	r, counters := testRun(t, sink, &clock, pkg("example.com/a", class("example.com/a.T", "M")))
+	counters[0][0] = 1
+	sink.fail = []error{nil, refusal}
+	r.flush()
+	sink.take()
+	if r.hitsPendingSince != 1000 {
+		t.Fatalf("pending since %d", r.hitsPendingSince)
+	}
+	clock = 2000
+	r.flush()
+	got := sink.take()
+	if len(got) != 3 {
+		t.Fatalf("sent %d payloads", len(got))
+	}
+	runState(t, got[0], 4, 1000, true)
+	runState(t, got[1], 5, 1000, true)
+	runState(t, got[2], 6, 0, true)
+	if d := got[1].msg.Msgs(2); len(d) != 1 || d[0].Int(5) != 1 || d[0].Int(4) != 1000 {
+		t.Fatalf("resent deltas %v", got[1].msg)
+	}
+}
+
+func TestOneManifestIsLimitedToWhatTheReceiversTake(t *testing.T) {
+	r := newRun(&linkedTable{format: tableFormat}, resource{}, (&fakeSink{}).send, func() int64 { return 1 }, func(string) {}, nil)
+	if r.maxElements != 100_000 || r.maxBytes != 16<<20 {
+		t.Fatalf("a manifest holds %d elements and %d bytes", r.maxElements, r.maxBytes)
+	}
+}

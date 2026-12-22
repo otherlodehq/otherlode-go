@@ -339,14 +339,6 @@ func (p *printer) structType(st *ast.StructType) {
 	p.w("struct{")
 	first := true
 	for _, f := range st.Fields.List {
-		tag := ""
-		if f.Tag != nil {
-			s, err := strconv.Unquote(f.Tag.Value)
-			if err != nil {
-				fail("a struct tag that does not parse")
-			}
-			tag = s
-		}
 		names := []string{""}
 		if len(f.Names) > 0 {
 			names = names[:0]
@@ -363,9 +355,6 @@ func (p *printer) structType(st *ast.StructType) {
 				p.w(n + " ")
 			}
 			p.typ(f.Type)
-			if tag != "" {
-				p.w(" " + strconv.Quote(tag))
-			}
 		}
 	}
 	p.w("}")

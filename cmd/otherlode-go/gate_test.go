@@ -112,6 +112,85 @@ func TestTheGateFailsForABuildWithAnOverlay(t *testing.T) {
 	}
 }
 
+func overlayOfQ(t *testing.T, dir string) string {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "overlay.json")
+	q := filepath.Join(dir, "q", "q.go")
+	if err := os.WriteFile(cfg, []byte(fmt.Sprintf(`{"Replace":{%q:%q}}`, q, q)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func newerGoModule(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/newer\n\ngo 1.99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestTheGateFailsForAnOverlayAfterAFlagValueThatReadsAsArgs(t *testing.T) {
+	dir := fixture(t, "gate")
+	buildGate(t, dir, gateMod, "", "-asmflags", "-args", "-overlay="+overlayOfQ(t, dir))
+	if got := runGate(t, dir); got != "fail: the build used -overlay" {
+		t.Fatalf("gate %q", got)
+	}
+}
+
+func TestTheGateFailsForAGoEnvFileOverlayWhenCNamesTheModule(t *testing.T) {
+	dir := fixture(t, "gate")
+	envFile := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(envFile, []byte("GOFLAGS=-mod=mod -overlay="+overlayOfQ(t, dir)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES="+gateMod, "GOFLAGS=", "GOENV="+envFile, "GOTOOLCHAIN=auto")
+	if out, err := runIn(newerGoModule(t), env, toolBin, "build", "-C", dir, "-o", "app", "./cmd/app"); err != nil {
+		t.Fatalf("otherlode-go build: %v\n%s", err, out)
+	}
+	if got := runGate(t, dir); got != "fail: the build used -overlay" {
+		t.Fatalf("gate %q", got)
+	}
+}
+
+func TestAToolexecInTheGoEnvFileIsRefusedWhenCNamesTheModule(t *testing.T) {
+	dir := fixture(t, "gate")
+	envFile := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(envFile, []byte("GOFLAGS=-toolexec=/usr/bin/env\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES="+gateMod, "GOFLAGS=", "GOENV="+envFile, "GOTOOLCHAIN=auto")
+	for _, chdir := range [][]string{{"-C", dir}, {"-C=" + dir}, {"--C=" + dir}} {
+		out, err := runIn(newerGoModule(t), env, toolBin, append(append([]string{"build"}, chdir...), "-o", "app", "./cmd/app")...)
+		if err == nil || !strings.Contains(out, "remove -toolexec=/usr/bin/env") {
+			t.Errorf("%q: err %v\n%s", chdir, err, out)
+		}
+	}
+}
+
+func TestTheBuildFailsWhenGoEnvFails(t *testing.T) {
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES="+gateMod, "GOTOOLCHAIN=auto")
+	out, err := runIn(newerGoModule(t), env, toolBin, "build", "./...")
+	if err == nil || !strings.Contains(out, "otherlode-go: go env failed, so GOFLAGS cannot be read: ") || !strings.Contains(out, "go1.99") {
+		t.Fatalf("err %v\n%s", err, out)
+	}
+}
+
+func TestBuildsWithCAndArgsWork(t *testing.T) {
+	dir := fixture(t, "gate")
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES=" + gateMod)
+	for _, args := range [][]string{
+		{"build", "-C", dir, "-o", "app", "./cmd/app"},
+		{"build", "-C=" + dir, "-o", "app", "./cmd/app"},
+		{"test", "-C", dir, "-count=1", "./x", "-args", "-test.v"},
+	} {
+		if out, err := runIn(t.TempDir(), env, toolBin, args...); err != nil {
+			t.Errorf("%q: %v\n%s", args, err, out)
+		}
+	}
+}
+
 func TestTheGateFollowsAnImportAddedThreeHopsFromMainWithAWarmCache(t *testing.T) {
 	dir := fixture(t, "gate")
 	rules := gateMod + "/cmd/app," + gateMod + "/x"

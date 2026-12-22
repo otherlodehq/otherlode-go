@@ -3,6 +3,7 @@ package otherlode
 import (
 	"reflect"
 	"runtime"
+	"strings"
 	"unsafe"
 )
 
@@ -82,5 +83,7 @@ func nameWords(pc uintptr, typ unsafe.Pointer) (kind int, name, file string) {
 	if t.Name() == "" || t.PkgPath() == "" {
 		return 0, "", ""
 	}
-	return 2, t.PkgPath() + "." + t.Name(), ""
+	// Name() returns part of a struct tag when a type argument's tag holds a bracket.
+	name, _, _ = strings.Cut(t.String(), "[")
+	return 2, t.PkgPath() + name[strings.LastIndexByte(name, '.'):], ""
 }
