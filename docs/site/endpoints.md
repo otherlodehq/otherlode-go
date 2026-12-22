@@ -172,7 +172,7 @@ The agent names the function or type that serves each endpoint, and Otherlode li
 
 - Functions are named as [methods and branches](methods-and-branches#which-class-a-function-belongs-to) describes: a plain function by its file, a method by its type.
 - A handler that you wrap in middleware yourself, as in `otelhttp.NewHandler(h, "orders")`, names the wrapper. One adapted with `gin.WrapH` or `echo.WrapHandler` names gin's or echo's own function.
-- A handler outside your include rules has a class and no method, since the agent doesn't count it. On Go 1.26 that can also happen to a function literal of yours, when the compiler inlined the function that returns it.
+- A handler outside your include rules has a class and no method, since the agent doesn't count it. A function literal written inside a generic function, or inside a method of a generic type, has no method either. On Go 1.26 the same can happen to any function literal of yours, when the compiler inlined the function that returns it.
 - If one endpoint is registered several times with different functions of one class, it has the class and no method. If the classes differ, or the packages that registered it do, it has no handler.
 
 The agent also reports which package registered the route, except for chi and gorilla/mux. Otherlode uses it to tell your routes from a library's. See [outside routes](/docs/server/findings#outside-routes). A gRPC service counts as registered by the package that holds its generated `RegisterXServer` function.
