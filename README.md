@@ -18,8 +18,7 @@ The module needs Go 1.26 or 1.27 and imports only the standard library.
 ## Docs
 
 The customer docs are in [`docs/site`](docs/site). Start with
-[`build.md`](docs/site/build.md). The decisions behind the design are in
-[`docs/adr`](docs/adr).
+[`build.md`](docs/site/build.md).
 
 ## Tests
 
