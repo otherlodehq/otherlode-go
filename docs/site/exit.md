@@ -1,40 +1,32 @@
 ---
 title: What the agent sends when the process exits
-description: When the agent sends a final report as your process ends, what the report holds, which exits send none, how long the exit waits, and how to turn the report off.
+description: Which exits send a final report and which lose the last counts, how to get a report on SIGTERM, how long the exit waits, and how to turn the report off.
 order: 65
 ---
 
-The agent sends its counts on a timer. When the process ends, it sends one more report, so the counts made since the last flush are not lost.
+The agent sends its counts on a timer, once a minute by default. When the process ends, it sends one last report with whatever has been counted since. Whether that works depends on how the process ends, and a Go service often ends in a way that skips it: a SIGTERM that nothing handles kills the process on the spot.
 
-## When the final report goes
+If your service gets a SIGTERM on every deploy, [handle it](#get-a-report-on-sigterm). Otherwise you lose the last counts of every instance, and code that ran only in that time, such as your shutdown code, reads as not hit.
 
-The final report goes when `main` returns or your app calls `os.Exit`. `log.Fatal` calls `os.Exit`, so it sends the report too. A test binary sends it as well, as [Test runs](test-runs#what-the-agent-sends-when-the-test-process-exits) describes.
+## Exits that send a report
 
-The report holds:
+The agent sends the final report when `main` returns, or when something calls `os.Exit`, as `log.Fatal` does. A [test binary](test-runs) sends one too.
 
-- the manifest, if it has not gone yet;
-- the counts that changed since the last flush;
-- a closing batch marked `final_flush`. It carries `flush_complete` when every earlier payload was confirmed.
-
-The agent sends each payload once, with no retry, and stops at the first failure. It prints nothing at exit, whether the report arrives or not.
+It holds the counts that changed since the last report, and the description of your code if that hasn't been sent yet. The agent sends it once, without retries, and prints nothing whether it arrives or not.
 
 ## Exits that send no report
 
-The agent sends nothing when the process ends in one of these ways:
-
-- a signal that kills the process, such as SIGTERM with no handler, or SIGKILL;
-- `syscall.Exit`;
-- a panic that nothing recovers;
-- a fatal runtime error, such as a concurrent map write;
+- A signal that kills the process: SIGKILL, or a SIGTERM that your app doesn't handle.
+- A panic that nothing recovers.
+- A fatal runtime error, such as a concurrent map write.
+- `syscall.Exit`.
 - C `exit()` from cgo code.
 
-The counts made since the last flush are then lost. Functions that ran only in that window read as not hit, and the run reads as not ended cleanly.
-
-A service that has no SIGTERM handler ends this way on every deploy. The agent registers for no signal, so it never changes how your app handles one.
+You lose the counts since the last report, and Otherlode shows the run as not ended cleanly.
 
 ## Get a report on SIGTERM
 
-Handle SIGTERM and return from `main`:
+Handle the signal and return from `main`:
 
 ```go
 func main() {
@@ -51,49 +43,39 @@ func main() {
 }
 ```
 
-When `main` returns, the agent sends the final report. It goes after your shutdown code, so the counts include what the shutdown ran.
+The report goes after your shutdown code, so it includes what that ran. The agent never handles a signal itself, so it doesn't change how your app reacts to one.
 
-The report has to go before the process is killed:
+To check it, start the app, run `kill -TERM <pid>`, and see that it exits with status 0.
 
-- `stop()` restores the default SIGTERM action before `main` returns, unless something else in the process still listens for SIGTERM. A second SIGTERM during the wait then kills the process, and the report is lost.
-- An orchestrator sends SIGKILL when its grace period ends. Your shutdown code and the wait of up to 5 seconds must fit within that period.
+Two things can still kill the process before the report has gone:
 
-To check it, run the app and send it SIGTERM with `kill -TERM <pid>`. The app runs its shutdown code, sends the report and exits with status 0.
+- **The grace period of your orchestrator.** Your shutdown code and up to 5 seconds for the report have to fit in it.
+- **A second SIGTERM.** Once `stop()` has run, the next SIGTERM kills the process, unless something else in it still handles the signal.
 
 ## How long the exit waits
 
-The exit waits at most 5 seconds for the whole report.
+At most 5 seconds, and usually milliseconds. That is also true when nothing listens at the export URL and the connection is refused. A process that hasn't sent its description yet takes longer: an app with 11,800 counters sent 8 MB at exit, which took about 250 ms. The full 5 seconds pass only when the receiver accepts the connection and never answers.
 
-- With an endpoint that answers or refuses the connection, the wait is milliseconds.
-- With a large first manifest, the wait is longer. An app with 11,800 probes sent an 8 MB manifest at exit and took about 250 ms more.
-- With an endpoint that accepts connections and never answers, the exit takes 5 seconds longer.
+Your goroutines keep running while the exit waits, and that can matter:
 
-Your app's goroutines keep running during the wait:
-
-- A goroutine that uses something `main` closed, such as a channel it sends on or an object it shut down, can panic. The process then exits with status 2 where it would have exited with 0 without the agent, the panic's output appears, and the report is lost.
-- A goroutine that calls `os.Exit` or `log.Fatal` can set the exit status in place of `main`'s.
-- A goroutine's output appears.
-
-## Short runs
-
-A binary that exits before its first flush sends its full manifest, and its run reads as ended cleanly. A startup failure, `--help` and a health check subcommand all do this. For a command that runs often, such as a health check, set `OTHERLODE_FINAL_REPORT_ENABLED=false`.
+- A goroutine that uses something `main` has already closed, such as a channel, can panic. The process then prints the panic, exits with status 2 and loses the report. Without the agent it would have exited with 0.
+- A goroutine that calls `os.Exit` or `log.Fatal` can change the exit status.
+- Output from a goroutine can appear that you wouldn't have seen before.
 
 ## Turn the final report off
 
-`OTHERLODE_FINAL_REPORT_ENABLED` is `true` by default. With `false`, the agent sends no final report and the exit adds no wait. Counts made since the last flush are then lost, and a test run shorter than the flush interval reports nothing. The setting ignores case and surrounding spaces, and an empty value counts as `true`. A value that is neither `true` nor `false` prints a warning and leaves the setting `true`:
+Set `OTHERLODE_FINAL_REPORT_ENABLED=false`. The exit then waits for nothing, and you lose the counts since the last report.
 
-```text
-otherlode: warning: OTHERLODE_FINAL_REPORT_ENABLED must be true or false, not 'maybe', so it stays true
-```
+This makes sense for a command that runs often and briefly, such as a health check. Otherwise each run sends the full description of your code and shows up in Otherlode as a run that ended cleanly. `--help` and a failed start do the same.
 
-A test that leaks a goroutine can fail under `otherlode-go test` where plain `go test` passes. Set `OTHERLODE_FINAL_REPORT_ENABLED=false` to remove the wait. The leaked goroutine still races the end of the process, so the test can still fail on some runs, as it can under plain `go test`.
+It can also help with a test that leaks a goroutine, which can fail under `otherlode-go test` and pass under `go test`, because the goroutine gets more time to run. The test can still fail now and then without the wait, as it can under `go test`. A test run that is shorter than the flush interval then reports nothing.
 
 ## A build that cannot send it
 
-`otherlode-go` reads the Go release's `internal/runtime/exithook` package to add the exit hook. It reads Go 1.26 and Go 1.27. A build that covers every package, such as `-coverpkg=all`, rewrites that package, and another Go release can change it. The binary then links and runs without the final report, and the link prints a warning:
+To send the report, the build has to change Go's `internal/runtime/exithook` package. It can do that for Go 1.26 and Go 1.27. It can't when the build covers every package, as `-coverpkg=all` does, or when a Go release has changed that package. The binary then works without the final report, still sends its counts on the timer, and the build warns:
 
 ```text
 otherlode-go: warning: example.com/shop/cmd/orders sends no final report when it exits, so it loses the counts made since its last flush: internal/runtime/exithook hooks.go is not among the files the compiler received
 ```
 
-The scheduled flush still runs. For a Go release `otherlode-go` doesn't read, update `otherlode-go` to a version that reads it.
+For a newer Go release, the reason is `otherlode-go has read no internal/runtime/exithook source for go1.28`, and you need a release of `otherlode-go` that supports it.

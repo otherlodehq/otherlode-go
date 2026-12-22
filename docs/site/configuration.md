@@ -1,62 +1,42 @@
 ---
 title: Configuration
-description: Every setting the Go agent reads, at build time and at run time, with its accepted values, default and what it does with a value it can't use.
+description: Every setting the Go agent reads, when it reads it, the values it accepts, the default, and what happens with a value it can't use.
 order: 20
 ---
 
-The agent reads its settings from environment variables. Three are read when you build, by `otherlode-go`. The rest are read once when your binary starts. [Build your app with the agent](build) shows where each goes.
+The agent reads its settings from environment variables. The [build-time settings](#build-time-settings) say which code to count and are fixed in the binary. The [run-time settings](#run-time-settings) are read once, when your app starts.
 
-A bad value never stops your app. A value the agent can't use prints one line to standard error, and the agent keeps the default or moves to the next source. A warning starts with `otherlode: warning:`. A few conditions turn the agent off for the run instead, and print a line that starts with `otherlode: error:`: an `OTHERLODE_EXPORT_URL` or `OTHERLODE_AUTH_TOKEN` the agent refuses, a binary that `otherlode-go` didn't build, and a binary built with include rules that cover none of its packages. At run time the agent trims spaces around every value.
+No setting can stop your app from running. If the agent can't use a run-time value, it prints an `otherlode: warning:` line and uses the default, or for the [service identity](#service-identity) the next source. A bad [URL](#otherlode_export_url) or [token](#otherlode_auth_token) turns the agent off, with an `otherlode: error:` line. [Troubleshooting](troubleshooting) lists the messages.
+
+In every setting, spaces around the value are ignored. Settings that take `true` or `false` accept any case, and an empty value counts as not set.
 
 ## Build-time settings
 
-`otherlode-go build` and `otherlode-go test` read these. They are fixed in the binary. A different value when the binary runs changes nothing and prints one warning:
-
-```text
-otherlode: warning: OTHERLODE_INCLUDE_PACKAGES is 'other/x' here but 'example.com/shop' when this binary was built; only the build's rules apply
-```
-
-A change to the include or exclude list rebuilds every package.
+Set these for `otherlode-go build` and `otherlode-go test`:
 
 | Setting | Values | Default |
 |---|---|---|
-| `OTHERLODE_INCLUDE_PACKAGES` | A comma-separated list of import paths. Required. | None |
-| `OTHERLODE_EXCLUDE_PACKAGES` | A comma-separated list of import paths. | Empty |
-| `OTHERLODE_STATIC_BASELINE_ENABLED` | See [below](#otherlode_static_baseline_enabled). | Off |
+| `OTHERLODE_INCLUDE_PACKAGES` | A comma-separated list of import paths | None. The build fails without it |
+| `OTHERLODE_EXCLUDE_PACKAGES` | A comma-separated list of import paths | Empty |
+| `OTHERLODE_STATIC_BASELINE_ENABLED` | See [below](#otherlode_static_baseline_enabled) | Off |
+
+If you set one of the first two to something else when the binary runs, the agent prints a warning and keeps the rules from the build. After you change either, the next build takes longer, because every package is rebuilt.
 
 ### OTHERLODE_INCLUDE_PACKAGES
 
-The import paths whose code the agent counts. The tool trims spaces and a trailing `/` from each path and skips empty ones. A path covers its package and every package below it, matched on whole path elements, so `example.com/shop` covers `example.com/shop/orders` but not `example.com/shopping`. A rule on a package also covers its external `_test` package. Packages in the `go.otherlode.dev/go` module are never counted.
+The packages whose functions and branches the agent counts. A path covers its package, that package's tests and every package below it, so `example.com/shop` covers `example.com/shop/orders` but not `example.com/shopping`.
 
-With no include rule, the build fails:
-
-```text
-otherlode-go: OTHERLODE_INCLUDE_PACKAGES is not set; set it to the comma-separated import paths whose code should be counted, such as OTHERLODE_INCLUDE_PACKAGES=example.com/shop
-```
-
-A rule that covers a standard library package fails the build:
-
-```text
-otherlode-go: the include rules (net/http) match the standard library package net/http/httptrace, which is never woven; name only your own packages
-```
-
-A rule that covers no package the binary links builds, and the binary prints this at start-up and runs with the agent off:
-
-```text
-otherlode: error: no package in this binary is inside the include rules it was built with (example.com/nothing), so the agent is off
-```
+Name only your own code. A path that covers a package of the standard library fails the build. If the rules match nothing in the binary, the build succeeds and the agent is off when it runs. Endpoints and dependencies don't need to be included.
 
 ### OTHERLODE_EXCLUDE_PACKAGES
 
-Import paths removed from what `OTHERLODE_INCLUDE_PACKAGES` covers, matched the same way. The tool applies the exclude list after the include list.
+Packages to leave out of what `OTHERLODE_INCLUDE_PACKAGES` covers. Paths match in the same way.
 
 ### OTHERLODE_STATIC_BASELINE_ENABLED
 
-This release of `otherlode-go` makes no static baseline, so the setting changes nothing. Any value other than an empty one or `false`, in any case, makes `otherlode-go build` print one warning and build the binary it builds without the setting, and the binary print one warning at start-up. [Classes that never load](methods-and-branches#classes-that-never-load) shows both. `otherlode-go test` and a test binary print neither.
+This does nothing in the Go agent except print a warning. [Classes that never load](methods-and-branches#classes-that-never-load) says what to use instead.
 
 ## Run-time settings
-
-Your binary reads these at start-up, in the `init` of the runtime package.
 
 | Setting | Values | Default |
 |---|---|---|
@@ -67,113 +47,75 @@ Your binary reads these at start-up, in the `init` of the runtime package.
 | `OTHERLODE_FINAL_REPORT_ENABLED` | `true` or `false` | `true` |
 | `OTHERLODE_TEST_RUN` | `true` or `false` | `false` |
 | `OTHERLODE_CALL_EDGES_RECORDED` | `true` or `false` | `false` |
-| `OTHERLODE_SERVICE_NAME` | Text, see [Service identity](#service-identity) | See below |
+| `OTHERLODE_SERVICE_NAME` | Text | See [service identity](#service-identity) |
 | `OTHERLODE_SERVICE_NAMESPACE` | Text | None |
 | `OTHERLODE_SERVICE_VERSION` | Text | None |
 | `OTHERLODE_ENVIRONMENT` | Text | None |
 | `OTHERLODE_SERVICE_INSTANCE_ID` | Text | A random UUID for each process |
 
-The four settings that take `true` or `false` ignore case, and an empty value counts as the default. Any other value prints a warning and keeps the default, such as:
-
-```text
-otherlode: warning: OTHERLODE_ENABLED must be true or false, not 'maybe', so it stays true
-```
-
 ### OTHERLODE_ENABLED
 
-With `false`, the agent counts nothing, sends nothing and prints nothing about being off. Your app runs as it does without the agent. The agent acts on this setting before it refuses a bad `OTHERLODE_EXPORT_URL` or `OTHERLODE_AUTH_TOKEN`, so a switched-off agent prints no error for them. A warning about another setting can still print.
+Set it to `false` to turn the agent off without a rebuild. The agent then counts, sends and prints nothing. A warning about another setting can still appear.
 
 ### OTHERLODE_EXPORT_URL
 
-The base URL the agent sends to: `https://ingest.otherlode.dev` to send straight to Otherlode, or your collector's URL. The agent removes trailing `/` characters, appends `/v1/otherlode/manifest` or `/v1/otherlode/deltas` and keeps a path you write, so `http://collector:4319/base/` posts to `http://collector:4319/base/v1/otherlode/manifest`. A collector must be release {{collectorVersionGap}} or later to accept a Go agent's payloads. The agent sends through the proxy that `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` name.
+Where the agent sends to: `https://ingest.otherlode.dev`, or your collector's base URL. A collector has to be release {{collectorVersionGap}} or later.
 
-The agent refuses these values, prints one error with the reason and is off for the life of the process. It does not fall back to the default.
+The agent adds `/v1/otherlode/manifest` and `/v1/otherlode/deltas` to the URL. It keeps a path that you include, so `http://collector:4319/base/` sends to `http://collector:4319/base/v1/otherlode/manifest`. It goes through the proxy that `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` name.
 
-- A value that isn't an absolute `http` or `https` URL with a host:
+The agent turns itself off if the URL has one of these:
 
-  ```text
-  otherlode: error: OTHERLODE_EXPORT_URL must be an absolute http or https URL, so the agent is off
-  ```
+- No `http` or `https` scheme, or no host.
+- A query string or a fragment.
+- A user name or password, or any other `@`. Put the token in `OTHERLODE_AUTH_TOKEN`, and write an `@` in a path as `%40`.
+- An underscore in the host name, such as `http://my_host:4319`. Use an alias without one, or the IP address.
 
-- A value with a query string or a fragment. The reasons read `OTHERLODE_EXPORT_URL must not have a query string` and `OTHERLODE_EXPORT_URL must not have a fragment`.
-- A value with a user name or password, or any other `@` after the scheme. Set the token with `OTHERLODE_AUTH_TOKEN`, and write an `@` in a path as `%40`.
-- A host name with an underscore, such as `http://my_host:1`. Use a host name or alias without one, or an IP address:
-
-  ```text
-  otherlode: error: OTHERLODE_EXPORT_URL's host 'my_host' has an underscore, which a URL host name cannot contain; use a host name or alias without one, or an IP address, so the agent is off
-  ```
+It doesn't fall back to the default URL in these cases.
 
 ### OTHERLODE_AUTH_TOKEN
 
-The agent sends the token as `Authorization: Bearer <token>`. To send straight to Otherlode, set your ingest key. To send through a collector, set the token the collector checks. With no token, the agent sends no `Authorization` header.
+Your ingest key, or the token that your collector checks. The agent sends it as `Authorization: Bearer <token>`. Without one it sends no such header.
 
-A token with a character outside `!` to `~`, such as a space or an invisible character copied from a web page, turns the agent off:
+The agent protects the token in these cases:
 
-```text
-otherlode: error: OTHERLODE_AUTH_TOKEN holds a character outside visible ASCII (! to ~); set a token of visible ASCII characters only, so the agent is off
-```
+- With an `http` URL for `otherlode.dev` or a host below it, the agent is off, because your ingest key would travel unencrypted.
+- With an `http` URL for any other host, the agent warns and carries on. It doesn't warn for `localhost` or a loopback address.
+- Without an `OTHERLODE_EXPORT_URL`, the token goes to the default URL, and the agent warns.
 
-Two more cases depend on the URL:
-
-- A token with an `http` URL whose host is `otherlode.dev` or ends in `.otherlode.dev` turns the agent off, with the reason `OTHERLODE_EXPORT_URL must use https for an otherlode.dev host while OTHERLODE_AUTH_TOKEN is set, since the token is an ingest key`.
-- A token with an `http` URL to any other host that isn't `localhost`, `::1` or an IPv4 loopback address prints a warning and the agent keeps sending: `OTHERLODE_EXPORT_URL uses plain http, so the auth token is sent unencrypted`.
-
-A token with no `OTHERLODE_EXPORT_URL` prints a warning and goes to the default URL:
-
-```text
-otherlode: warning: OTHERLODE_AUTH_TOKEN is set but OTHERLODE_EXPORT_URL is not, so the token goes to the default http://localhost:4319
-```
+A token with a space, a line break or an invisible character in it turns the agent off.
 
 ### OTHERLODE_FLUSH_INTERVAL_SECONDS
 
-How often the agent sends. The first flush comes at a random moment within one interval. A value that isn't a whole number from 1 to 86400 prints a warning and the interval stays 60:
-
-```text
-otherlode: warning: OTHERLODE_FLUSH_INTERVAL_SECONDS must be a whole number from 1 to 86400, so the interval stays 60
-```
+How often the agent sends its counts. Each process sends its first report at a random moment within one interval, so that a fleet that starts together doesn't send all at once.
 
 ### OTHERLODE_FINAL_REPORT_ENABLED
 
-With `false`, the agent sends no final report when the process ends and the exit adds no wait. [What the agent sends when the process exits](exit#turn-the-final-report-off) has the details.
+Set it to `false` to end the process without a last report. You then lose the counts since the previous one. See [Turn the final report off](exit#turn-the-final-report-off).
 
 ### OTHERLODE_TEST_RUN
 
-With `true`, the run reports as a test run. A test binary always reports as one, and the setting is ignored there. See [Test runs](test-runs).
+Set it to `true` to have a run of a normal binary reported as a test run, for example in an end-to-end test environment. A test binary is always a [test run](test-runs), whatever the setting.
 
 ### OTHERLODE_CALL_EDGES_RECORDED
 
-With `true`, the run marks its call edges as recorded when the build lost none it knows of. A test binary never marks them. [Call graph](call-graph) says what the mark does and lists the reasons the agent leaves it off.
+Set it to `true` on every instance to get unreached clusters and "uncalled" findings for Go code. Read [Marking call edges as recorded](call-graph#marking-call-edges-as-recorded) first, since it has conditions.
 
 ## Service identity
 
-The agent resolves each part of a run's identity once, in this order. It takes the first source that holds a usable value.
+These settings say which service, version and environment a run belongs to. For each, the agent uses the first source that has a usable value:
 
-| Part | Sources, first match wins |
+| Part | Sources, in order |
 |---|---|
-| Service name | `OTHERLODE_SERVICE_NAME`, then `OTEL_SERVICE_NAME`, then `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, then the last element of the main package's import path, then `unknown_service:go` |
-| Namespace | `OTHERLODE_SERVICE_NAMESPACE`, then `service.namespace` in `OTEL_RESOURCE_ATTRIBUTES` |
-| Version | `OTHERLODE_SERVICE_VERSION`, then `service.version` in `OTEL_RESOURCE_ATTRIBUTES` |
-| Environment | `OTHERLODE_ENVIRONMENT`, then `deployment.environment.name`, then `deployment.environment` in `OTEL_RESOURCE_ATTRIBUTES`. A test run with none of them uses `test`. |
-| Instance ID | `OTHERLODE_SERVICE_INSTANCE_ID`, or a random UUID for each process |
+| Service name | `OTHERLODE_SERVICE_NAME`, `OTEL_SERVICE_NAME`, `service.name`, the last part of the main package's import path, `unknown_service:go` |
+| Namespace | `OTHERLODE_SERVICE_NAMESPACE`, `service.namespace` |
+| Version | `OTHERLODE_SERVICE_VERSION`, `service.version` |
+| Environment | `OTHERLODE_ENVIRONMENT`, `deployment.environment.name`, `deployment.environment`, and for a test run `test` |
+| Instance ID | `OTHERLODE_SERVICE_INSTANCE_ID`, a random UUID for each process |
 
-For `example.com/shop/cmd/orders-api`, the default service name is `orders-api`. A test binary's name is the tested package's last element plus `.test`, such as `shop.test`, and its instance ID is the tested package's import path. [Test runs](test-runs#what-the-agent-sends-when-the-test-process-exits) covers both.
+The names with dots are keys in `OTEL_RESOURCE_ATTRIBUTES`. So for `example.com/shop/cmd/orders-api` with nothing set, the service is `orders-api`. A test binary has [names of its own](test-runs#what-the-agent-decides-for-a-test-binary).
 
-A source whose value is empty is skipped. A value the agent can't use prints a warning and the agent moves on to the next source:
-
-- A name or namespace of `.` or `..`:
-
-  ```text
-  otherlode: warning: ignoring '..' from OTHERLODE_SERVICE_NAME, since no URL path can name a service or namespace '..'
-  ```
-
-- A value longer than 1024 bytes, or one with a NUL character, in any of the text settings: `ignoring the value from OTHERLODE_SERVICE_VERSION, since it is longer than 1024 bytes in UTF-8` or `ignoring the value from OTHERLODE_SERVICE_VERSION, since it holds a NUL character`.
+The agent warns about a value and goes on to the next source when the value is longer than 1,024 bytes or holds a NUL character, or when a name or namespace is `.` or `..`.
 
 ### OpenTelemetry variables
 
-The agent reads two OpenTelemetry variables and no others: `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. It reads the five keys in the table above from `OTEL_RESOURCE_ATTRIBUTES`, a comma-separated list of `key=value` pairs. It trims each key and value, decodes `%XX` escapes in values and drops empty values.
-
-One entry that isn't `key=value` makes the agent ignore the whole variable:
-
-```text
-otherlode: warning: ignoring all of OTEL_RESOURCE_ATTRIBUTES, since its entry 'bad' is not key=value; no service name, namespace, version or environment is read from it
-```
+The agent reads `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` and no other OpenTelemetry variable. `OTEL_RESOURCE_ATTRIBUTES` is a comma-separated list of `key=value` pairs, in which `%XX` escapes in values are decoded. If any entry isn't `key=value`, the agent warns and ignores the whole variable.

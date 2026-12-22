@@ -1,18 +1,19 @@
 # otherlode-go
 
-Otherlode for Go finds the code in a running Go application that never
-runs. It reports what it counted to Otherlode, straight or through the
+Otherlode for Go counts which functions, branches and endpoints of a Go
+app run in production, so you can find the ones that never do. It sends
+the counts to Otherlode, straight or through the
 [collector](https://otherlode.dev/source/collector). It has no release yet.
 
 It has two parts in one module, `go.otherlode.dev/go`:
 
-- `cmd/otherlode-go`, a build tool. It runs as the compiler's
-  `-toolexec` and adds a counter to each function and branch of the
-  packages you include, in their source, before the compiler reads them.
-- `otherlode`, the runtime package your `main` imports. It sends the
-  counts on a timer and once more as the process exits.
+- `cmd/otherlode-go` is the build tool. You run it in place of `go build`,
+  and it adds a counter to each function and branch of the packages you
+  include before the compiler reads them.
+- `otherlode` is the runtime package that your `main` imports. It sends the
+  counts on a timer, and once more as the process exits.
 
-Both use the standard library only. It supports Go 1.26 and Go 1.27.
+The module needs Go 1.26 or 1.27 and imports only the standard library.
 
 ## Docs
 

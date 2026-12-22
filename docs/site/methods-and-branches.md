@@ -1,150 +1,137 @@
 ---
 title: Methods and branches
-description: What the Go agent counts in your functions and in the ifs, switches, selects and loops inside them, and what it leaves out.
+description: What the Go agent counts in your functions and in the ifs, switches, selects and loops inside them, how it names them, and what it leaves out.
 order: 30
 ---
 
-The agent counts two things in the packages that the include rules select: how often each function is entered, and how often each outcome of each `if`, `switch`, `select` and loop runs. Each count is a cumulative total since the process started. The agent reports counts and descriptions, not verdicts.
+In the packages that your [include rules](configuration#build-time-settings) select, the agent counts how often each function is entered and how often each outcome of each `if`, `switch`, `select` and loop runs. Counts add up from the start of the process. The agent reports what ran, and Otherlode decides [what that means](/docs/server/findings).
 
 ## Functions
 
 ### What gets an entry counter
 
-Each of these gets one counter, which the agent increments when the function starts:
+Every function and method with a body has a counter that goes up when it starts, and so does every function literal, which Otherlode shows as a closure. A generic function has one counter for all its type arguments.
 
-- Functions and methods that have a body, generic ones included. A generic function is named `Name[...]`.
-- Function literals, which the agent reports as closures. A closure takes the compiler's own name, such as `Place.func1`. A package-level `init` function takes `init.0`, `init.1` and so on, and a closure in a package-level variable's initialiser takes a name such as `init.func1`.
+Some names come from the compiler:
 
-A function with no body, such as one written in assembly, gets no counter. The agent lists it as skipped, with its class and the reason `function Name has no Go body`. A function named `_` gets no counter and no skipped entry.
+| Function | Name |
+|---|---|
+| Generic function `Map` | `Map[...]` |
+| A closure in `Place` | `Place.func1`, `Place.func2` and so on |
+| A package-level `init` function | `init.0`, `init.1` and so on |
+| A closure in a package-level variable's initialiser | `init.func1` and so on |
+
+A function with no body, such as one written in assembly, can't be counted. It is listed as skipped, with the reason `function Name has no Go body`. A function named `_` isn't listed at all.
 
 ### Which class a function belongs to
 
-Go has no classes, so the agent reports a function under the receiver type it belongs to, such as `example.com/shop/orders.Service`. A function with no receiver belongs to its source file, such as `example.com/shop/orders/place.go`. A closure belongs to the class of the function that holds it, and a closure in a package-level variable's initialiser belongs to the variable's source file.
+Otherlode groups functions by class, and Go has none, so the agent uses what is closest:
+
+- A method belongs to its receiver type, such as `example.com/shop/orders.Service`.
+- A function without a receiver belongs to its source file, such as `example.com/shop/orders/place.go`.
+- A closure belongs to the class of the function that holds it. In a package-level variable's initialiser, that is the source file.
+
+### When a function counts as a new one
+
+A function keeps its history as long as its class, name and signature stay the same. So it starts again as a new function when you do one of these:
+
+- Rename it, or its receiver type.
+- Change a parameter type, a result type, or the name of a type parameter. The signature holds types only, without struct tags, so renaming a parameter changes nothing.
+- Move a function without a receiver to another file.
+- Add or remove a closure or an `init` function ahead of it, if its name is one of the numbered ones above.
 
 ### Classes that never load
 
-Otherlode reports a class as never loaded only from a static baseline. `otherlode-go` makes none, so no Go class reads never loaded. When you set `OTHERLODE_STATIC_BASELINE_ENABLED` to any value other than an empty one or `false`, in any case and with spaces around it ignored, `otherlode-go build` prints one warning and builds the same binary it builds without the setting:
+No Go class ever reads "never loaded". Otherlode shows a class as never loaded only when the agent sends it a list of the classes that exist, a static baseline, and `otherlode-go` makes none. A function in a package that your binary links is reported either way, with no hits if it never runs. What you can't see in Otherlode is a package that nothing links.
 
-```text
-otherlode-go: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so the build links none
-```
-
-When the agent starts and is on, it prints one more:
-
-```text
-otherlode: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so it sends none
-```
-
-`otherlode-go test` and a test binary print neither.
-
-A function in a package your binary links still reports, with no hits if it never runs. What Otherlode cannot show is a package that nothing links at all. To find those, run Go's `deadcode` tool in your module:
+To find those, run Go's `deadcode` tool in your module:
 
 ```sh
 go install golang.org/x/tools/cmd/deadcode@latest
 deadcode -test ./...
 ```
 
-It lists every function that no command and no test of your module reaches, including each function of a package nothing imports. It checks one platform and tag set at a time: the ones you run it with, which `GOOS`, `GOARCH` and its `-tags` flag set.
+It lists every function that none of your module's commands or tests can reach, including all the functions of a package that nothing imports. It checks one platform and set of build tags at a time, which you choose with `GOOS`, `GOARCH` and `-tags`.
 
-### What the agent records about a function
+If you set `OTHERLODE_STATIC_BASELINE_ENABLED`, which the Java agent uses, `otherlode-go build` and the running agent each warn that it does nothing here:
 
-| Fact | Meaning |
-|---|---|
-| Name | The function's name, or the compiler's name for a closure or `init`. |
-| Descriptor | The signature with types only, such as `func(context.Context, string) error`. A type parameter list comes first, as in `func[T any](T) T`. |
-| Line | The line where the function or closure starts. |
-| Parameter names | Each parameter's name in order. An unnamed parameter is an empty string. |
-| Static | True for a function with no receiver and for a closure inside one. False for a method and for a closure inside one. |
-| Closure | True for a function literal. |
-
-The descriptor holds types only, so renaming a parameter doesn't change it, and changing a type, or the name of a type parameter, does. A function with no receiver is named by its file, so moving it to another file changes its class.
+```text
+otherlode-go: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so the build links none
+otherlode: warning: OTHERLODE_STATIC_BASELINE_ENABLED is 'true', but this release of otherlode-go has no static baseline, so it sends none
+```
 
 ### Generated files
 
-A file is generated when a line that matches `^// Code generated .* DO NOT EDIT\.$` comes before its `package` clause. protoc-gen-go, sqlc, mockgen, stringer and goyacc write this header. The agent also treats a file as generated when the line `// This file is generated by the opentelemetry-go-compile-instrumentation tool. DO NOT EDIT.` comes before its `package` clause. `otelc setup` writes that line. The agent doesn't treat a file as generated because of its name.
+The agent counts generated code like any other, and marks it as generated. Otherlode shows the counts and never reports generated code as dead.
 
-The agent counts the functions in a generated file as it counts any other. It marks each function, method and closure declared in the file, and each branch site inside them, as generated. Otherlode shows these counts, and never reports a generated function or outcome as never run. A type can have methods in a generated file and in a file you wrote, and only the methods in the generated file are marked.
+A file is generated when a line like this comes before its `package` clause, as protoc-gen-go, sqlc, mockgen, stringer and goyacc write it:
 
-In a file with `//line` directives, such as goyacc output, the agent records the `.go` file's own line numbers, not the lines the directives name.
+```go
+// Code generated by stringer; DO NOT EDIT.
+```
 
-If a file's first line is a `//line` directive that names a `.go` file, the build stops with an error that the file starts with a `//line` directive. Orchestrion writes such a line when it rewrites a file. If the first line names any other file, such as the `//line scan.rl:1` at the top of Ragel output after `gofmt`, the agent weaves the file as your code.
+The line has to match `^// Code generated .* DO NOT EDIT\.$`. The one that `otelc setup` writes, `// This file is generated by the opentelemetry-go-compile-instrumentation tool. DO NOT EDIT.`, counts too. The file's name makes no difference. If a type has methods in a generated file and in one you wrote, only the generated ones are marked.
+
+Line numbers are those of the `.go` file, even where `//line` directives name another file. A file whose first line is a `//line` directive that names a `.go` file [stops the build](troubleshooting#the-build-fails), because that is what a file rewritten by Orchestrion looks like.
 
 ## Branches
 
-A branch site is one `if`, `switch`, type switch, `select` or loop. Each outcome of a site gets a counter of its own, which the agent increments when that side runs.
+Each `if`, `switch`, type switch, `select` and loop is a **branch site**, and each way through it is an **outcome** with its own count.
 
-| Construct | Outcomes |
+| Code | Outcomes |
 |---|---|
-| `if` | Two outcomes. The then block counts when the condition was true. The else side counts when it was false, and the agent adds an `else` to an `if` that has none. An `else if` is an `else` that holds the next `if`, so the else side counts even when the next condition panics. |
-| `switch` and type switch | One outcome per `case` clause, in source order, then one for the default. A switch with no `default` gets one that holds only its counter, so a value that no clause matches counts there. |
-| `select` | One outcome per communication clause, in source order, then the `default` clause when you wrote one. The agent never adds a `default`, since that would make the `select` stop blocking. The counter runs after the communication completes. |
-| `for` with a condition, and `range` | One outcome, the loop body, which counts every iteration. Its total is the number of iterations, not the number of times the loop started. The exit side is not counted. |
+| `if` | Two: the condition was true, or it was false. The false side counts even if you wrote no `else`. |
+| `switch` and type switch | One for each `case`, and one for the default. If you wrote no `default`, that outcome counts the values that no case matched. |
+| `select` | One for each `case`, counted once its send or receive has completed, and one for `default` if you wrote one. |
+| `for` with a condition, and `range` | One, the loop body, which counts every iteration. A loop that always ends at once shows zero. |
 
-A `case` clause that lists several values, as in `case 1, 2:`, is one outcome. A clause that a `fallthrough` enters counts at its top, so its total includes the entries by fallthrough.
-
-An outcome count never comes from subtracting two counters.
+A `case` that lists several values, as in `case 1, 2:`, is one outcome. A `case` that is entered by `fallthrough` counts that entry too.
 
 ### Describing a site
 
-The agent sends each site with the facts a person needs to find it.
+Otherlode shows a site's line and its condition as you wrote it, without comments and on one line. For a `range` loop the condition is its header, such as `range items`, and for a type switch it is the guard, such as `v := x.(type)`. A `switch` with no tag and a `select` have none. A function literal inside a condition shows as a placeholder.
 
-**Condition.** The expression the site tests, as you wrote it. For an `if`, a `for` with a condition or a `switch` with a tag, it is that expression. For a type switch it is the guard, such as `v := x.(type)`. For a `range` loop it is the header, such as `range items`. A `for` with init and post statements reports only its condition, such as `i < n`. A `switch` with no tag and a `select` have no condition.
+A `case` outcome also has its values or types as a label, or its send or receive, such as `v := <-c`.
 
-The agent removes comments and joins each run of whitespace into one space. It sends each string literal as a part of its own with the literal's value. It sends a function literal as a placeholder with no text. When the condition would hold only placeholders, it is left empty.
-
-**Case label.** Each `case` outcome carries the clause's values or types, joined with `, `, or the clause's send or receive, such as `v := <-c`. It is built the same way as a condition. The default outcome has no label.
-
-**Line.** The line of the `if`, `switch`, `select` or `for` keyword.
-
-**Guard.** The outcome that encloses the site: the innermost counted outcome in the same function whose block, or early-exit region, holds the site. A closure's sites look no further than the closure.
-
-The branch index of an outcome and the index of a site count every outcome and site of a class, in the order the manifest lists the class's functions, then by where each site starts in the source, and then in the order each site lists its outcomes. An `if` lists its else side before its then block, and a `switch` or `select` lists its clauses in source order and the default last. They name an outcome or site within one build only. Adding a site early in a class renumbers every later one. The branch key, described below, names an outcome across builds.
+The strings in conditions and labels may be sensitive. [Data sent](data-sent) says how to redact them.
 
 ### Sites that get no counter
 
 | Code | Why |
 |---|---|
-| An `if` or `for` whose condition is constant, including one made constant by `&& false` or `\|\| true` | The compiler drops one arm or the test. A constant true arm keeps its own sites. |
-| A `switch` whose tag and case values are all constants, when the matching clause doesn't end in `fallthrough` | The compiler keeps only the clause that matches. That clause keeps its own sites. A switch whose matching clause ends in `fallthrough` keeps its site. |
-| A `for` with no condition, as in `for {}` or `for ;; i++ {}` | The body runs whenever the loop is reached. |
-| A `select` with no clauses | It has no outcomes. |
-| Code after a `return`, `goto` or `panic` that no label follows | The compiler never builds it. The agent gives it no counters, and a closure in it gets no name. |
+| An `if` or `for` whose condition is constant, such as `if debug` with `const debug = false`, or `x && false` | The compiler drops the test |
+| A `switch` whose tag and case values are all constants | The compiler keeps only the matching case. If that case ends in `fallthrough`, the site does count |
+| `for {}`, and any other `for` with no condition | The body runs whenever the loop is reached |
+| `select {}` | It has no outcomes |
+| Code after a `return`, `goto` or `panic`, unless a label follows | The compiler never builds it |
 
-The agent doesn't split `&&` and `||`. An `if` counts its whole condition, so a report that the right operand was never false is not possible.
+The agent counts a whole condition, so for `a && b` it can't tell you that `b` was never false.
 
 ### Routine outcomes
 
-An error check that only passes the error up has a then block that never runs when no error occurs. The agent marks that outcome as routine and sends the mark with it. A then block is an error return when all of these hold:
+Most `if err != nil` blocks that only pass the error on never run, and that tells you nothing about dead code. The agent marks them as routine, and [Otherlode leaves them out](/docs/server/findings#what-every-finding-shares) of its findings.
 
-- The condition is `err != nil` or `nil != err`, and `err` is an identifier whose type is `error` itself. A concrete type that implements `error` doesn't qualify. The `if` can have an init statement, as in `if err := f(); err != nil`.
-- The block holds one statement, a `return`.
-- The return's last result is that identifier, or a call that takes it as an argument, such as `fmt.Errorf("load: %w", err)`.
-- Every other result is `nil`, a constant, an empty composite literal such as `T{}`, or an identifier.
+The `if` has to test `err != nil` or `nil != err`, where `err` is a variable of type `error` itself. It can declare `err` first, as in `if err := f(); err != nil`. Its block has to hold a single statement, one of these:
 
-A then block that holds only `panic(err)`, or `panic` of a call that takes `err` as an argument, is marked as a throw-only outcome.
+- A `return` whose last result is `err`, or a call that takes `err` as an argument, such as `fmt.Errorf("load: %w", err)`. The other results have to be `nil`, a constant, a variable or an empty literal such as `T{}`.
+- `panic(err)`, or `panic` of a call that takes `err` as an argument.
 
-A block that logs, cleans up, retries, calls `log.Fatal` or computes another result first is an ordinary outcome, as is the else side of any check.
+A block that does anything more, such as logging, cleaning up, retrying or calling `log.Fatal`, is an ordinary outcome. The other side of the check always is.
 
 ### Guarded lines
 
-Each outcome lists the lines that run only through it, so a reader can see what code the outcome covers.
+For each outcome the agent sends the lines that run only through it, so you can see how much code is behind a branch that never ran. When one side of an `if` leaves, as in `if err != nil { return err }`, the other side also guards the rest of the block. The same goes for a `select`, and for a `switch` with a `default`, when all but one outcome leave.
 
-- **Guarded lines.** Lines that lie wholly inside the outcome's block, or in a `case` clause from its colon to its last statement. Code in a nested site counts too.
-- **Partly guarded lines.** Lines that hold some code of the outcome and some code that is not, such as `if ok { return }` on one line.
-
-When every other outcome of an `if`, of a `switch` that has a `default`, or of a `select` ends by leaving, the one that stays also guards the statements after the site in its block, up to the next label. Leaving means ending in `return`, `panic`, `goto`, `continue`, or a `break` out of the enclosing statement. So the side of `if err != nil { return err }` that carries on guards the rest of the block. When both sides of an `if` leave, or neither does, nothing is added.
-
-An outcome can list fewer lines than run only through it. It never lists more. The added `else` of an `if` and the added `default` of a `switch` guard nothing, unless the rule above gives them the statements after the site.
+A line that only partly belongs to an outcome, such as `if ok { return }`, is sent as partly guarded. The list can miss lines, but it never includes one that can run another way.
 
 ### Keys across builds
 
-Each site and each outcome carries a key, a lowercase hex token that is meant to be compared for equality only. The same source gives the same key in every build and every instance.
+Otherlode follows an outcome from build to build by a key that is made from its class, function and signature, the text of the site, and the statement just before it in the same block. Line numbers aren't part of it, so you can reformat, edit comments, or change code elsewhere in the function without losing an outcome's history.
 
-A site key comes from the class, the function name, the descriptor, the site's header and the statement before it in its block. The header is the condition and init statement of an `if`, the init, condition and post statements of a `for`, the key, value, assignment operator and range expression of a `range`, and the init statement and tag or guard of a `switch`. An outcome key adds the outcome's role and its case label. Keys hold no line numbers, so reformatting, editing a comment, or adding or removing code elsewhere keeps them, except as listed here. These change a site's keys:
+An outcome starts again as new when you do one of these:
 
-- Editing any part of the site's header, or the statement just before it in the same block.
-- Adding or removing a closure or an `init` function ahead of the site's own. That renumbers names such as `Place.func2` and `init.1`, and the function name is part of the key.
-- Renaming the function or its receiver type, or changing its type parameters or its parameter or result types.
-- Moving a function with no receiver to another file.
+- Edit the site's condition, including the init statement of an `if` or `switch` and the init and post statements of a `for`. For a `range` loop that is anything in its header. For one `case`, editing its values does the same.
+- Edit the statement just before the site.
+- Do anything that makes its function [count as a new one](#when-a-function-counts-as-a-new-one).
 
-A site gets no key when the function has another site with the same header and previous statement, as two identical `if err != nil` checks after identical calls do. A site also gets no key when two of its outcomes would share one, as two identical `case` clauses in a `select` do.
+Some sites get no key, because another one in the same function can't be told from them. This happens to two identical checks after identical statements, and to a `select` with two identical cases. Without a key, Otherlode can't follow the outcome from one build to the next. [Dates](/docs/server/dates#capped-dates) says what it shows for one.

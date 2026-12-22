@@ -1,16 +1,12 @@
 ---
 title: Test your code against the agent
-description: Attach the testkit in TestMain, run your code, and assert how often a function, a branch or a net/http route ran.
+description: Use the otherlodetest package to assert in a Go test how often a function, a branch or an endpoint ran.
 order: 80
 ---
 
-The testkit is the package `go.otherlode.dev/go/otherlodetest`. It lets a Go test ask the agent's runtime what it counted. The testkit runs inside your test process, so it needs no port and no collector, and the packages of one `go test ./...` can use it at the same time.
+The testkit lets a Go test ask the agent what ran: how often a function was entered, which way a condition went, or how many requests a route got. It is the package `go.otherlode.dev/go/otherlodetest`, in the module that you already [require for the agent](build), and it works inside the test process with no port and no collector.
 
 ## Set it up
-
-The testkit is part of the module you already require, `go.otherlode.dev/go`, so it has the runtime's version. It adds no dependency.
-
-Run the tests with `otherlode-go test` and your include rules. Importing `otherlodetest` links the runtime into the test binary, so you need no blank import of `go.otherlode.dev/go/otherlode`.
 
 Attach in a `TestMain`:
 
@@ -26,9 +22,11 @@ import (
 func TestMain(m *testing.M) { otherlodetest.Main(m) }
 ```
 
-`Main` attaches, runs the tests and exits with their result. If the runtime is off, it prints why and exits with status 1 without running a test. In a fuzz worker the runtime stays off, so `Main` only runs the tests and every query returns `*NotAttachedError`. `Current(t)` fails with a message that says the process is a fuzz worker. Put queries in tests, not in fuzz targets: a target that queries fails on its first input in a worker, and `go test -fuzz` records that input as a crasher. To decide for yourself, call `otherlodetest.Attach()`. It returns the `*Kit` and an error, and a second call returns the first call's result. `otherlodetest.Current(t)` returns the attached `*Kit` or fails the test.
+`Main` attaches, runs the tests and exits with their result. If the agent is off, it says why and exits with status 1 without running a test. To handle that yourself, call `otherlodetest.Attach()`, which returns the `*Kit` and an error. Calling it again returns the same result.
 
-From the attach on, the testkit is the runtime's only destination. The agent sends nothing more to `OTHERLODE_EXPORT_URL`. A flush before the attach can already have reached it, and that run then never sends its final report. Before the attach, a flush goes to `OTHERLODE_EXPORT_URL`, or to `http://localhost:4319` when it is unset. When you attach, the runtime gives the testkit its whole manifest and every count so far, so a function that ran before the attach reads the same as one that ran after.
+Importing `otherlodetest` also brings in the runtime, so you don't need the blank import.
+
+**Once you attach, the binary sends nothing to `OTHERLODE_EXPORT_URL`.** To report a test run to Otherlode, use a [test binary](test-runs) that doesn't attach. A report that went before you attached has already arrived, and that run then never sends a final one.
 
 ## Assert on a count
 
@@ -54,10 +52,10 @@ func TestPlace(t *testing.T) {
 }
 ```
 
-Run it:
+Run it with `otherlode-go` and your include rules:
 
 ```sh
-OTHERLODE_INCLUDE_PACKAGES=example.com/shop otherlode-go test -count=1 -v ./...
+OTHERLODE_INCLUDE_PACKAGES=example.com/shop go tool otherlode-go test -count=1 -v ./...
 ```
 
 ```text
@@ -67,107 +65,106 @@ PASS
 ok  	example.com/shop	0.004s
 ```
 
-`Settle` asks the runtime to flush at once instead of waiting for the flush interval, and returns when the testkit holds every count made before the call. It reads each counter once, so a goroutine that is still running can add a hit after `Settle` returns. Wait for your goroutines first.
+`Current` returns the attached `*Kit`, or fails the test. `Settle` makes the agent report at once, and returns when the testkit has every count made before the call. A goroutine that is still running can add to a count after that, so wait for yours first.
+
+Counts are for the whole process, from its start. They include what ran before you attached, and what other tests in the package did.
 
 ## Queries
 
+These are methods of `*Kit`, which you can use from several goroutines at once.
+
 | Call | Returns |
 |---|---|
-| `Settle()` | Flushes and returns once the testkit holds the counts. |
-| `AwaitProbe(class, method, timeout)` | Returns when the manifest names the function. It flushes while it waits. |
-| `AwaitEndpoint(verb, route, timeout)` | Returns when the manifest names the route. `net/http` declares a route when your code registers it, so wait for it after you build a mux. |
-| `HitCount(class, method)` | How many times the function was entered. |
-| `WasHit(class, method)` | `true` when that count is above zero. |
-| `Branches(class, method)` | The counted outcomes of the function, each with its `Line`, `Role`, `Label`, `Condition`, `Key` and `Routine`. It carries no counts. |
-| `BranchCount(class, method, line, role, label)` | How many times one outcome ran. |
-| `CallCount(verb, route)` | How many requests matched the route. |
-| `WasCalled(verb, route)` | `true` when that count is above zero. |
-| `Endpoints()` | The routes the run declared, with their handler and registrant, and no counts. |
-| `DisabledEndpointModules()` | The endpoint modules that count nothing, with the reason. |
-| `SkippedClasses()` | Code inside the include rules that has no probe, with the reason. |
+| `Settle()` | When the testkit has every count made before the call |
+| `HitCount(class, method)` | How often the function was entered |
+| `WasHit(class, method)` | Whether that is more than zero |
+| `BranchCount(class, method, line, role, label)` | How often one outcome ran |
+| `Branches(class, method)` | The outcomes of the function: `Line`, `Role`, `Label`, `Condition`, `Key` and `Routine`. No counts |
+| `CallCount(verb, route)` | How many requests the endpoint got |
+| `WasCalled(verb, route)` | Whether that is more than zero |
+| `Endpoints()` | The endpoints declared so far: `Verb`, `Route`, `Pattern`, `HandlerClass`, `HandlerMethod` and `Registrant`. No counts |
+| `AwaitProbe(class, method, timeout)` | When the function is known |
+| `AwaitEndpoint(verb, route, timeout)` | When the endpoint is declared. For most frameworks that is when your code registers it, and for chi and gorilla/mux [when the router gets its first request](endpoints#when-a-route-is-declared) |
+| `DisabledEndpointModules()` | Endpoint modules that are switched off: `Module` and `Reason` |
+| `SkippedClasses()` | Code in your include rules that isn't counted: `Class` and `Reason` |
 
-A count of `0` means the run declared the function and counts it, and the function didn't run. A function in a generated file and a routine outcome have counters like any other, so they return their counts.
+A count of `0` always means that the agent counts the code and it didn't run. If the agent can't know, you get an [error](#errors). Generated code and routine outcomes are counted like everything else.
 
 ## Names
 
-The testkit uses the names the agent reports. [Methods and branches](methods-and-branches#which-class-a-function-belongs-to) describes them.
+Name code the way the agent does. [Methods and branches](methods-and-branches#which-class-a-function-belongs-to) has the rules.
 
 | Source | Class | Method |
 |---|---|---|
-| A method of `Service` in package `example.com/shop` | `example.com/shop.Service` | `Place` |
-| A function in `shop.go` of that package | `example.com/shop/shop.go` | `New` |
+| Method `Place` of `Service` in package `example.com/shop` | `example.com/shop.Service` | `Place` |
+| Function `New` in `shop.go` of that package | `example.com/shop/shop.go` | `New` |
 | A closure inside `Place` | `example.com/shop.Service` | `Place.func1` |
-| A generic function `Map` | its file | `Map[...]` |
+| Generic function `Map` in `shop.go` | `example.com/shop/shop.go` | `Map[...]` |
 
-A `BranchCount` names an outcome by the line of its `if`, `switch`, `select` or `for` keyword, its role and its label:
+For `BranchCount`, name an outcome by the line of its `if`, `switch`, `select` or `for`, its role and its label:
 
 | Role | Outcome | Label |
 |---|---|---|
-| `RoleThen` | The then block of an `if` | empty |
-| `RoleElse` | The else side of an `if`, written or added | empty |
-| `RoleCase` | One `case` clause of a `switch` or `select` | The clause's values, such as `n < 10` or `1, 2` |
-| `RoleDefault` | The `default` clause, written or added | empty |
-| `RoleLoop` | The body of a `for` or `range` loop, counted on every iteration | empty |
+| `RoleThen` | The condition of an `if` was true | Empty |
+| `RoleElse` | It was false, whether or not you wrote an `else` | Empty |
+| `RoleCase` | One `case` of a `switch` or `select` | Its values, such as `n < 10` or `1, 2` |
+| `RoleDefault` | The default, whether or not you wrote one | Empty |
+| `RoleLoop` | One iteration of a `for` or `range` loop | Empty |
 
-A label shows each string literal in double quotes and each function literal as `func(){...}`. Call `Branches` to list the lines, roles and labels of a function:
+A label shows a string in double quotes and a function literal as `func(){...}`. To see what a function has, print its `Branches`:
 
 ```text
 {Line:10 Role:else Label: Condition:n <= 0 Key:5b4c5202f4f794589dfbe9da4a3b7cc0 Routine:}
 {Line:10 Role:then Label: Condition:n <= 0 Key:7a819177c4fc2bda1a2dad5dfb4e33a0 Routine:}
 ```
 
-If two outcomes share a line, role and label, `BranchCount` returns an `*AmbiguousProbeError`.
-
-A route is named by its verb and template, as [endpoints](endpoints#how-a-route-is-named) describes. The verb is case-insensitive, and `*` or an empty verb names a pattern with no method. The template keeps its trailing `*` for a subtree, so write `/orders/*` for the pattern `/orders/`.
+An endpoint is named by its verb and [template](endpoints#how-an-endpoint-is-named), in any framework: `/orders/{id}`, and `/orders/*` for everything below `/orders/`. The verb can be in any case. Use `*` or an empty string for a route that takes any method.
 
 ## Errors
 
-A query that can't give a true count returns an error. It never returns `0`. Check them with `errors.As`.
+A query returns an error when it can't give a true count. Use `errors.As` to tell them apart.
 
 | Error | Meaning |
 |---|---|
-| `*NotAttachedError` | The runtime is off or absent, or `Attach` never ran. Its `Reason` says which. |
-| `*UnknownProbeError` | The run never declared that class, method or outcome. The message lists what the class declares. |
-| `*UnknownEndpointError` | The run never declared that route. |
-| `*NotCountedError` | The run declares it and has no counter for it. `Kind` is `NotCountedSkipped` for code the agent left without a probe, such as a function with no Go body or a package it did not weave, and `NotCountedEndpointModuleOff` for any route while the `net/http` module is off. |
-| `*AmbiguousProbeError` | More than one outcome matches a `BranchCount`. |
-| `*TimeoutError` | An `Await` call ran out of time. |
-| `*UnsettledError` | A flush didn't end with a complete batch. |
-| `*RejectedPayloadError` | The testkit couldn't read a payload. Every later call returns it, since the counts are no longer complete. |
+| `*NotAttachedError` | The agent is off, or nothing called `Attach`. `Reason` says which |
+| `*UnknownProbeError` | There is no such class, function or outcome. The message lists what the class has |
+| `*UnknownEndpointError` | No such endpoint has been declared. The message lists some that have |
+| `*NotCountedError` | The code exists but isn't counted. `Kind` is `NotCountedSkipped` for skipped code, such as a function with no Go body, or `NotCountedEndpointModuleOff` for an endpoint |
+| `*AmbiguousProbeError` | Several outcomes have the same line, role and label |
+| `*TimeoutError` | An `Await` call ran out of time |
+| `*UnsettledError` | `Settle` couldn't get all the counts |
+| `*RejectedPayloadError` | The testkit couldn't read a report. Every later call returns the same error, and it unwraps to the cause |
 
-A test binary built with plain `go test` has no runtime. `Main` prints this and exits:
+**If any endpoint module is off, `CallCount` and `WasCalled` always return `NotCountedEndpointModuleOff`**, even for a route in another framework. `DisabledEndpointModules` tells you which one and why.
+
+An unknown function gives, for example:
+
+```text
+otherlodetest: unknown probe "Cancel" in "example.com/shop.Service": the class has no method probe with that name; it has Place
+```
+
+With plain `go test` the agent isn't in the binary, and `Main` prints:
 
 ```text
 otherlodetest: not attached: this binary was not built with otherlode-go, so nothing is counted and the agent is off
 FAIL	example.com/shop	0.004s
 ```
 
-An undeclared function returns, for example:
+## Fuzz tests
 
-```text
-otherlodetest: unknown probe "Cancel" in "example.com/shop.Service": the class has no method probe with that name; it has Place
-```
+Put queries in tests and keep them out of fuzz targets. The agent is off in the worker processes of `go test -fuzz`, so a target that calls `Current` fails there on its first input, and go records that input as a crasher.
 
-## Other exported names
+## Types and constants
 
-| Name | What it is |
-|---|---|
-| `Kit` | What `Attach` and `Current` return. Its methods are the queries above, and they are safe for concurrent use. |
-| `Branch` | One counted outcome that `Branches` returns, with the fields `Line`, `Role`, `Label`, `Condition`, `Key` and `Routine`. |
-| `Endpoint` | One route that `Endpoints` returns, with the fields `Verb`, `Route`, `Pattern`, `HandlerClass`, `HandlerMethod` and `Registrant`. `Verb` is `*` for a pattern with no method. |
-| `DisabledModule` | One endpoint module that counts nothing, with its `Module` and `Reason`. `DisabledEndpointModules` returns it. |
-| `SkippedClass` | One piece of code inside the include rules that has no probe, with its `Class` and `Reason`. `SkippedClasses` returns it. |
-| `Role` | The side of a branch site an outcome counts. Its values are `RoleThen`, `RoleElse`, `RoleCase`, `RoleDefault` and `RoleLoop`, and `RoleUnknown` for a role the testkit doesn't know. |
-| `Routine` | Why an outcome is expected and never worth reporting alone. Its values are `RoutineErrorReturn` and `RoutineThrowOnly`, and `RoutineUnknown` for a kind the testkit doesn't know. An outcome with no kind has an empty `Routine`. |
-| `NotCountedKind` | The type of `NotCountedError`'s `Kind`. Its values are `NotCountedSkipped` and `NotCountedEndpointModuleOff`. |
-| `(*RejectedPayloadError).Unwrap()` | Returns the error that made the payload unreadable, so `errors.Is` and `errors.As` see it. |
+- `Branch`, `Endpoint`, `DisabledModule` and `SkippedClass` are what the queries above return, with the fields listed there.
+- `Role` has the values in the table above, and `RoleUnknown` for one that this release of the testkit doesn't know.
+- `Routine` says why an outcome is [routine](methods-and-branches#routine-outcomes): `RoutineErrorReturn`, `RoutineThrowOnly`, or `RoutineUnknown` for one that this release doesn't know. It is empty for an ordinary outcome.
+- `NotCountedKind` is the type of `NotCountedError`'s `Kind`.
+
+New releases add to this API, and never remove or change what is there.
 
 ## What isn't there
 
-- **No query for code that never ran.** The testkit answers for the probe you name and has no list of functions with a count of zero. Otherlode's server judges that, with rules the testkit doesn't copy.
-- **No dependency, class or call-graph queries.** The testkit covers functions, branches and `net/http` routes.
-- **Counts, not verdicts.** A count says how often something ran in this test process, and nothing says it should have.
-- **One process.** The testkit sees the process that attaches. A helper process your test starts is a run of its own.
-- **No reporting to the server.** An attached binary sends nothing to `OTHERLODE_EXPORT_URL`. To report a test run, use a binary that doesn't attach, as [test runs](test-runs) describes.
-
-The exported API only grows. A release adds declarations and never removes or changes one.
+- **A list of code that never ran.** You ask about code that you name. Finding dead code takes production runs, and that is Otherlode's job.
+- **Dependencies, classes and the call graph.**
+- **Other processes.** A helper process that your test starts is a run of its own.
