@@ -89,9 +89,7 @@ func otherlodeImpl(ss any) (kind int, name string) {
 	if t.Name() == "" || t.PkgPath() == "" {
 		return 0, ""
 	}
-	name = t.PkgPath() + "." + t.Name()
-	if i := strings.IndexByte(name, '['); i >= 0 {
-		name = name[:i]
-	}
-	return 3, name
+	// Name() returns part of a struct tag when a type argument's tag holds a bracket.
+	name, _, _ = strings.Cut(t.String(), "[")
+	return 3, t.PkgPath() + name[strings.LastIndexByte(name, '.'):]
 }

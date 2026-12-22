@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"slices"
 	"testing"
 )
@@ -20,15 +21,16 @@ type surface struct {
 
 type method struct{ recv, name string }
 
-// Check fails t when the after files hold an exported name, an exported
-// field or a method an application could list that the before files lack.
+// Check fails t when the after files hold an exported name, an exported or
+// embedded field, or a method an application could list that the before files
+// lack.
 // Both lists are the paths of one package's Go files.
 func Check(t testing.TB, before, after []string) {
 	t.Helper()
 	b, a := read(t, before), read(t, after)
 	for name := range a.names {
 		if !b.names[name] {
-			t.Errorf("the weave adds the exported name %s", name)
+			t.Errorf("the weave adds %s", name)
 		}
 	}
 	for _, m := range a.methods {
@@ -82,11 +84,21 @@ func read(t testing.TB, files []string) surface {
 					case *ast.TypeSpec:
 						s.types[spec.Name.Name] = true
 						add("", spec.Name)
-						if st, ok := spec.Type.(*ast.StructType); ok {
-							for _, field := range st.Fields.List {
-								for _, name := range field.Names {
-									add(spec.Name.Name+".", name)
-								}
+						var members *ast.FieldList
+						switch typ := spec.Type.(type) {
+						case *ast.StructType:
+							members = typ.Fields
+						case *ast.InterfaceType:
+							members = typ.Methods
+						default:
+							continue
+						}
+						for _, member := range members.List {
+							for _, name := range member.Names {
+								add(spec.Name.Name+".", name)
+							}
+							if len(member.Names) == 0 {
+								s.names[spec.Name.Name+" embedding "+types.ExprString(member.Type)] = true
 							}
 						}
 					case *ast.ValueSpec:

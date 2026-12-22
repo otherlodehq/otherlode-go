@@ -473,22 +473,30 @@ func TestARouteThatTwoModulesDeclareCountsTheRequestsOfBoth(t *testing.T) {
 }
 
 func TestEndpointsOfOneRouteKeepOneOrder(t *testing.T) {
+	const n = 40
+	routes := []string{"/c", "/a", "/b"}
 	var all []func(*pb)
-	for id := range 8 {
+	for id := range n {
 		all = append(all, func(w *pb) {
-			w.bytes(6, (&pb{}).varint(1, uint64(id*8192+1)).str(2, "GET").str(3, "/a").str(11, "example.com/p"+strconv.Itoa(id)).b)
+			w.bytes(6, (&pb{}).varint(1, uint64(id*8192+1)).str(2, "GET").str(3, routes[id%3]).str(11, strconv.Itoa(id)).b)
 		})
 	}
 	k := kitWith(t, manifest(all...))
 	for range 50 {
 		got, err := k.Endpoints()
-		if err != nil || len(got) != 8 {
+		if err != nil || len(got) != n {
 			t.Fatalf("Endpoints %+v, %v", got, err)
 		}
-		for i, e := range got {
-			if e.Registrant != "example.com/p"+strconv.Itoa(i) {
-				t.Fatalf("position %d holds %s", i, e.Registrant)
+		last := map[string]int{}
+		for _, e := range got {
+			id, err := strconv.Atoi(e.Registrant)
+			if err != nil {
+				t.Fatal(err)
 			}
+			if before, ok := last[e.Route]; ok && id < before {
+				t.Fatalf("%s lists %d after %d", e.Route, id, before)
+			}
+			last[e.Route] = id
 		}
 	}
 }

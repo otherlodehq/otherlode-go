@@ -176,7 +176,7 @@ func (m *httpModule) disable(now int64, kind uint64, reason string) {
 func (m *httpModule) poll(now int64) {
 	defer func() {
 		if p := recover(); p != nil {
-			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(toString(p)))
+			m.disable(now, disabledAdviceFailed, "reading the routes of "+m.label+" failed: "+printable(manifest.DropTags(toString(p))))
 		}
 	}()
 	if m.isFramework() && m.seam.version == 0 {

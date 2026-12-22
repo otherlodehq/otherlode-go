@@ -15,6 +15,8 @@ type namer struct {
 
 var closureElem = regexp.MustCompile(`^(func|gowrap|deferwrap)[0-9]+$|^[0-9]+$`)
 
+var genericMethod = regexp.MustCompile(`^\)?\.[\pL_][\pL\pN_]*$`)
+
 func parseDirs(table string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(table, "\n") {
@@ -141,7 +143,7 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		return "", ""
 	}
 	pkg = n.mapMain(pkg)
-	rest = strings.ReplaceAll(rest, "[...]", "")
+	rest = dropTypeArgs(rest)
 	fp := n.filePackage(file)
 	if fp != "" && fp != pkg && fp+"_test" != pkg {
 		return fp + "/" + path.Base(file), ""
@@ -155,11 +157,7 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		if !confirmedMethod(method) {
 			return n.renamedCopy(fp, file)
 		}
-		recv := strings.TrimPrefix(rest[1:end], "*")
-		if i := strings.IndexByte(recv, '['); i >= 0 {
-			recv = recv[:i]
-		}
-		return pkg + "." + recv, method
+		return pkg + "." + strings.TrimPrefix(rest[1:end], "*"), method
 	}
 	parts := strings.Split(rest, ".")
 	base := len(parts)
@@ -176,6 +174,21 @@ func (n *namer) functionClass(name, file string) (class, method string) {
 		return pkg + "." + parts[0], strings.Join(parts[1:], ".")
 	}
 	return n.renamedCopy(fp, file)
+}
+
+func dropTypeArgs(name string) string {
+	first, last := strings.IndexByte(name, '['), strings.LastIndexByte(name, ']')
+	if first < 0 || last < first {
+		return name
+	}
+	head, tail := name[:first], name[last+1:]
+	// Go shortens each list of type arguments to "[...]", but leaves part of one whose struct tags hold brackets.
+	parts := strings.Split(name[first:last+1], "[...]")
+	if len(parts) == 3 && genericMethod.MatchString(parts[1]) && !strings.HasPrefix(tail, ")") &&
+		strings.HasPrefix(parts[1], ")") == strings.Contains(head, "(") {
+		return head + parts[1] + tail
+	}
+	return head + tail
 }
 
 func (n *namer) renamedCopy(filePkg, file string) (class, method string) {
