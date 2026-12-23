@@ -72,7 +72,7 @@ OTHERLODE_AUTH_TOKEN=<ingest key> \
 ```
 
 - `OTHERLODE_SERVICE_NAME` is the name that Otherlode shows. If you leave it out, the agent uses [another source](configuration#service-identity), in the end the last part of your main package's import path.
-- `OTHERLODE_EXPORT_URL` is where the agent sends to. To send through a [collector](/docs/collector/add), give its base URL, such as `http://collector:4319`. The collector has to be release {{collectorVersionGap}} or later.
+- `OTHERLODE_EXPORT_URL` is where the agent sends to. To send through a [collector](/docs/collector/add), give its base URL, such as `http://collector:4319`. The collector has to be release 0.1.2 or later.
 - `OTHERLODE_AUTH_TOKEN` is your ingest key, or the token that your collector checks.
 
 ## Confirm it is running

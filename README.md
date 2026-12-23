@@ -3,7 +3,7 @@
 Otherlode for Go counts which functions, branches and endpoints of a Go
 app run in production, so you can find the ones that never do. It sends
 the counts to Otherlode, straight or through the
-[collector](https://otherlode.dev/source/collector). It has no release yet.
+[collector](https://otherlode.dev/source/collector).
 
 It has two parts in one module, `go.otherlode.dev/go`:
 

@@ -39,5 +39,4 @@ on them. To preview a page, copy it into a checkout of `otherlode.dev`
 and run `npm run dev` there.
 
 A page links to another page of this section by its file name without
-`.md`, such as `exit#exits-that-send-no-report`. A page never links to
-this repository while it is private.
+`.md`, such as `exit#exits-that-send-no-report`.

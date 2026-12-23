@@ -59,7 +59,7 @@ Set it to `false` to turn the agent off without a rebuild. The agent then counts
 
 ### OTHERLODE_EXPORT_URL
 
-Where the agent sends to: `https://ingest.otherlode.dev`, or your collector's base URL. A collector has to be release {{collectorVersionGap}} or later.
+Where the agent sends to: `https://ingest.otherlode.dev`, or your collector's base URL. A collector has to be release 0.1.2 or later.
 
 The agent adds `/v1/otherlode/manifest` and `/v1/otherlode/deltas` to the URL. It keeps a path that you include, so `http://collector:4319/base/` sends to `http://collector:4319/base/v1/otherlode/manifest`. It goes through the proxy that `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` name.
 
