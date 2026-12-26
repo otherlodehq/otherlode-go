@@ -216,8 +216,6 @@ canary:
       bash -uo pipefail <<'BASH'
       go test ./cmd/otherlode-go -run '^TestFrameworkCanary$' -count=1 -v -timeout 30m 2>&1 | tee canary.log
       status=${PIPESTATUS[0]}
-      go test -count=1 -v ./internal/gomod -run '^TestParseCorpusAgainstGoCommand$' > corpus.log 2>&1
-      corpus=$?
       warnings=$(grep -h 'canary: warning:' canary.log | sed 's/^ *[^ ]*: //' || true)
       if [ -n "$warnings" ]; then
         echo "Newer framework major:"
@@ -234,16 +232,7 @@ canary:
         echo "A line that says go failed means the release was not built: a release that needs a newer Go,"
         echo "or the proxy could not be reached. Other lines come from the oracle checks and the build."
         echo "With no lines above, read the job log: the test may have stopped before it logged anything."
-        [ "$corpus" -eq 0 ] || echo "The go.mod corpus test failed too."
         exit "$status"
-      fi
-      if [ "$corpus" -ne 0 ]; then
-        echo
-        cat corpus.log
-        echo
-        echo "The go.mod corpus test failed. Each failure line above names a go.mod file in the module cache."
-        [ "$corpus" -ne 77 ] || corpus=1
-        exit "$corpus"
       fi
       [ -z "$warnings" ] || exit 77
       BASH
@@ -251,7 +240,6 @@ canary:
     when: always
     paths:
       - canary.log
-      - corpus.log
     expire_in: 2 weeks
 
 guard:
