@@ -1,3 +1,9 @@
+# The tests run on GitHub. TESTS_ON says whether they run here too. With github, a push to a branch runs
+# nothing, and github-tests checks that a tagged commit passed the full suite on GitHub. With gitlab, the
+# fast tests run on each push and the full suite on each tag. When GitHub Actions is down, add a CI/CD
+# variable TESTS_ON with the value gitlab to the project or the group, and delete it afterwards. It applies
+# to pipelines started after the change: for a tag already pushed, use New pipeline on the tag.
+
 stages:
   - check
   - test
@@ -18,6 +24,7 @@ variables:
   GOMODCACHE: $CI_PROJECT_DIR/.gomodcache
   GOTOOLCHAIN: local
   GOFLAGS: ""
+  TESTS_ON: github
   OTHERLODE_CANARY_GIN:
     value: ""
     description: "Canary only: the gin release to test instead of the newest, such as v1.12.0"
@@ -44,6 +51,8 @@ variables:
 
 .on-push:
   rules:
+    - if: $TESTS_ON != "gitlab"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
 
@@ -53,42 +62,24 @@ variables:
 .light-image:
   image: golang:1.26.12-bookworm
 
-# The ./cmd/otherlode-go tests here build one fixture at most.
 check:
   extends: [.go-versions, .go-image, .on-push]
   stage: check
   timeout: 40m
   script:
-    - |
-      bash -euo pipefail <<'BASH'
-      unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
-      if [ -n "$unformatted" ]; then
-        echo "gofmt needed on:"; echo "$unformatted"; exit 1
-      fi
-      go vet ./...
-      go build ./...
-      sh scripts/ci-download-modules.sh
-      go test -short -count=1 -timeout 15m -skip '^TestParseCorpusAgainstGoCommand$' $(go list ./... | grep -v '/cmd/otherlode-go$')
-      go test -short -count=1 -timeout 15m ./cmd/otherlode-go \
-        -run '^Test(Parse|Refuses|ResponseFile|AMainIsTheTestMainByItsGeneratedFile|TestBinary|DemoEndToEnd|RuntimeTurnsOff|Version)'
-      cd demo
-      go vet ./...
-      go test -count=1 ./...
-      BASH
+    - scripts/ci-test.sh check
 
 wiretest:
   extends: [.go-versions, .go-image, .on-push]
   stage: check
   timeout: 40m
   script:
-    - cd wiretest
-    - go vet ./...
-    - go test -count=1 -timeout 30m ./...
+    - scripts/ci-test.sh wiretest
 
 .on-push-or-schedule:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
+    - if: $TESTS_ON == "gitlab" && $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $TESTS_ON == "gitlab" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
 
 shared-files:
@@ -150,36 +141,19 @@ commit-messages:
       - GO: ["1.26.12", "1.27.5"]
         SHARD: [gin, echo4, echo5, chi, mux-grpc, packages, wiretest, rest]
   script:
-    - |
-      bash -euo pipefail <<'BASH'
-      sh scripts/ci-download-modules.sh
-      families='Gin|Echo4|Echo5|Chi|Mux|Grpc'
-      case "$SHARD" in
-        gin) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestGin' ;;
-        echo4) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestEcho4' ;;
-        echo5) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestEcho5' ;;
-        chi) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^TestChi' ;;
-        mux-grpc) go test -count=1 -timeout 110m ./cmd/otherlode-go -run '^Test(Mux|Grpc)' ;;
-        packages)
-          go test -count=1 -timeout 110m $(go list ./... | grep -v '/cmd/otherlode-go$')
-          cd demo
-          go test -count=1 ./...
-          ;;
-        wiretest)
-          cd wiretest
-          go test -count=1 -timeout 110m ./...
-          ;;
-        rest) go test -count=1 -timeout 110m ./cmd/otherlode-go -skip "^Test($families)" ;;
-        *) echo "unknown shard $SHARD"; exit 1 ;;
-      esac
-      BASH
+    - scripts/ci-test.sh full "$SHARD"
 
 full-manual:
   extends: [.full-suite]
   rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $TESTS_ON == "gitlab" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
       allow_failure: true
+
+.on-tag:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - if: $CI_PIPELINE_SOURCE == "web" && $TESTS_ON == "gitlab" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 full:
   extends: [.full-suite]
@@ -187,8 +161,44 @@ full:
     - job: guard
       optional: true
   rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - if: $TESTS_ON != "gitlab"
+      when: never
+    - !reference [.on-tag, rules]
+    - if: $CI_COMMIT_TAG =~ /^rehearsal-/ && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web")
+
+github-tests:
+  extends: [.light-image]
+  stage: test
+  timeout: 10m
+  needs:
+    - job: guard
+      optional: true
+  rules:
+    - if: $TESTS_ON == "gitlab"
+      when: never
+    - !reference [.on-tag, rules]
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^rehearsal-/
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends jq >/dev/null
+    - |
+      bash -euo pipefail <<'BASH'
+      jobs=()
+      for go in 1.26.12 1.27.5; do
+        for shard in gin echo4 echo5 chi mux-grpc packages wiretest rest; do
+          jobs+=("full ($go, $shard)")
+        done
+      done
+      rc=0
+      scripts/github-tests.sh otherlodehq/otherlode-go full-tests.yml "$CI_COMMIT_SHA" "${jobs[@]}" || rc=$?
+      case "$rc" in
+        0) ;;
+        2) echo "Retry this job when that run has finished." ;;
+        3) echo "Retry this job. If GitHub limits its requests, set GITHUB_TOKEN to a token with no permissions." ;;
+        *) echo "Push the commit to a release/ branch on GitHub and retry this job when its full-tests run passes." ;;
+      esac
+      [ "$rc" = 0 ] || echo "To run the tests here instead, set TESTS_ON to gitlab and start a new pipeline on $CI_COMMIT_TAG."
+      exit "$rc"
+      BASH
 
 canary:
   extends: [.go-versions, .go-image]
@@ -249,7 +259,7 @@ guard:
   stage: check
   timeout: 5m
   rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - !reference [.on-tag, rules]
   variables:
     GIT_DEPTH: "0"
   script:
@@ -274,12 +284,15 @@ docs:
   stage: release
   timeout: 15m
   needs:
-    - full
+    - job: github-tests
+      optional: true
+    - job: full
+      optional: true
   resource_group: docs-sync
   allow_failure:
     exit_codes: 77
   rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+    - !reference [.on-tag, rules]
   variables:
     GIT_TERMINAL_PROMPT: "0"
   script:

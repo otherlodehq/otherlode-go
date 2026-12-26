@@ -97,7 +97,7 @@ func otherlodeStreamCall(cc *ClientConn, method string) error {
 		return err
 	}
 	in, out := []byte("x"), []byte(nil)
-	if err := st.SendMsg(&in); err != nil {
+	if err := st.SendMsg(&in); err != nil && err != io.EOF {
 		return err
 	}
 	st.CloseSend()
