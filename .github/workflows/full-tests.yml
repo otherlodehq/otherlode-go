@@ -1,0 +1,39 @@
+name: Full tests
+
+on:
+  push:
+    branches: ['release/**']
+  pull_request:
+    paths: [.github/workflows/full-tests.yml, scripts/ci-test.sh, scripts/ci-download-modules.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: full-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  full:
+    # The github-tests job in .gitlab-ci.yml looks for these names.
+    name: full (${{ matrix.go }}, ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.12', '1.27.5']
+        shard: [gin, echo4, echo5, chi, mux-grpc, packages, wiretest, rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - run: scripts/ci-test.sh full ${{ matrix.shard }}

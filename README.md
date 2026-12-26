@@ -32,8 +32,8 @@ go test ./...
 
 `wiretest` and `demo` are modules of their own, so `go test ./...` leaves
 them out. The full suite builds and runs many small apps with the tool,
-and takes about 100 minutes for each Go release. The fast set that runs
-on every push is in `.gitlab-ci.yml`.
+and takes about 100 minutes for each Go release. `scripts/ci-test.sh check`
+runs the fast set that CI runs on every pull request.
 
 ## Licence
 
