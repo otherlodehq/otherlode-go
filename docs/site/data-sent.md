@@ -61,7 +61,7 @@ The agent makes two kinds of request, both `POST`:
 
 The body is an uncompressed protobuf message, with the content type `application/x-protobuf`. If you set `OTHERLODE_AUTH_TOKEN`, it goes in the `Authorization` header as `Bearer <token>`. The `User-Agent` is Go's default. Requests go through the proxy that `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` name, and time out after 10 seconds.
 
-The receiver has to answer `202`. The agent ignores the rest of the answer, except for an `Otherlode-Notice` header, which it [prints](troubleshooting#nothing-reaches-otherlode-or-the-collector).
+The receiver has to answer `202`. The agent ignores the rest of the answer, except for an `Otherlode-Notice` header, which it [prints](troubleshooting#otherlode-stores-a-report-but-does-not-track-it) at most once an hour.
 
 The first report goes at a random moment within one [interval](configuration#otherlode_flush_interval_seconds), and the last one [when the process ends](exit). Counts for a function go only after its description has been confirmed.
 

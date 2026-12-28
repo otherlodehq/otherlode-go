@@ -9,6 +9,10 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+### Changed
+
+- **A service or environment that Otherlode doesn't track says so.** The agent prints what is not tracked, why, and a link to the page that says how to free a place, at most once an hour. It printed only a code, on every send.
+
 ## [0.1.1] - 2026-12-28
 
 ### Fixed

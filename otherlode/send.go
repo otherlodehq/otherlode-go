@@ -36,6 +36,7 @@ type httpSender struct {
 	maxRetryAfter  time.Duration
 	sleep          func(time.Duration)
 	warn           func(string)
+	notices        *notices
 	ctx            context.Context
 	stop           context.CancelFunc
 }
@@ -63,6 +64,7 @@ func newHTTPSender(base, token string, warn func(string)) *httpSender {
 		maxBackoff:     30 * time.Second,
 		maxRetryAfter:  2 * time.Second,
 		warn:           warn,
+		notices:        newNotices(),
 	}
 	s.sleep = func(d time.Duration) {
 		t := time.NewTimer(d)
@@ -136,9 +138,7 @@ func (s *httpSender) attempt(uri string, body []byte) (int, time.Duration, error
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusAccepted {
-		for _, n := range resp.Header.Values("Otherlode-Notice") {
-			s.warn("notice from the receiver: " + printable(n))
-		}
+		s.notices.report(resp.Header.Values("Otherlode-Notice"), s.warn)
 	}
 	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), nil
 }
