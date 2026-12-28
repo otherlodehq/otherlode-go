@@ -60,6 +60,17 @@ The first build takes longer, because every package is rebuilt. So does the next
 
 If the build fails, look up the message in [Troubleshooting](troubleshooting#the-build-fails).
 
+### Build for another platform
+
+`go tool` builds `otherlode-go` for the platform in `GOOS` and `GOARCH`, so with those set to another platform it can't run here, and fails with `exec format error`. Build the tool for this machine first, without them, then run it with them set:
+
+```bash
+go build -o otherlode-go go.otherlode.dev/go/cmd/otherlode-go
+GOOS=linux GOARCH=arm64 OTHERLODE_INCLUDE_PACKAGES=example.com/shop ./otherlode-go build -o shop .
+```
+
+In a Dockerfile that builds for several platforms, do the same: set `GOOS` and `GOARCH` on the second command only.
+
 ## Point the agent at Otherlode or a collector
 
 The binary reads the rest of its settings when it starts, so one build serves every environment:

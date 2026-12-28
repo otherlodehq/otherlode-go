@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 )
 
 func main() {
@@ -46,10 +47,24 @@ func fatalf(format string, a ...any) int {
 
 func toolVersion() string {
 	bi, ok := debug.ReadBuildInfo()
-	if !ok || bi.Main.Sum == "" {
+	if !ok {
 		return ""
 	}
-	return bi.Main.Version
+	return versionOf(bi)
+}
+
+func versionOf(bi *debug.BuildInfo) string {
+	m := bi.Main
+	if m.Replace != nil {
+		m = *m.Replace
+	}
+	// A build from a vendor directory has a version and no sum, as a
+	// checkout with VCS stamps does.
+	stamped := slices.ContainsFunc(bi.Settings, func(s debug.BuildSetting) bool { return s.Key == "vcs" })
+	if m.Version == "(devel)" || m.Sum == "" && stamped {
+		return ""
+	}
+	return m.Version
 }
 
 func shownVersion(v string) string {
