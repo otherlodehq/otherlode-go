@@ -16,7 +16,7 @@ check() {
   go vet ./...
   go build ./...
   sh scripts/ci-download-modules.sh
-  go test -short -count=1 -timeout 15m -skip '^TestParseCorpusAgainstGoCommand$' $(go list ./... | grep -v '/cmd/otherlode-go$')
+  go test -short -count=1 -timeout 15m $(go list ./... | grep -v '/cmd/otherlode-go$')
   # These ./cmd/otherlode-go tests build one fixture at most.
   go test -short -count=1 -timeout 15m ./cmd/otherlode-go \
     -run '^Test(Parse|Refuses|ResponseFile|AMainIsTheTestMainByItsGeneratedFile|TestBinary|DemoEndToEnd|RuntimeTurnsOff|Version)'

@@ -51,10 +51,6 @@ func callerClasses(callers []probeKey) []string {
 	return out
 }
 
-func isTestClass(class string) bool {
-	return strings.HasSuffix(class, "_test.go") || strings.HasPrefix(class, tcShop+"_test/")
-}
-
 func TestTestFilesSendEdgesFromTheirEntryProbes(t *testing.T) {
 	got := tcRun(t, fixture(t, "tcallers"), tcRules)
 	hits, locs, complete := hitsAfterFirstComplete(got)
