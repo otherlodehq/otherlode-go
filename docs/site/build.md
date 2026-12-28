@@ -52,13 +52,26 @@ Name the packages you want counted, and build:
 OTHERLODE_INCLUDE_PACKAGES=example.com/shop go tool otherlode-go build -o shop .
 ```
 
-`OTHERLODE_INCLUDE_PACKAGES` is a comma-separated list of import paths, and each covers the packages below it. Name your own code, usually your module path. [Configuration](configuration#build-time-settings) has the exact rules, and how to exclude a package.
+`OTHERLODE_INCLUDE_PACKAGES` is a comma-separated list of import paths, and each covers the packages below it. Leave out `/...`. The build [warns](troubleshooting#warnings-the-build-prints) about a path that matches no package. Name your own code, usually your module path. [Configuration](configuration#build-time-settings) has the exact rules, and how to exclude a package.
 
 Everything after `build` goes to `go build`, so your usual flags work. The exception is `-toolexec`, which `otherlode-go` uses itself. That also means you can't combine it with [otelc or Orchestrion](compatibility#otelc-and-orchestrion).
 
 The first build takes longer, because every package is rebuilt. So does the next build after you change the include rules.
 
 If the build fails, look up the message in [Troubleshooting](troubleshooting#the-build-fails).
+
+### Build more than one command
+
+Each command that `otherlode-go build` builds needs the import, so `build ./...` fails for one without it. Every command also reports as a service of its own.
+
+To build a command without the agent, leave its package out:
+
+```bash
+OTHERLODE_INCLUDE_PACKAGES=example.com/shop OTHERLODE_EXCLUDE_PACKAGES=example.com/shop/cmd/reindex \
+go tool otherlode-go build -o bin/ ./...
+```
+
+The build then warns that the command reports nothing.
 
 ### Build for another platform
 

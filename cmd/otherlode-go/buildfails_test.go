@@ -85,6 +85,16 @@ func TestTheBuildSaysWhyItFails(t *testing.T) {
 			[]string{"."},
 			"the include rules (example.com/basic,fmt) match the standard library package fmt, which is never woven; name only your own packages",
 		},
+		".go files that do not import the runtime": {
+			func(t *testing.T, dir string) []string {
+				if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return []string{rule}
+			},
+			[]string{"main.go"},
+			"otherlode-go builds packages, not lists of .go files; name the main package by its import path or directory",
+		},
 		".go files in place of a package": {
 			func(*testing.T, string) []string { return []string{rule} },
 			[]string{"main.go"},

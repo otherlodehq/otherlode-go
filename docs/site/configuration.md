@@ -24,7 +24,7 @@ If you set one of the first two to something else when the binary runs, the agen
 
 ### OTHERLODE_INCLUDE_PACKAGES
 
-The packages whose functions and branches the agent counts. A path covers its package, that package's tests and every package below it, so `example.com/shop` covers `example.com/shop/orders` but not `example.com/shopping`.
+The packages whose functions and branches the agent counts. A path covers its package, that package's tests and every package below it, so `example.com/shop` covers `example.com/shop/orders` but not `example.com/shopping`. Patterns such as `example.com/shop/...` match nothing.
 
 Name only your own code. A path that covers a package of the standard library fails the build. If the rules match nothing in the binary, the build succeeds and the agent is off when it runs. Endpoints and dependencies don't need to be included.
 

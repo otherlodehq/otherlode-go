@@ -101,6 +101,31 @@ func TestSendRefusesOther4xxAtOnce(t *testing.T) {
 	}
 }
 
+func TestARefusalSaysWhy(t *testing.T) {
+	for name, c := range map[string]struct{ contentType, body, want string }{
+		"JSON":           {"application/json", `{"error":"this route needs an ingest key"}` + "\n", ": this route needs an ingest key"},
+		"plain text":     {"text/plain; charset=utf-8", "unauthorized\nmore", ": unauthorized"},
+		"no body":        {"", "", ""},
+		"a page":         {"text/html", "<html>no</html>", ""},
+		"other JSON":     {"application/json", `{"error":{"code":3}}`, ""},
+		"control bytes":  {"application/json", `{"error":"a\u001b[31mb"}`, ": a?[31mb"},
+		"a long message": {"text/plain", strings.Repeat("x", 5000), ": " + strings.Repeat("x", 200)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				w.WriteHeader(403)
+				io.WriteString(w, c.body)
+			}))
+			defer srv.Close()
+			err := newHTTPSender(srv.URL, "", func(string) {}).send(deltaPath, nil)
+			if want := "unexpected status 403 from " + srv.URL + deltaPath + c.want; err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %s", err, want)
+			}
+		})
+	}
+}
+
 func TestSendOther2xxIsNotStoredAndNotRefused(t *testing.T) {
 	rec := &recorder{statuses: []int{200}}
 	srv := httptest.NewServer(rec)

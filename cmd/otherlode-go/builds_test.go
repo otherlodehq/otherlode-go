@@ -376,3 +376,60 @@ func TestBuildKeepsAQuotedGOFLAGSFieldWhole(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 }
+
+func addReindex(t *testing.T, dir string) {
+	t.Helper()
+	cmd := filepath.Join(dir, "cmd", "reindex")
+	if err := os.MkdirAll(cmd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package main\n\nimport \"example.com/basic/shop\"\n\nvar _ = shop.Total\n\nfunc main() {}\n"
+	if err := os.WriteFile(filepath.Join(cmd, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASecondMainWithoutTheRuntime(t *testing.T) {
+	const rule = "OTHERLODE_INCLUDE_PACKAGES=example.com/basic"
+	dir := fixture(t, "basic")
+	addReindex(t, dir)
+	if out := buildWith(t, dir, []string{rule}, "test", "-count=1", "./..."); !strings.Contains(out, "ok  \texample.com/basic/shop") {
+		t.Fatalf("test output:\n%s", out)
+	}
+	bins := filepath.Join(dir, "bins") + string(filepath.Separator)
+	out, err := runIn(dir, goEnv(rule), toolBin, "build", "-o", bins, "./...")
+	if want := "main package example.com/basic/cmd/reindex must import the runtime"; err == nil || !strings.Contains(out, want) {
+		t.Fatalf("err %v, want %q\n%s", err, want, out)
+	}
+	out = buildWith(t, dir, []string{rule, "OTHERLODE_EXCLUDE_PACKAGES=example.com/basic/cmd"}, "build", "-o", bins, "./...")
+	if want := "otherlode-go: warning: example.com/basic/cmd/reindex is excluded and does not import " + noRuntimeWarning; strings.Count(out, want) != 1 {
+		t.Fatalf("want %q\n%s", want, out)
+	}
+}
+
+func TestAnIncludeRuleThatMatchesNoPackageWarns(t *testing.T) {
+	dir := fixture(t, "basic")
+	const start = "otherlode-go: warning: OTHERLODE_INCLUDE_PACKAGES names '"
+	for rules, want := range map[string]string{
+		"example.com/basic,example.com/biling":    "example.com/biling', which matches no package in this build, so it counts nothing\n",
+		"example.com/basic/...":                   "example.com/basic/...', which matches no package in this build, so it counts nothing; leave out the dots, since a path covers every package below it\n",
+		"example.com/basic;example.com/other":     "example.com/basic;example.com/other', which matches no package in this build, so it counts nothing; separate the paths with commas\n",
+		"example.com/basic\nexample.com/other":    "example.com/basic example.com/other', which matches no package in this build, so it counts nothing; separate the paths with commas\n",
+		"example.com/basic,./shop":                "./shop', which matches no package in this build, so it counts nothing; use the import path in place of a directory\n",
+		"example.com/basic":                       "",
+		"example.com/basic,example.com/basic/lib": "",
+	} {
+		t.Run(rules, func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Join(dir, "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "lib", "lib.go"), []byte("package lib\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out := buildWith(t, dir, []string{"OTHERLODE_INCLUDE_PACKAGES=" + rules}, "build", "-o", "app", ".")
+			if want == "" && strings.Contains(out, start) || want != "" && strings.Count(out, start+want) != 1 {
+				t.Fatalf("want %q\n%s", want, out)
+			}
+		})
+	}
+}

@@ -9,8 +9,14 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+### Added
+
+- **A warning for an include path that matches no package.** The build names the path, so a typo in one of several no longer goes unseen.
+
 ### Changed
 
+- **`otherlode-go test ./...` passes with a command that doesn't import the runtime.** It failed on every such command. `otherlode-go build` still refuses one, unless you exclude its package.
+- **A refused report says why.** The warning ends with the receiver's reason, such as `this route needs an ingest key`.
 - **A service or environment that Otherlode doesn't track says so.** The agent prints what is not tracked, why, and a link to the page that says how to free a place, at most once an hour. It printed only a code, on every send.
 
 ## [0.1.1] - 2026-12-28

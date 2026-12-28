@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -54,15 +56,37 @@ func (r rules) match(path string) bool {
 			break
 		}
 	}
-	if !in {
-		return false
-	}
-	for _, p := range r.exclude {
-		if under(path, p) {
-			return false
+	return in && !r.excludes(path)
+}
+
+func (r rules) excludes(path string) bool {
+	return slices.ContainsFunc(r.exclude, func(p string) bool { return under(path, p) })
+}
+
+func warnUnmatched(toolPath string, r rules, pkgs []listed) {
+	for _, rule := range r.include {
+		if slices.ContainsFunc(pkgs, func(p listed) bool { return under(p.path, rule) }) {
+			continue
 		}
+		hint := ""
+		switch {
+		case strings.ContainsAny(rule, "; \t\n"):
+			hint = "; separate the paths with commas"
+		case strings.Contains(rule, "..."):
+			hint = "; leave out the dots, since a path covers every package below it"
+		case strings.HasPrefix(rule, ".") || strings.HasPrefix(rule, "/"):
+			hint = "; use the import path in place of a directory"
+		default:
+			cmd, err := listCommand(toolPath, append([]string{"list"}, listFlagArgs()...), rule+"/...")
+			if err != nil {
+				continue
+			}
+			if out, err := cmd.Output(); err != nil || len(out) > 0 {
+				continue
+			}
+		}
+		fmt.Fprintf(os.Stderr, "otherlode-go: warning: %s names '%s', which matches no package in this build, so it counts nothing%s\n", includeEnv, strings.Join(strings.Fields(rule), " "), hint)
 	}
-	return true
 }
 
 func externalTest(full string) (string, bool) {
