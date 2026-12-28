@@ -32,7 +32,7 @@ otherlode-go: main package example.com/app must import the runtime: add import _
 **The tool and the runtime are different releases.** Run the tool as a [tool dependency](build#install-the-build-tool), or install the version that your `go.mod` requires.
 
 ```text
-otherlode-go: otherlode-go is v0.1.1 but example.com/shop requires go.otherlode.dev/go v0.1.0; run the tool as a tool dependency of the application (go tool otherlode-go), or align the two versions
+otherlode-go: otherlode-go is v0.1.0 but example.com/shop requires go.otherlode.dev/go v0.1.1; run the tool as a tool dependency of the application (go tool otherlode-go), or align the two versions
 ```
 
 **The tool was built for another platform.** `GOOS` or `GOARCH` is set, so `go tool` built `otherlode-go` for that platform and can't run it here. [Build the tool first](build#build-for-another-platform), without them.
