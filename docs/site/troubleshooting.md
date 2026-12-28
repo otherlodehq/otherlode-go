@@ -185,11 +185,16 @@ otherlode: warning: manifest export failed, will retry next flush: unexpected st
 otherlode: warning: delta export failed, will retry next flush: https://collector.example.com/v1/otherlode/deltas answered 200, not 202, so the payload counts as not stored
 ```
 
-**The receiver has something to tell you.** It stored the report, and the text is its own.
+### Otherlode stores a report but does not track it
 
 ```text
-otherlode: warning: notice from the receiver: <notice>
+otherlode: warning: Otherlode stores this service's payloads but does not track the service, because your plan tracks no more services. See https://otherlode.dev/docs/server/scope#your-plan-tracks-a-fixed-number-of-services
+otherlode: warning: Otherlode stores this environment's payloads but does not track the environment, because the service already has as many environments as Otherlode tracks. See https://otherlode.dev/docs/server/scope#a-service-watches-at-most-10-environments
 ```
+
+The data arrives, but no finding uses it. [Scope and environments](/docs/server/scope) says how to free a place. The agent prints each line at most once an hour. If you send through a collector, the collector logs them instead.
+
+`otherlode: warning: notice from the receiver: <name>` is a message meant for a newer agent.
 
 ### The agent prints nothing and no data arrives
 

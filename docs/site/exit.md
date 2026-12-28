@@ -30,27 +30,35 @@ Handle the signal and return from `main`:
 
 ```go
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	srv := &http.Server{Addr: ":8080"}
-	go srv.ListenAndServe()
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
 
-	<-ctx.Done()
+	select {
+	case err := <-failed:
+		log.Fatal(err)
+	case <-ctx.Done():
+	}
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
 }
 ```
 
+`os.Interrupt` is Ctrl-C, so you get the report on your own machine too. If the server can't start, for example because its port is taken, `log.Fatal` ends the process, so you notice. An app that stayed up without serving would keep reporting every handler as never hit.
+
 The report goes after your shutdown code, so it includes what that ran. The agent never handles a signal itself, so it doesn't change how your app reacts to one.
 
-To check it, start the app, run `kill -TERM <pid>`, and see that it exits with status 0.
+To check it, start the app, run `kill -TERM <pid>` or press Ctrl-C, and see that it exits with status 0.
 
 Two things can still kill the process before the report has gone:
 
 - **The grace period of your orchestrator.** Your shutdown code and up to 5 seconds for the report have to fit in it.
-- **A second SIGTERM.** Once `stop()` has run, the next SIGTERM kills the process, unless something else in it still handles the signal.
+- **A second signal.** Once `stop()` has run, the next SIGTERM or Ctrl-C kills the process, unless something else in it still handles the signal.
 
 ## How long the exit waits
 

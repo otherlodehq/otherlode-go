@@ -2,9 +2,11 @@ package otherlode
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +133,61 @@ func TestSendLogsNotices(t *testing.T) {
 	}
 	if len(*warned) != 1 || !strings.Contains((*warned)[0], "plan-limit?") {
 		t.Fatalf("warned %q", *warned)
+	}
+}
+
+func TestKnownNoticesSayWhatIsNotTrackedAndWhere(t *testing.T) {
+	rec := &recorder{headers: []http.Header{{"Otherlode-Notice": {"service-over-cap, environment-not-tracked"}}}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s, _, warned := testSender(srv.URL)
+	if err := s.send("/p", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Otherlode stores this service's payloads but does not track the service, because your plan tracks no more services. See https://otherlode.dev/docs/server/scope#your-plan-tracks-a-fixed-number-of-services",
+		"Otherlode stores this environment's payloads but does not track the environment, because the service already has as many environments as Otherlode tracks. See https://otherlode.dev/docs/server/scope#a-service-watches-at-most-10-environments",
+	}
+	if !slices.Equal(*warned, want) {
+		t.Fatalf("warned %q", *warned)
+	}
+}
+
+func TestANoticeIsLoggedAtMostOnceAnHour(t *testing.T) {
+	over := http.Header{"Otherlode-Notice": {"service-over-cap"}}
+	other := http.Header{"Otherlode-Notice": {"something-new"}}
+	rec := &recorder{headers: []http.Header{over, over, other, over, over}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s, _, warned := testSender(srv.URL)
+	now := time.Unix(0, 0)
+	s.notices.now = func() time.Time { return now }
+	for i, step := range []struct {
+		after time.Duration
+		want  int
+	}{{0, 1}, {time.Minute, 1}, {0, 2}, {58 * time.Minute, 2}, {time.Minute, 3}} {
+		now = now.Add(step.after)
+		if err := s.send("/p", nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(*warned) != step.want {
+			t.Fatalf("send %d: warned %q, want %d", i, *warned, step.want)
+		}
+	}
+}
+
+func TestNoticesRememberALimitedNumberOfValues(t *testing.T) {
+	n := newNotices()
+	logged := 0
+	for i := range 1000 {
+		n.report([]string{fmt.Sprintf("n-%d", i)}, func(string) { logged++ })
+	}
+	if logged != maxNotices+1 || len(n.last) != maxNotices+1 {
+		t.Fatalf("logged %d, remembered %d", logged, len(n.last))
+	}
+	n.report([]string{"service-over-cap"}, func(string) { logged++ })
+	if logged != maxNotices+2 {
+		t.Fatal("a known notice was dropped")
 	}
 }
 
