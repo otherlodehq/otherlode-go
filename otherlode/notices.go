@@ -28,7 +28,7 @@ func newNotices() *notices {
 func (n *notices) report(headers []string, warn func(string)) {
 	for _, h := range headers {
 		for _, v := range strings.Split(h, ",") {
-			v = printable(strings.TrimSpace(v))
+			v = n.shown(printable(strings.TrimSpace(v)))
 			if v == "" || !n.due(v) {
 				continue
 			}
@@ -41,13 +41,21 @@ func (n *notices) report(headers []string, warn func(string)) {
 	}
 }
 
+func (n *notices) shown(v string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, known := noticeText[v]
+	_, seen := n.last[v]
+	if v == "" || known || seen || len(n.last) < maxNotices {
+		return v
+	}
+	return "unknown"
+}
+
 func (n *notices) due(v string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	last, seen := n.last[v]
-	if _, known := noticeText[v]; !seen && !known && len(n.last) >= maxNotices {
-		return false
-	}
 	now := n.now()
 	if seen && now.Sub(last) < time.Hour {
 		return false

@@ -49,7 +49,7 @@ func main() {
 }
 ```
 
-`os.Interrupt` is Ctrl-C, so you get the report on your own machine too. If the server can't start, for example because its port is taken, `log.Fatal` ends the process. An app that stayed up without serving would report every handler as never hit.
+`os.Interrupt` is Ctrl-C, so you get the report on your own machine too. If the server can't start, for example because its port is taken, `log.Fatal` ends the process, so you notice. An app that stayed up without serving would keep reporting every handler as never hit.
 
 The report goes after your shutdown code, so it includes what that ran. The agent never handles a signal itself, so it doesn't change how your app reacts to one.
 

@@ -182,11 +182,11 @@ func TestNoticesRememberALimitedNumberOfValues(t *testing.T) {
 	for i := range 1000 {
 		n.report([]string{fmt.Sprintf("n-%d", i)}, func(string) { logged++ })
 	}
-	if logged != maxNotices || len(n.last) != maxNotices {
+	if logged != maxNotices+1 || len(n.last) != maxNotices+1 {
 		t.Fatalf("logged %d, remembered %d", logged, len(n.last))
 	}
 	n.report([]string{"service-over-cap"}, func(string) { logged++ })
-	if logged != maxNotices+1 {
+	if logged != maxNotices+2 {
 		t.Fatal("a known notice was dropped")
 	}
 }
