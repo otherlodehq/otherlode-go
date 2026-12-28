@@ -9,6 +9,8 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
 ### Fixed
 
 - **Apps that vendor their dependencies build.** `go tool otherlode-go` built from a `vendor/` directory reported itself as a development build and refused every app.
@@ -25,5 +27,6 @@ ends the section that the pipeline reads.
 - **Test runs and the testkit.** A test binary reports as a test run, and `otherlodetest` lets a test read what the agent counted.
 - **A final report at exit.** When `main` returns or the app calls `os.Exit`, the agent sends what it has not sent yet, for at most 5 seconds.
 
-[Unreleased]: https://gitlab.com/otherlodehq/otherlode-go/-/compare/v0.1.0...master
+[Unreleased]: https://gitlab.com/otherlodehq/otherlode-go/-/compare/v0.1.1...master
+[0.1.1]: https://gitlab.com/otherlodehq/otherlode-go/-/tags/v0.1.1
 [0.1.0]: https://gitlab.com/otherlodehq/otherlode-go/-/tags/v0.1.0
