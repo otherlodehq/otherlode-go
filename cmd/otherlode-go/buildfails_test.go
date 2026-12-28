@@ -42,9 +42,9 @@ func releaseRuntime(t *testing.T, dir, version string) []string {
 		w.Write(body)
 	}
 	add("go.mod", gomod)
-	for _, root := range []string{"otherlode", "internal"} {
+	for _, root := range []string{"otherlode", "internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.Contains(path, "testdata") {
+			if err != nil || d.IsDir() || strings.HasSuffix(path, "_test.go") || strings.Contains(path, "testdata") {
 				return err
 			}
 			b, err := os.ReadFile(path)

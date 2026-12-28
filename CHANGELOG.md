@@ -9,6 +9,10 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Apps that vendor their dependencies build.** `go tool otherlode-go` built from a `vendor/` directory reported itself as a development build and refused every app.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added
