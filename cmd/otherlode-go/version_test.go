@@ -31,7 +31,7 @@ func TestTheVersionComesFromTheBuildInfo(t *testing.T) {
 		"from a checkout":                    {debug.Module{Version: "v0.1.1-0.20261228000000-abcdefabcdef+dirty"}, stamped, ""},
 		"from a checkout at a tag":           {debug.Module{Version: "v0.1.0"}, stamped, ""},
 		"from a checkout without VCS stamps": {debug.Module{Version: "(devel)"}, nil, ""},
-		"replaced by a directory":            {debug.Module{Version: "v0.1.0", Replace: &debug.Module{Path: "../otherlode-go"}}, nil, ""},
+		"replaced by a directory":            {debug.Module{Version: "v0.1.0", Replace: &debug.Module{Path: "../otherlode-go", Version: "(devel)"}}, nil, ""},
 		"replaced by a release":              {debug.Module{Version: "v0.1.0", Replace: &debug.Module{Path: "example.com/fork", Version: "v0.2.0", Sum: "h1:x="}}, nil, "v0.2.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -63,4 +63,17 @@ func TestAnApplicationThatVendorsTheToolBuilds(t *testing.T) {
 		t.Errorf("version printed %q, want %q", got, want)
 	}
 	run(vendored, "go", "tool", "otherlode-go", "build", "-o", "app", ".")
+}
+
+func TestAnApplicationThatReplacesTheToolWithADirectoryBuilds(t *testing.T) {
+	dir := fixture(t, "basic")
+	env := goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/basic", "GOFLAGS=-mod=mod")
+	for _, args := range [][]string{
+		{"mod", "edit", "-tool=" + modulePath + "/cmd/otherlode-go"},
+		{"tool", "otherlode-go", "build", "-o", "app", "."},
+	} {
+		if out, err := runIn(dir, env, "go", args...); err != nil {
+			t.Fatalf("go %v: %v\n%s", args, err, out)
+		}
+	}
 }

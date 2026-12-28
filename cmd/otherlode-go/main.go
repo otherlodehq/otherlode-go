@@ -54,16 +54,17 @@ func toolVersion() string {
 }
 
 func versionOf(bi *debug.BuildInfo) string {
-	if r := bi.Main.Replace; r != nil {
-		return r.Version
+	m := bi.Main
+	if m.Replace != nil {
+		m = *m.Replace
 	}
 	// A build from a vendor directory has a version and no sum, as a
 	// checkout with VCS stamps does.
 	stamped := slices.ContainsFunc(bi.Settings, func(s debug.BuildSetting) bool { return s.Key == "vcs" })
-	if bi.Main.Version == "(devel)" || bi.Main.Sum == "" && stamped {
+	if m.Version == "(devel)" || m.Sum == "" && stamped {
 		return ""
 	}
-	return bi.Main.Version
+	return m.Version
 }
 
 func shownVersion(v string) string {
