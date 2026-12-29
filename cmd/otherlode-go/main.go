@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 )
 
 var goCommands = []string{
@@ -39,7 +40,7 @@ func main() {
 	if args[0] == wrappedArg && len(args) > 1 {
 		wrapped, args = true, args[1:]
 	}
-	if !wrapped && (slices.Contains(goCommands, args[0]) || !slices.ContainsFunc(args, filepath.IsAbs)) {
+	if !wrapped && (strings.HasPrefix(args[0], "-") || slices.Contains(goCommands, args[0]) || !slices.ContainsFunc(args, filepath.IsAbs)) {
 		fmt.Fprintf(os.Stderr, "otherlode-go: %q is not a command of otherlode-go; to run your app, build it and start the binary\n", args[0])
 		usage()
 	}

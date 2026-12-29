@@ -153,7 +153,7 @@ Each of these lines starts with `otherlode: error:` and says `so the agent is of
 | `this binary was not built with otherlode-go, so nothing is counted` | Build with `otherlode-go build` in place of `go build`. |
 | `no package in this binary is inside the include rules it was built with (example.com/nothing)` | Fix `OTHERLODE_INCLUDE_PACKAGES` and rebuild. |
 | `this binary was built by an otherlode-go whose table format is <n>, not <m>` | Rebuild with the tool and the module at one version. |
-| `OTHERLODE_EXPORT_URL must be an absolute http or https URL` | Set a URL such as `https://ingest.otherlode.dev`. |
+| `OTHERLODE_EXPORT_URL must be an absolute http or https URL` | Set a URL such as `https://ingest.otherlode.dev`. Look for quotes in the value: `docker run --env-file` keeps the ones in the file. |
 | `OTHERLODE_EXPORT_URL must not hold an @ after the scheme, as a user name or password does; set the token with OTHERLODE_AUTH_TOKEN, and write an @ in a path as %40` | Move the credential to `OTHERLODE_AUTH_TOKEN`. |
 | `OTHERLODE_EXPORT_URL's host 'my_host' has an underscore, which a URL host name cannot contain; use a host name or alias without one, or an IP address` | Use another name for the host. |
 | `OTHERLODE_EXPORT_URL must not have a query string`, `OTHERLODE_EXPORT_URL must not have a fragment` | Remove it. |
@@ -186,12 +186,19 @@ When a report can't be sent, the agent prints a warning, keeps counting and trie
 otherlode: warning: manifest export failed, will retry next flush: sending to http://localhost:1/v1/otherlode/manifest failed: Post "http://localhost:1/v1/otherlode/manifest": dial tcp 127.0.0.1:1: connect: connection refused
 ```
 
+**The certificate isn't trusted.** The line ends with `x509: certificate signed by unknown authority`. A `scratch` image has no CA certificates, so [copy them in](build#build-a-container-image). If a proxy signs connections with an authority of your own, name a PEM file that holds its certificate and the public ones you need in `SSL_CERT_FILE`. Go reads that variable on Linux, and on macOS and Windows you add the authority to the system's store.
+
+```text
+otherlode: warning: manifest export failed, will retry next flush: sending to https://ingest.otherlode.dev/v1/otherlode/manifest failed: Post "https://ingest.otherlode.dev/v1/otherlode/manifest": tls: failed to verify certificate: x509: certificate signed by unknown authority
+```
+
 **The receiver refused.** The line ends with the receiver's reason when it gives one:
 
 | Reason | What to do |
 |---|---|
-| `401` with `unauthorized` | The token is missing or wrong. Set `OTHERLODE_AUTH_TOKEN` to an ingest key, or to the collector's token if you send through a collector. |
+| `401` with `unauthorized` | The token is missing or wrong, or has quotes around it. Set `OTHERLODE_AUTH_TOKEN` to an ingest key, or to the collector's token if you send through a collector. |
 | `403` with `this route needs an ingest key` | The token is a read key. Create an [ingest key](/docs/server/api-keys). |
+| `403` with `this route needs a read key` | The URL is the address of the read API. Set `OTHERLODE_EXPORT_URL` to `https://ingest.otherlode.dev`, with no path. |
 | `403` with `redaction_required` | Your organisation accepts only redacted reports. Send through a [collector that redacts](/docs/server/require-redaction). |
 | `401` or `403` with no reason | If you send through a collector, Otherlode refused the collector and your token is right. Look for `sink refused` in the [collector's log](/docs/collector/troubleshooting). If that isn't there, a proxy in between answered. |
 

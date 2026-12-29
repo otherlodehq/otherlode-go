@@ -86,6 +86,25 @@ GOOS=linux GOARCH=arm64 OTHERLODE_INCLUDE_PACKAGES=example.com/shop ./otherlode-
 
 In a Dockerfile that builds for several platforms, do the same: set `GOOS` and `GOARCH` on the second command only.
 
+### Build a container image
+
+Build in one stage and copy the binary into the next. The agent sends over `https`, so the final image needs CA certificates. `scratch` has none, so copy them too:
+
+```dockerfile
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 OTHERLODE_INCLUDE_PACKAGES=example.com/shop \
+    go tool otherlode-go build -o /shop .
+
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /shop /shop
+ENTRYPOINT ["/shop"]
+```
+
+Pass the settings below when you run the container, and keep the token out of the image.
+
 ## Point the agent at Otherlode or a collector
 
 The binary reads the rest of its settings when it starts, so one build serves every environment. Read the key from the keyboard, which keeps it out of your shell's history. Paste it and press Enter:
@@ -130,4 +149,15 @@ Before you deploy, check how your service stops. An app that doesn't handle SIGT
 
 Start the app with `OTHERLODE_ENABLED=false`. The agent then counts, sends and prints nothing, and you don't have to rebuild.
 
-To take the agent out, remove the import and build with `go build`.
+To take the agent out:
+
+1. Remove the import from your `main` package, and from any test file that [reports test runs](test-runs#make-a-test-binary-report) or uses the [testkit](testkit).
+2. Remove the tool and the module from `go.mod`:
+
+   ```bash
+   go get -tool go.otherlode.dev/go/cmd/otherlode-go@none
+   go mod tidy
+   ```
+
+3. If your module has a `vendor` directory, run `go mod vendor`.
+4. Build with `go build`.
