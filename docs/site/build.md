@@ -73,7 +73,9 @@ OTHERLODE_INCLUDE_PACKAGES=example.com/shop OTHERLODE_EXCLUDE_PACKAGES=example.c
 go tool otherlode-go build -o bin/ ./...
 ```
 
-The build then warns that the command reports nothing.
+If the command imports the runtime, take that import out too. The build then warns that the command reports nothing.
+
+If the command you leave out shares packages with one that you count, its calls to them are never reported. A function that only that command calls then reads as never hit. Build every command that runs the shared code with the agent, or check for other callers before you delete such a function.
 
 ### Build for another platform
 
@@ -127,7 +129,7 @@ OTHERLODE_EXPORT_URL=https://ingest.otherlode.dev \
 - `OTHERLODE_EXPORT_URL` is where the agent sends to. To send through a [collector](/docs/collector/add), give its base URL, such as `http://collector:4319`. The collector has to be release 0.1.2 or later.
 - `OTHERLODE_AUTH_TOKEN` is your [ingest key](/docs/server/connect#create-an-ingest-key), or the token that your collector checks.
 
-To have Otherlode group the functions that only unused code calls, set `OTHERLODE_CALL_EDGES_RECORDED=true` as well. [Call edges](call-graph#marking-call-edges-as-recorded) says what the build needs for that. Without it, each such function is listed on its own.
+To have Otherlode group the functions that only unused code calls, set `OTHERLODE_CALL_EDGES_RECORDED=true` as well. [Call edges](call-graph#marking-call-edges-as-recorded) says what the build needs for that. Without it, each such function is listed on its own. Set it from the first start, since runs without it hold the grouping back until they expire.
 
 ## Confirm it is running
 

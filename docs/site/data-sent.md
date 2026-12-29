@@ -82,4 +82,4 @@ Within one report, the agent tries up to 5 times, waiting 200 ms and then twice 
 
 It then starts afresh at the next interval. The final report gets one try.
 
-If the process dies during an outage, or [ends without a final report](exit#exits-that-send-no-report), you lose the counts since the last report that arrived. What the receiver already has is safe.
+If the process dies during an outage, or [ends without a final report](exit#exits-that-send-no-report), you lose the counts since the last report that arrived. What the receiver already has is safe. A deploy during an outage does this to every instance it replaces. Code that ran only in that time can then read as never hit, or an endpoint as never called.
