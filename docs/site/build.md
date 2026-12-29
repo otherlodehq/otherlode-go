@@ -19,7 +19,7 @@ import _ "go.otherlode.dev/go/otherlode"
 Then add the module:
 
 ```bash
-go get go.otherlode.dev/go@v0.1.2
+go get go.otherlode.dev/go@v0.1.3
 go mod tidy
 ```
 
@@ -30,12 +30,12 @@ If the `go` line in your `go.mod` is lower than 1.26, `go get` raises it. The mo
 Add `otherlode-go` to your module as a tool:
 
 ```bash
-go get -tool go.otherlode.dev/go/cmd/otherlode-go@v0.1.2
+go get -tool go.otherlode.dev/go/cmd/otherlode-go@v0.1.3
 go tool otherlode-go version
 ```
 
 ```text
-otherlode-go v0.1.2
+otherlode-go v0.1.3
 ```
 
 If your module has a `vendor` directory, run `go mod vendor` now, so that it holds the runtime and the tool too.
@@ -43,7 +43,7 @@ If your module has a `vendor` directory, run `go mod vendor` now, so that it hol
 The tool and the runtime have to be the same release, or the build fails. As a tool dependency they always are. If you can't add one, for example in a shared CI image, install the version that your `go.mod` requires, and run it as `otherlode-go`:
 
 ```bash
-go install go.otherlode.dev/go/cmd/otherlode-go@v0.1.2
+go install go.otherlode.dev/go/cmd/otherlode-go@v0.1.3
 ```
 
 ## Build
