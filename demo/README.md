@@ -10,7 +10,7 @@ You need a collector on `localhost:4319` and its token. From the repository root
     cd demo && OTHERLODE_INCLUDE_PACKAGES=example.com/demo /tmp/otherlode-go build -o /tmp/demo-app .
     OTHERLODE_EXPORT_URL=http://localhost:4319 OTHERLODE_AUTH_TOKEN=<the collector's token> OTHERLODE_FLUSH_INTERVAL_SECONDS=1 /tmp/demo-app
 
-The demo waits for two flush intervals and three seconds before it exits, so this takes about five seconds. Then look for the service `demo` in Otherlode. A final report that fails prints nothing, so an empty terminal doesn't prove that the data arrived.
+The demo waits for two flush intervals and three seconds before it exits, so this takes about five seconds. Then look for the service `demo` in Otherlode. If no report was accepted, the demo prints a warning that starts with `otherlode:`.
 
 To add test callers, run the tests as a test run of the same service, from `demo`:
 

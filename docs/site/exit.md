@@ -12,7 +12,15 @@ If your service gets a SIGTERM on every deploy, [handle it](#get-a-report-on-sig
 
 The agent sends the final report when `main` returns, or when something calls `os.Exit`, as `log.Fatal` does. A [test binary](test-runs) sends one too.
 
-It holds the counts that changed since the last report, and the description of your code if that hasn't been sent yet. The agent sends it once, without retries, and prints nothing whether it arrives or not.
+It holds the counts that changed since the last report, and the description of your code if that hasn't been sent yet. The agent sends it once, without retries.
+
+If no report from the whole run was accepted, the agent prints a warning with the reason, so a short job with a wrong key or address doesn't fail in silence. The exit status stays the same:
+
+```text
+otherlode: warning: no report from this run was accepted; the final one failed: unexpected status 401 from https://ingest.otherlode.dev/v1/otherlode/manifest: unauthorized
+```
+
+[Troubleshooting](troubleshooting#nothing-reaches-otherlode-or-the-collector) lists the reasons. If an earlier report was accepted and only the final one fails, the agent prints nothing.
 
 ## Exits that send no report
 

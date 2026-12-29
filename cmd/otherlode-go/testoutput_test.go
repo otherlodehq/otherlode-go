@@ -41,7 +41,8 @@ func TestGoTestOutputIsThePlainGoTestOutput(t *testing.T) {
 	dir := fixture(t, "testoutput")
 	flags := []string{"test", "-count=1", "-v", "-bench", ".", "-benchtime", "1x", "./..."}
 	plain, plainCode := goTestOutput(t, dir, goEnv("OTHERLODE_ENABLED=false"), "go", flags...)
-	woven, wovenCode := goTestOutput(t, dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/testoutput", "OTHERLODE_EXPORT_URL="+refusingURL(t)), toolBin, flags...)
+	_, url := newCollector(t)
+	woven, wovenCode := goTestOutput(t, dir, goEnv("OTHERLODE_INCLUDE_PACKAGES=example.com/testoutput", "OTHERLODE_EXPORT_URL="+url), toolBin, flags...)
 	for _, want := range []string{
 		"--- FAIL: TestHelperLine", "bad_test.go:18: got 4, want 5", "bad_test.go:22: plain 2", "bad_test.go:28: Double(3) = 6",
 		"--- FAIL: ExampleDouble", "got:\n4\nwant:\n5", "panic: boom", "boom_test.go:", "--- PASS: TestSub/neg", "BenchmarkAdd", "=== RUN   FuzzAdd/seed#0",

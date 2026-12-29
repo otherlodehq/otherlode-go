@@ -38,6 +38,8 @@ go tool otherlode-go version
 otherlode-go v0.1.2
 ```
 
+If your module has a `vendor` directory, run `go mod vendor` now, so that it holds the runtime and the tool too.
+
 The tool and the runtime have to be the same release, or the build fails. As a tool dependency they always are. If you can't add one, for example in a shared CI image, install the version that your `go.mod` requires, and run it as `otherlode-go`:
 
 ```bash
@@ -86,18 +88,27 @@ In a Dockerfile that builds for several platforms, do the same: set `GOOS` and `
 
 ## Point the agent at Otherlode or a collector
 
-The binary reads the rest of its settings when it starts, so one build serves every environment:
+The binary reads the rest of its settings when it starts, so one build serves every environment. Read the key from the keyboard, which keeps it out of your shell's history. Paste it and press Enter:
+
+```bash
+read -rs OTHERLODE_AUTH_TOKEN && export OTHERLODE_AUTH_TOKEN
+```
+
+Then start the binary:
 
 ```bash
 OTHERLODE_SERVICE_NAME=shop \
+OTHERLODE_ENVIRONMENT=staging \
 OTHERLODE_EXPORT_URL=https://ingest.otherlode.dev \
-OTHERLODE_AUTH_TOKEN=<ingest key> \
 ./shop
 ```
 
-- `OTHERLODE_SERVICE_NAME` is the name that Otherlode shows. If you leave it out, the agent uses [another source](configuration#service-identity), in the end the last part of your main package's import path.
+- `OTHERLODE_SERVICE_NAME` is the name that Otherlode shows. Each new name, a misspelled one included, takes one of the services that [your plan tracks](/docs/server/scope#your-plan-tracks-a-fixed-number-of-services). If you leave it out, the agent uses [another source](configuration#service-identity), in the end the last part of your main package's import path.
+- `OTHERLODE_ENVIRONMENT` names where the binary runs, such as `staging` or `prod`, so that you can read each one on its own. Set the same name on every instance there. A service can have [up to 10](/docs/server/scope#a-service-watches-at-most-10-environments).
 - `OTHERLODE_EXPORT_URL` is where the agent sends to. To send through a [collector](/docs/collector/add), give its base URL, such as `http://collector:4319`. The collector has to be release 0.1.2 or later.
-- `OTHERLODE_AUTH_TOKEN` is your ingest key, or the token that your collector checks.
+- `OTHERLODE_AUTH_TOKEN` is your [ingest key](/docs/server/connect#create-an-ingest-key), or the token that your collector checks.
+
+To have Otherlode group the functions that only unused code calls, set `OTHERLODE_CALL_EDGES_RECORDED=true` as well. [Call edges](call-graph#marking-call-edges-as-recorded) says what the build needs for that. Without it, each such function is listed on its own.
 
 ## Confirm it is running
 

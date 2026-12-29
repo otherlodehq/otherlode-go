@@ -9,6 +9,14 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+### Added
+
+- **A warning at exit when no report from the run was accepted.** A short job with a wrong key or address printed nothing. The warning gives the reason. The exit status and the 5-second limit stay the same.
+
+### Changed
+
+- **`otherlode-go` with a command it doesn't have, such as `run`, prints its usage.** It failed with a message about `-toolexec`.
+
 ## [0.1.2] - 2026-12-29
 
 ### Added

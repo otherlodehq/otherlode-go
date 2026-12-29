@@ -481,3 +481,47 @@ func TestAFuzzWorkerFlagCountsOnlyWhereTheFlagParserReads(t *testing.T) {
 		}
 	}
 }
+
+func TestExitHookWarnsWhenNoReportOfTheRunWasAccepted(t *testing.T) {
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	refusal := &sendError{msg: "unexpected status 401 from http://c/x", refused: true}
+	const failed = "no report from this run was accepted; the final one failed: "
+	for _, tc := range []struct {
+		name  string
+		setup func(*run, *fakeSink)
+		want  string
+	}{
+		{"accepted", func(*run, *fakeSink) {}, ""},
+		{"manifest refused", func(_ *run, s *fakeSink) { s.fail = []error{refusal} }, failed + refusal.msg},
+		{"counts refused after the manifest", func(_ *run, s *fakeSink) { s.fail = []error{nil, refusal} }, ""},
+		{"refused after an accepted flush", func(r *run, s *fakeSink) {
+			r.flush()
+			s.fail = []error{refusal}
+		}, ""},
+		{"refused in a quiet test binary", func(r *run, s *fakeSink) { r.quiet, s.fail = true, []error{refusal} }, ""},
+		{"refused once attached", func(r *run, s *fakeSink) {
+			r.attached.Store(true)
+			s.fail = []error{refusal}
+		}, ""},
+		{"panicked", func(r *run, _ *fakeSink) { r.send = func(string, []byte) error { panic("boom") } }, failed + "flush failed: boom"},
+		{"no answer", func(r *run, _ *fakeSink) {
+			r.finalWait = 100 * time.Millisecond
+			r.send = func(string, []byte) error { <-block; return nil }
+		}, "no report from this run was accepted; the final one had no answer within 100ms"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, clock := &fakeSink{}, int64(1000)
+			r, counters := finalRun(t, sink, &clock)
+			counters[0][0] = 1
+			var warned []string
+			r.warn = func(s string) { warned = append(warned, s) }
+			tc.setup(r, sink)
+			go r.loop(time.Hour)
+			r.exitHook()
+			if got := strings.Join(warned, "|"); got != tc.want {
+				t.Errorf("warned %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

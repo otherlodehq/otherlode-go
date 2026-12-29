@@ -77,3 +77,26 @@ func TestAnApplicationThatReplacesTheToolWithADirectoryBuilds(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnknownCommandPrintsTheUsage(t *testing.T) {
+	const usage = "usage: otherlode-go build|test [flags] [packages]\n       otherlode-go version\n"
+	unknown := func(name string) string {
+		return "otherlode-go: \"" + name + "\" is not a command of otherlode-go; to run your app, build it and start the binary\n" + usage
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", "."}, unknown("run")},
+		{[]string{"vet"}, unknown("vet")},
+		{[]string{"--help"}, usage},
+		{nil, usage},
+	} {
+		cmd := exec.Command(toolBin, c.args...)
+		cmd.Env = goEnv()
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 || string(out) != c.want {
+			t.Errorf("%q: %v, printed %q, want %q", c.args, err, out, c.want)
+		}
+	}
+}

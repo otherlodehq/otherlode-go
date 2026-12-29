@@ -13,6 +13,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 )
@@ -27,10 +28,16 @@ func main() {
 	case "version":
 		fmt.Println("otherlode-go", shownVersion(toolVersion()))
 		return
+	case "help", "-h", "-help", "--help":
+		usage()
 	}
 	args := os.Args[1:]
 	if args[0] == wrappedArg && len(args) > 1 {
 		wrapped, args = true, args[1:]
+	}
+	if !wrapped && !slices.ContainsFunc(args, filepath.IsAbs) {
+		fmt.Fprintf(os.Stderr, "otherlode-go: %q is not a command of otherlode-go; to run your app, build it and start the binary\n", args[0])
+		usage()
 	}
 	os.Exit(toolexec(args[0], args[1:]))
 }
