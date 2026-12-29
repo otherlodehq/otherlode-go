@@ -44,6 +44,9 @@ type classState struct {
 
 const finalWait = 5 * time.Second
 
+// finalWait includes this, so a stderr that nobody reads cannot hold the exit past it.
+const finalWarnWait = 100 * time.Millisecond
+
 type run struct {
 	mu                sync.Mutex
 	sinkErr           error
@@ -55,6 +58,7 @@ type run struct {
 	attached          atomic.Bool
 	arrived           atomic.Bool
 	finalErr          error
+	exitWarn          func(string)
 	quiet             bool
 	final             chan chan struct{}
 	finalWait         time.Duration
@@ -96,7 +100,7 @@ type run struct {
 }
 
 func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string), bi *debug.BuildInfo) *run {
-	r := &run{res: res, send: send, now: now, warn: warn, final: make(chan chan struct{}, 1), finalWait: finalWait, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
+	r := &run{res: res, send: send, now: now, warn: warn, exitWarn: warn, final: make(chan chan struct{}, 1), finalWait: finalWait, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
 	r.include, r.exclude = splitRules(t.include), splitRules(t.exclude)
@@ -452,7 +456,7 @@ func (r *run) exitHook() {
 	if r.stopSending != nil {
 		r.stopSending()
 	}
-	wait := time.NewTimer(r.finalWait)
+	wait := time.NewTimer(max(r.finalWait-finalWarnWait, 0))
 	defer wait.Stop()
 	done := make(chan struct{})
 	select {
@@ -471,8 +475,20 @@ func (r *run) exitHook() {
 }
 
 func (r *run) finalWarn(s string) {
-	if !r.arrived.Load() && !r.quiet && !r.attached.Load() {
-		r.warn(s)
+	if r.arrived.Load() || r.quiet || r.attached.Load() {
+		return
+	}
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		defer func() { recover() }()
+		r.exitWarn(s)
+	}()
+	wait := time.NewTimer(finalWarnWait)
+	defer wait.Stop()
+	select {
+	case <-written:
+	case <-wait.C:
 	}
 }
 

@@ -20,7 +20,7 @@ If no report from the whole run was accepted, the agent prints a warning with th
 otherlode: warning: no report from this run was accepted; the final one failed: unexpected status 401 from https://ingest.otherlode.dev/v1/otherlode/manifest: unauthorized
 ```
 
-[Troubleshooting](troubleshooting#nothing-reaches-otherlode-or-the-collector) lists the reasons. If an earlier report was accepted and only the final one fails, the agent prints nothing.
+[Troubleshooting](troubleshooting#nothing-reaches-otherlode-or-the-collector) lists the reasons. `had no answer within 5s` in place of `failed` means that something accepted the connection and never answered. If an earlier report was accepted and only the final one fails, the agent prints nothing.
 
 ## Exits that send no report
 

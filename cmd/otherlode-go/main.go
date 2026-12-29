@@ -18,6 +18,10 @@ import (
 	"slices"
 )
 
+var goCommands = []string{
+	"bug", "clean", "doc", "env", "fix", "fmt", "generate", "get", "install", "list", "mod", "run", "telemetry", "tool", "vet", "work",
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -35,7 +39,7 @@ func main() {
 	if args[0] == wrappedArg && len(args) > 1 {
 		wrapped, args = true, args[1:]
 	}
-	if !wrapped && !slices.ContainsFunc(args, filepath.IsAbs) {
+	if !wrapped && (slices.Contains(goCommands, args[0]) || !slices.ContainsFunc(args, filepath.IsAbs)) {
 		fmt.Fprintf(os.Stderr, "otherlode-go: %q is not a command of otherlode-go; to run your app, build it and start the binary\n", args[0])
 		usage()
 	}

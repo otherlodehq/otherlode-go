@@ -250,3 +250,42 @@ func TestAProductionMainWithAStampedExitSeamWarnsAtTheLink(t *testing.T) {
 		t.Errorf("a matched exithook warned:\n%s", ok)
 	}
 }
+
+func TestAFinalWarningNobodyReadsChangesNeitherTheExitStatusNorTheLimit(t *testing.T) {
+	woven, url := wovenClosing(t), refusingURL(t)
+	start := func(stderr *os.File, args ...string) (int, time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, woven, args...)
+		cmd.Env, cmd.Dir, cmd.Stderr = trEnv(url), t.TempDir(), stderr
+		begin := time.Now()
+		cmd.Run()
+		return cmd.ProcessState.ExitCode(), time.Since(begin)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r.Close()
+	if code, _ := start(w); code != 0 {
+		t.Errorf("exit status %d with a closed stderr, want 0", code)
+	}
+	if code, _ := start(w, "exit"); code != 3 {
+		t.Errorf("exit status %d with a closed stderr, want 3", code)
+	}
+
+	r, w, err = os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	w.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	for err == nil {
+		_, err = w.Write(make([]byte, 4096))
+	}
+	if code, took := start(w); code != 0 || took > 4*time.Second {
+		t.Errorf("exit status %d after %v with a full stderr, want 0 at once", code, took)
+	}
+}

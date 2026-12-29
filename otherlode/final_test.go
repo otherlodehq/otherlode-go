@@ -182,7 +182,7 @@ func TestExitHookRunsTheFinalFlushOnTheLoop(t *testing.T) {
 func TestExitHookGivesUpAfterTheWait(t *testing.T) {
 	sink, clock := &fakeSink{}, int64(1000)
 	r, _ := finalRun(t, sink, &clock)
-	r.finalWait = 150 * time.Millisecond
+	r.finalWait = 250 * time.Millisecond
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
 	r.send = func(string, []byte) error { <-block; return nil }
@@ -506,16 +506,16 @@ func TestExitHookWarnsWhenNoReportOfTheRunWasAccepted(t *testing.T) {
 		}, ""},
 		{"panicked", func(r *run, _ *fakeSink) { r.send = func(string, []byte) error { panic("boom") } }, failed + "flush failed: boom"},
 		{"no answer", func(r *run, _ *fakeSink) {
-			r.finalWait = 100 * time.Millisecond
+			r.finalWait = 200 * time.Millisecond
 			r.send = func(string, []byte) error { <-block; return nil }
-		}, "no report from this run was accepted; the final one had no answer within 100ms"},
+		}, "no report from this run was accepted; the final one had no answer within 200ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink, clock := &fakeSink{}, int64(1000)
 			r, counters := finalRun(t, sink, &clock)
 			counters[0][0] = 1
 			var warned []string
-			r.warn = func(s string) { warned = append(warned, s) }
+			r.exitWarn = func(s string) { warned = append(warned, s) }
 			tc.setup(r, sink)
 			go r.loop(time.Hour)
 			r.exitHook()

@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -145,6 +146,10 @@ func begin(getenv func(string) string, out *os.File, args []string) (r *run, why
 	gateReport = r.gate.String()
 	r.applyCallEdgesRecorded(cfg.callEdgesRecorded)
 	r.once = s.sendOnce
+	if out == os.Stderr {
+		// A write through os.Stderr to a closed pipe ends the process with SIGPIPE.
+		r.exitWarn = func(s string) { syscall.Write(syscall.Stderr, []byte("otherlode: warning: "+s+"\n")) }
+	}
 	r.stopSending = s.stop
 	r.quiet = testPkg != "" && strings.TrimSpace(getenv("OTHERLODE_EXPORT_URL")) == ""
 	go r.loop(cfg.flushInterval)
