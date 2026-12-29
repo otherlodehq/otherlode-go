@@ -15,7 +15,7 @@ ends the section that the pipeline reads.
 
 ### Changed
 
-- **`otherlode-go` with a command it doesn't have, such as `run`, prints its usage.** It failed with a message about `-toolexec`.
+- **`otherlode-go` with a command it doesn't have, such as `run`, or a flag before the command, prints its usage.** It failed with a message about `-toolexec`.
 
 ## [0.1.2] - 2026-12-29
 

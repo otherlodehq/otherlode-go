@@ -90,6 +90,7 @@ func TestAnUnknownCommandPrintsTheUsage(t *testing.T) {
 		{[]string{"run", "."}, unknown("run")},
 		{[]string{"vet"}, unknown("vet")},
 		{[]string{"run", "/abs/main.go"}, unknown("run")},
+		{[]string{"-C", "/abs", "build", "."}, unknown("-C")},
 		{[]string{"--help"}, usage},
 		{nil, usage},
 	} {

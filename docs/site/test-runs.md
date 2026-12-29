@@ -4,7 +4,7 @@ description: How to report your Go tests to Otherlode as test runs, tie them to 
 order: 70
 ---
 
-If you report your tests to Otherlode, an [unreached cluster](/docs/server/unreached-clusters#test-callers) names the tests that call it. That tells you which code only your tests keep in use, and which tests to delete with it. A test run is marked as one, so it never makes code count as used in production.
+If you report your tests to Otherlode, an [unreached cluster](/docs/server/unreached-clusters#test-callers) names the tests that call it. That tells you which code only your tests keep in use, and which tests to delete with it. For a cluster to read "called only by tests", your production build also has to [record its call edges](call-graph#marking-call-edges-as-recorded). A test run is marked as one, so it never makes code count as used in production.
 
 To check counts inside a test instead, use the [testkit](testkit).
 
