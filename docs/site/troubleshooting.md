@@ -23,7 +23,7 @@ If you see nothing at all and no data arrives, go to [The agent prints nothing a
 otherlode-go: OTHERLODE_INCLUDE_PACKAGES is not set; set it to the comma-separated import paths whose code should be counted, such as OTHERLODE_INCLUDE_PACKAGES=example.com/app
 ```
 
-**The runtime isn't imported.** Add the import to a file in your `main` package.
+**The runtime isn't imported.** Add the import to a file in the `main` package that the message names. Each command that you build needs it. To build one without the agent, [exclude its package](build#build-more-than-one-command).
 
 ```text
 otherlode-go: main package example.com/app must import the runtime: add import _ "go.otherlode.dev/go/otherlode" to one of its files
@@ -113,6 +113,19 @@ otherlode-go: the otherlode table in <archive> is damaged
 
 ### Warnings the build prints
 
+**An include path matches no package.** Correct `OTHERLODE_INCLUDE_PACKAGES` and rebuild, or that code isn't counted. A path is an import path with no pattern: it covers the packages below it without `/...`, and a comma separates two paths.
+
+```text
+otherlode-go: warning: OTHERLODE_INCLUDE_PACKAGES names 'example.com/shpo', which matches no package in this build, so it counts nothing
+otherlode-go: warning: OTHERLODE_INCLUDE_PACKAGES names 'example.com/shop/...', which matches no package in this build, so it counts nothing; leave out the dots, since a path covers every package below it
+```
+
+**An excluded command won't report.** You left its package out and it doesn't import the runtime, so this needs no change unless you want the command counted.
+
+```text
+otherlode-go: warning: example.com/shop/cmd/reindex is excluded and does not import go.otherlode.dev/go/otherlode, so it reports nothing
+```
+
 **A test binary won't report.** Import the runtime in one of the package's test files. See [Make a test binary report](test-runs#make-a-test-binary-report).
 
 ```text
@@ -173,10 +186,19 @@ When a report can't be sent, the agent prints a warning, keeps counting and trie
 otherlode: warning: manifest export failed, will retry next flush: sending to http://localhost:1/v1/otherlode/manifest failed: Post "http://localhost:1/v1/otherlode/manifest": dial tcp 127.0.0.1:1: connect: connection refused
 ```
 
-**The receiver refused.** With `401` or `403`, the token is missing or wrong. With `3xx`, the URL redirects, which the agent doesn't follow. With `408`, `429` or `5xx`, the agent has already tried up to five times.
+**The receiver refused.** The line ends with the receiver's reason when it gives one:
+
+| Reason | What to do |
+|---|---|
+| `401` with `unauthorized` | The token is missing or wrong. Set `OTHERLODE_AUTH_TOKEN` to an ingest key, or to the collector's token if you send through a collector. |
+| `403` with `this route needs an ingest key` | The token is a read key. Create an [ingest key](/docs/server/api-keys). |
+| `403` with `redaction_required` | Your organisation accepts only redacted reports. Send through a [collector that redacts](/docs/server/require-redaction). |
+| `401` or `403` with no reason | If you send through a collector, Otherlode refused the collector and your token is right. Look for `sink refused` in the [collector's log](/docs/collector/troubleshooting). If that isn't there, a proxy in between answered. |
+
+With `3xx`, the URL redirects, which the agent doesn't follow. With `408`, `429` or `5xx`, the agent has already tried up to five times.
 
 ```text
-otherlode: warning: manifest export failed, will retry next flush: unexpected status 401 from https://ingest.otherlode.dev/v1/otherlode/manifest
+otherlode: warning: manifest export failed, will retry next flush: unexpected status 401 from https://ingest.otherlode.dev/v1/otherlode/manifest: unauthorized
 ```
 
 **Something else answered.** It isn't Otherlode or a collector, since those answer `202`. Check the URL.

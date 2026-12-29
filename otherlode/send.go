@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -94,7 +95,7 @@ func (s *httpSender) send(path string, body []byte) error {
 		if s.ctx.Err() != nil {
 			return &sendError{msg: "sending to " + uri + " stopped"}
 		}
-		status, retryAfter, err := s.attempt(uri, body)
+		status, reason, retryAfter, err := s.attempt(uri, body)
 		switch {
 		case err != nil:
 			last = &sendError{msg: fmt.Sprintf("sending to %s failed: %v", uri, err)}
@@ -103,9 +104,9 @@ func (s *httpSender) send(path string, body []byte) error {
 		case status >= 200 && status < 300:
 			return &sendError{msg: fmt.Sprintf("%s answered %d, not 202, so the payload counts as not stored", uri, status)}
 		case status < 500 && status != 408 && status != 429:
-			return &sendError{msg: fmt.Sprintf("unexpected status %d from %s", status, uri), refused: status >= 400 && status < 500}
+			return &sendError{msg: fmt.Sprintf("unexpected status %d from %s%s", status, uri, reason), refused: status >= 400 && status < 500}
 		default:
-			last = &sendError{msg: fmt.Sprintf("unexpected status %d from %s", status, uri)}
+			last = &sendError{msg: fmt.Sprintf("unexpected status %d from %s%s", status, uri, reason)}
 			if retryAfter > s.maxRetryAfter {
 				return last
 			}
@@ -122,10 +123,10 @@ func (s *httpSender) send(path string, body []byte) error {
 	return last
 }
 
-func (s *httpSender) attempt(uri string, body []byte) (int, time.Duration, error) {
+func (s *httpSender) attempt(uri string, body []byte) (int, string, time.Duration, error) {
 	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, uri, bytes.NewReader(body))
 	if err != nil {
-		return 0, 0, err
+		return 0, "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	if s.token != "" {
@@ -133,14 +134,34 @@ func (s *httpSender) attempt(uri string, body []byte) (int, time.Duration, error
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, 0, err
+		return 0, "", 0, err
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusAccepted {
 		s.notices.report(resp.Header.Values("Otherlode-Notice"), s.warn)
 	}
-	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), nil
+	return resp.StatusCode, refusalReason(resp.Header.Get("Content-Type"), answer), parseRetryAfter(resp.Header.Get("Retry-After")), nil
+}
+
+func refusalReason(contentType string, body []byte) string {
+	var reason string
+	media, _, _ := mime.ParseMediaType(contentType)
+	switch media {
+	case "application/json":
+		_, value, _ := strings.Cut(string(body), `"error":`)
+		quoted, err := strconv.QuotedPrefix(strings.TrimSpace(value))
+		if err != nil {
+			return ""
+		}
+		reason, _ = strconv.Unquote(quoted)
+	case "text/plain":
+		reason, _, _ = strings.Cut(strings.TrimSpace(string(body)), "\n")
+	}
+	if reason = strings.TrimSpace(reason); reason == "" {
+		return ""
+	}
+	return ": " + printable(reason)
 }
 
 func parseRetryAfter(v string) time.Duration {
