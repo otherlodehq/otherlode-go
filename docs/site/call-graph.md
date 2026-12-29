@@ -16,7 +16,7 @@ Set this when you start the program, on every instance of the service:
 |---|---|---|
 | `OTHERLODE_CALL_EDGES_RECORDED` | `true` or `false`, in any case | `false` |
 
-One Go run in scope without the mark holds back every Go function in that scope. With `false`, the agent still sends its edges and outside callers, only without the mark.
+One Go run in scope without the mark holds back every Go function in that scope. That includes the runs from before you turned the setting on, which stay in scope until they [expire](/docs/server/data-kept#what-otherlode-deletes-on-a-schedule), 30 days after they were last seen by default. To see the new clusters sooner, set a [version](configuration) that is new to this build, and [filter by it](/docs/server/scope#in-the-web-app). With `false`, the agent still sends its edges and outside callers, only without the mark.
 
 ### What the build must have
 
