@@ -337,12 +337,13 @@ func TestExitAfterAPanicOrATimeoutSendsNothing(t *testing.T) {
 
 func disabled(env []string) []string { return append(env, "OTHERLODE_ENABLED=false") }
 
-func TestExitWithNothingListeningAddsNoTimeAndPrintsNothing(t *testing.T) {
+func TestExitWithNothingListeningAddsNoTimeAndPrintsOneWarning(t *testing.T) {
 	bin := testBin(t, ".")
 	url := refusingURL(t)
 	with := runBin(t, bin, trEnv(url, "TR_CASE=pass"))
 	without := runBin(t, bin, disabled(trEnv(url, "TR_CASE=pass")))
-	if with.code != 0 || with.out != without.out {
+	warning, ok := strings.CutPrefix(with.out, without.out)
+	if with.code != 0 || !ok || !failedFinalWarning(warning, "connection refused\n") {
 		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
 	}
 	if with.took > without.took+time.Second {
@@ -355,7 +356,8 @@ func TestExitWithAnEndpointThatNeverAnswersWaitsAtMostFiveSeconds(t *testing.T) 
 	url := blackholeURL(t)
 	with := runBin(t, bin, trEnv(url, "TR_CASE=pass"))
 	without := runBin(t, bin, disabled(trEnv(url, "TR_CASE=pass")))
-	if with.code != 0 || with.out != without.out {
+	warning, ok := strings.CutPrefix(with.out, without.out)
+	if with.code != 0 || !ok || !failedFinalWarning(warning, "had no answer within 5s\n") {
 		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
 	}
 	if extra := with.took - without.took; extra < 4*time.Second || extra > 7*time.Second {
@@ -552,7 +554,7 @@ func TestAProcessThatOutlivesSeveralFlushesPrintsNothingUnderDefaultSettings(t *
 	}
 }
 
-func TestExitDuringAScheduledSendsBackoffAddsNoTimeAndPrintsNothing(t *testing.T) {
+func TestExitDuringAScheduledSendsBackoffAddsNoTimeAndPrintsOneWarning(t *testing.T) {
 	var mu sync.Mutex
 	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -572,7 +574,8 @@ func TestExitDuringAScheduledSendsBackoffAddsNoTimeAndPrintsNothing(t *testing.T
 	if n == 0 {
 		t.Fatal("no scheduled send was in flight at exit")
 	}
-	if with.code != 0 || with.out != without.out || !strings.HasSuffix(with.out, "PASS\n") {
+	warning, ok := strings.CutPrefix(with.out, without.out)
+	if with.code != 0 || !ok || !strings.HasSuffix(without.out, "PASS\n") || !failedFinalWarning(warning, "unexpected status 503 from "+srv.URL+"/v1/otherlode/manifest\n") {
 		t.Fatalf("with the agent:\n%q\nwithout:\n%q", with.out, without.out)
 	}
 	if with.took > without.took+time.Second {

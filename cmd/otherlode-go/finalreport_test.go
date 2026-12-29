@@ -149,19 +149,23 @@ func TestAProductionBinarySendsAFinalReportWhenItExits(t *testing.T) {
 	}
 }
 
-func TestAFailedFinalSendPrintsNothing(t *testing.T) {
+func TestAFailedFinalSendPrintsOneWarningAndKeepsTheExitStatus(t *testing.T) {
 	plain, woven := plainClosing(t), wovenClosing(t)
 	var requests atomic.Int64
 	answering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(503) }))
 	defer answering.Close()
 	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(400) }))
 	defer refusing.Close()
-	for name, url := range map[string]string{"refused connection": refusingURL(t), "503": answering.URL, "400": refusing.URL} {
+	for name, c := range map[string]struct{ url, reason string }{
+		"refused connection": {refusingURL(t), "connection refused\n"},
+		"503":                {answering.URL, "unexpected status 503 from " + answering.URL + "/v1/otherlode/manifest\n"},
+		"400":                {refusing.URL, "unexpected status 400 from " + refusing.URL + "/v1/otherlode/manifest\n"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			before := requests.Load()
 			want := runApp(t, plain, cleanEnv(), nil)
-			got := runApp(t, woven, trEnv(url), nil)
-			if got.code != 0 || got.stdout != want.stdout || got.stderr != "" {
+			got := runApp(t, woven, trEnv(c.url), nil)
+			if got.code != 0 || got.stdout != want.stdout || !failedFinalWarning(got.stderr, c.reason) {
 				t.Fatalf("with the agent %+v, without %+v", got, want)
 			}
 			if name != "refused connection" && requests.Load() == before {
@@ -169,6 +173,11 @@ func TestAFailedFinalSendPrintsNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func failedFinalWarning(out, reason string) bool {
+	return strings.HasPrefix(out, "otherlode: warning: no report from this run was accepted; the final one ") &&
+		strings.HasSuffix(out, reason) && strings.Count(out, "\n") == 1
 }
 
 func TestTheExitWaitAgainstAnEndpointThatNeverAnswers(t *testing.T) {
@@ -185,7 +194,11 @@ func TestTheExitWaitAgainstAnEndpointThatNeverAnswers(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res := runApp(t, woven, trEnv(url, c.env...), nil)
-			if res.code != 0 || res.stdout != "done\n" || res.stderr != "" {
+			quiet := res.stderr == ""
+			if c.env == nil {
+				quiet = failedFinalWarning(res.stderr, "had no answer within 5s\n")
+			}
+			if res.code != 0 || res.stdout != "done\n" || !quiet {
 				t.Fatalf("run %+v", res)
 			}
 			if res.took < c.min || res.took >= c.max {
@@ -235,5 +248,44 @@ func TestAProductionMainWithAStampedExitSeamWarnsAtTheLink(t *testing.T) {
 	_, ok := trBuild(t, toolBin, "build", "./cmd/closing")
 	if strings.Contains(ok, "otherlode-go: warning") {
 		t.Errorf("a matched exithook warned:\n%s", ok)
+	}
+}
+
+func TestAFinalWarningNobodyReadsChangesNeitherTheExitStatusNorTheLimit(t *testing.T) {
+	woven, url := wovenClosing(t), refusingURL(t)
+	start := func(stderr *os.File, args ...string) (int, time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, woven, args...)
+		cmd.Env, cmd.Dir, cmd.Stderr = trEnv(url), t.TempDir(), stderr
+		begin := time.Now()
+		cmd.Run()
+		return cmd.ProcessState.ExitCode(), time.Since(begin)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r.Close()
+	if code, _ := start(w); code != 0 {
+		t.Errorf("exit status %d with a closed stderr, want 0", code)
+	}
+	if code, _ := start(w, "exit"); code != 3 {
+		t.Errorf("exit status %d with a closed stderr, want 3", code)
+	}
+
+	r, w, err = os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	w.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	for err == nil {
+		_, err = w.Write(make([]byte, 4096))
+	}
+	if code, took := start(w); code != 0 || took > 4*time.Second {
+		t.Errorf("exit status %d after %v with a full stderr, want 0 at once", code, took)
 	}
 }

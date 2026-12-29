@@ -44,6 +44,9 @@ type classState struct {
 
 const finalWait = 5 * time.Second
 
+// finalWait includes this, so a stderr that nobody reads cannot hold the exit past it.
+const finalWarnWait = 100 * time.Millisecond
+
 type run struct {
 	mu                sync.Mutex
 	sinkErr           error
@@ -53,6 +56,9 @@ type run struct {
 	stopSending       func()
 	exiting           atomic.Bool
 	attached          atomic.Bool
+	arrived           atomic.Bool
+	finalErr          error
+	exitWarn          func(string)
 	quiet             bool
 	final             chan chan struct{}
 	finalWait         time.Duration
@@ -94,7 +100,7 @@ type run struct {
 }
 
 func newRun(t *linkedTable, res resource, send func(string, []byte) error, now func() int64, warn func(string), bi *debug.BuildInfo) *run {
-	r := &run{res: res, send: send, now: now, warn: warn, final: make(chan chan struct{}, 1), finalWait: finalWait, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
+	r := &run{res: res, send: send, now: now, warn: warn, exitWarn: warn, final: make(chan chan struct{}, 1), finalWait: finalWait, maxProbes: maxProbesPerManifest, maxDeltas: maxDeltasPerBatch,
 		maxElements: maxManifestElements, maxBytes: maxManifestBytes}
 	started := now()
 	r.include, r.exclude = splitRules(t.include), splitRules(t.exclude)
@@ -450,7 +456,7 @@ func (r *run) exitHook() {
 	if r.stopSending != nil {
 		r.stopSending()
 	}
-	wait := time.NewTimer(r.finalWait)
+	wait := time.NewTimer(max(r.finalWait-finalWarnWait, 0))
 	defer wait.Stop()
 	done := make(chan struct{})
 	select {
@@ -460,6 +466,28 @@ func (r *run) exitHook() {
 	}
 	select {
 	case <-done:
+		if r.finalErr != nil {
+			r.finalWarn("no report from this run was accepted; the final one failed: " + r.finalErr.Error())
+		}
+	case <-wait.C:
+		r.finalWarn("no report from this run was accepted; the final one had no answer within " + r.finalWait.String())
+	}
+}
+
+func (r *run) finalWarn(s string) {
+	if r.arrived.Load() || r.quiet || r.attached.Load() {
+		return
+	}
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		defer func() { recover() }()
+		r.exitWarn(s)
+	}()
+	wait := time.NewTimer(finalWarnWait)
+	defer wait.Stop()
+	select {
+	case <-written:
 	case <-wait.C:
 	}
 }
@@ -468,11 +496,15 @@ func (r *run) safeFinalFlush(done chan struct{}) {
 	defer close(done)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer func() { recover() }()
-	r.finalFlush()
+	defer func() {
+		if p := recover(); p != nil {
+			r.finalErr = errors.New("flush failed: " + printable(toString(p)))
+		}
+	}()
+	r.finalErr = r.finalFlush()
 }
 
-func (r *run) finalFlush() {
+func (r *run) finalFlush() error {
 	if r.once != nil {
 		r.send = r.once
 	}
@@ -480,16 +512,16 @@ func (r *run) finalFlush() {
 	r.flushStart = start
 	r.pollModules(start)
 	for _, ch := range r.manifestChunks() {
-		if r.sendManifest(ch, start) != nil {
-			return
+		if err := r.sendManifest(ch, start); err != nil {
+			return err
 		}
 	}
 	r.manifestPendingSince = 0
 	batches := r.hitBatches(start)
 	if r.disabledPending() {
 		for _, ch := range r.manifestChunks() {
-			if r.sendManifest(ch, start) != nil {
-				return
+			if err := r.sendManifest(ch, start); err != nil {
+				return err
 			}
 		}
 	}
@@ -497,8 +529,8 @@ func (r *run) finalFlush() {
 		if b.size() == 0 {
 			continue
 		}
-		if r.sendDelta(b.deltas, b.eps, false) != nil {
-			return
+		if err := r.sendDelta(b.deltas, b.eps, false); err != nil {
+			return err
 		}
 		for _, h := range b.hits {
 			h.class.baseline[h.probe] = h.value
@@ -508,7 +540,7 @@ func (r *run) finalFlush() {
 		}
 	}
 	r.hitsPendingSince = 0
-	r.sendBatch(nil, nil, true, true)
+	return r.sendBatch(nil, nil, true, true)
 }
 
 func (r *run) safeFlush() {
@@ -733,6 +765,7 @@ func (r *run) sendManifest(ch chunk, start int64) error {
 }
 
 func (r *run) accepted(seq, pending int64) {
+	r.arrived.Store(true)
 	if seq > r.acceptedSeq {
 		r.acceptedSeq, r.acceptedPending = seq, pending
 	}

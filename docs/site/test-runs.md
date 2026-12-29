@@ -96,7 +96,7 @@ The report can keep the process alive for [up to 5 seconds](exit#how-long-the-ex
 
 ## Output
 
-With no `OTHERLODE_EXPORT_URL`, a test binary doesn't complain that it can't deliver, so your test output stays clean when nobody is listening. With one, it warns about failed reports as a production binary does. The final report never prints anything.
+With no `OTHERLODE_EXPORT_URL`, a test binary doesn't complain that it can't deliver, so your test output stays clean when nobody is listening. With one, it warns about failed reports as a production binary does. go hides what a passing package prints, so add `-v` to see the warning.
 
 Other warnings do appear, such as one about a setting that the agent can't use, or an endpoint module that switched itself off. If a test compares the output of a child process byte for byte, these can make it fail.
 
