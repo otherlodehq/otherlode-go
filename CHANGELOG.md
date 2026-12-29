@@ -9,6 +9,8 @@ ends the section that the pipeline reads.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-29
+
 ### Added
 
 - **A warning for an include path that matches no package.** The build names the path, so a typo in one of several no longer goes unseen.
@@ -37,6 +39,7 @@ ends the section that the pipeline reads.
 - **Test runs and the testkit.** A test binary reports as a test run, and `otherlodetest` lets a test read what the agent counted.
 - **A final report at exit.** When `main` returns or the app calls `os.Exit`, the agent sends what it has not sent yet, for at most 5 seconds.
 
-[Unreleased]: https://gitlab.com/otherlodehq/otherlode-go/-/compare/v0.1.1...master
+[Unreleased]: https://gitlab.com/otherlodehq/otherlode-go/-/compare/v0.1.2...master
+[0.1.2]: https://gitlab.com/otherlodehq/otherlode-go/-/tags/v0.1.2
 [0.1.1]: https://gitlab.com/otherlodehq/otherlode-go/-/tags/v0.1.1
 [0.1.0]: https://gitlab.com/otherlodehq/otherlode-go/-/tags/v0.1.0
