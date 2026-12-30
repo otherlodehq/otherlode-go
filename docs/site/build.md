@@ -147,6 +147,25 @@ If something is wrong, the agent prints a line to standard error that starts wit
 
 Before you deploy, check how your service stops. An app that doesn't handle SIGTERM loses the counts since its last report on every deploy. [Get a report on SIGTERM](exit#get-a-report-on-sigterm) shows what to add.
 
+## Upgrade the agent
+
+The agent is part of your binary, so an upgrade needs a build and a deploy. Your service keeps its name and its history in Otherlode.
+
+1. Read what changed in [the changelog](https://github.com/otherlodehq/otherlode-go/blob/master/CHANGELOG.md).
+2. If you run a collector, [upgrade it first](/docs/collector/deploy#upgrade-the-collector). One that is older than the agent can drop fields, and Otherlode then makes no claim from that agent's run.
+3. Move your module to the new release. The runtime, the build tool and the [testkit](testkit) are one module, so this moves them together:
+
+   ```bash
+   go get go.otherlode.dev/go@latest
+   go mod tidy
+   go tool otherlode-go version
+   ```
+
+4. If your module has a `vendor` directory, run `go mod vendor`. If you installed `otherlode-go` with `go install`, install the same release again.
+5. [Build](#build) and deploy as before.
+
+To go back to the old release, name it in place of `latest`, build and deploy.
+
 ## Turn the agent off
 
 Start the app with `OTHERLODE_ENABLED=false`. The agent then counts, sends and prints nothing, and you don't have to rebuild.
